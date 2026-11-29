@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -140,18 +141,30 @@ fun MapScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>, 
             satellite = satellite, camera = camera, onUserMove = { follow = false },
         )
         if (live) {
-            // Right side: map / satellite, zoom in, zoom out.
-            Column(Modifier.align(Alignment.CenterEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
+            // Top right: map / satellite. Right side: zoom in, zoom out.
+            Box(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
                 MapButton(if (satellite) "Map" else "Satellite", C.textDim) { satellite = !satellite }
+            }
+            Column(Modifier.align(Alignment.CenterEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
                 RoundMapButton("+", "Zoom in") { scope.launch { camera.animate(CameraUpdateFactory.zoomIn(), 250) } }
                 RoundMapButton("−", "Zoom out") { scope.launch { camera.animate(CameraUpdateFactory.zoomOut(), 250) } }
             }
         }
-        // Top overlay: speed and trace length
-        Row(Modifier.align(Alignment.TopStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MapChip("Speed", (s.speedKmh?.value ?: s.gps?.value?.speedKmh)?.let { u.fmtSpeed(it) + " " + u.speedUnit } ?: "N/A")
-            MapChip("Trace", u.fmtDistance(PhoneLocation.lengthM(trail) / 1000.0) + " " + u.distanceUnit)
+        // Top left: large speed, distance, power and GPS quality, readable while driving.
+        // Stacked in portrait; side by side in landscape, where height is short.
+        val g = s.gps?.value
+        val chips: @Composable () -> Unit = {
+            MapChip("Speed", (s.speedKmh?.value ?: g?.speedKmh)?.let { u.fmtSpeed(it) + " " + u.speedUnit } ?: "N/A")
+            MapChip("Dist.", u.fmtDistance(PhoneLocation.lengthM(trail) / 1000.0) + " " + u.distanceUnit)
             if (s.isEv) MapChip("Power", s.hvPowerKw?.value?.let { String.format(java.util.Locale.US, "%.0f kW", it) } ?: "N/A", powerColor(s.hvPowerKw?.value))
+            MapChip("GPS", g?.let { "±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "No fix", if (g == null) C.textDim else C.phone, small = true)
+        }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            if (maxWidth > maxHeight) {
+                Row(Modifier.align(Alignment.TopStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { chips() }
+            } else {
+                Column(Modifier.align(Alignment.TopStart).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { chips() }
+            }
         }
         Column(Modifier.align(Alignment.BottomEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
             MapButton(if (follow) "Following" else "Follow car", if (follow) C.obd else C.textDim) { follow = !follow }
@@ -173,10 +186,10 @@ private fun RoundMapButton(label: String, description: String, onClick: () -> Un
 }
 
 @Composable
-private fun MapChip(label: String, value: String, color: androidx.compose.ui.graphics.Color = C.text) {
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).background(C.card.copy(alpha = 0.92f)).border(1.dp, C.border, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 6.dp)) {
-        Text(label.uppercase(), color = C.textFaint, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
-        Text(value, color = color, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1)
+private fun MapChip(label: String, value: String, color: androidx.compose.ui.graphics.Color = C.text, small: Boolean = false) {
+    Column(Modifier.clip(RoundedCornerShape(14.dp)).background(C.card.copy(alpha = 0.92f)).border(1.dp, C.border, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 6.dp)) {
+        Text(label.uppercase(), color = C.textFaint, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, lineHeight = 18.sp)
+        Text(value, color = color, fontSize = if (small) 22.sp else 30.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1, lineHeight = if (small) 26.sp else 34.sp)
     }
 }
 

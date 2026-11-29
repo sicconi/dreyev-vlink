@@ -451,3 +451,22 @@ fun ageText(r: Reading<*>?, now: Long): String? {
         else -> "${s / 3600} h ago"
     }
 }
+
+/**
+ * Shows [content] at full size when it fits; otherwise shrinks it evenly (from the top center)
+ * just enough to fit the available height, so a page never needs scrolling while driving.
+ */
+@Composable
+fun FitToHeight(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content, modifier) { measurables, constraints ->
+        val p = measurables.first().measure(constraints.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
+        val maxH = constraints.maxHeight
+        val scale = if (p.height > maxH) maxH.toFloat() / p.height else 1f
+        layout(constraints.maxWidth, maxH) {
+            p.placeWithLayer((constraints.maxWidth - p.width) / 2, 0) {
+                scaleX = scale; scaleY = scale
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+            }
+        }
+    }
+}

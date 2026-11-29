@@ -138,7 +138,7 @@ fun GpsCard(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             InnerStat("GPS speed", g?.speedKmh?.let { u.fmtSpeed(it, 1) }, u.speedUnit, Modifier.weight(1f))
-            InnerStat("GPS accel.", s.gpsAccelMs2?.value?.let { UnitPrefs.fmt(u.accelMs2(it), 1) }, u.accelUnit, Modifier.weight(1f))
+            InnerStat("GPS accel.", s.gpsAccelMs2?.value?.let { (if (it >= 0) "+" else "") + UnitPrefs.fmt(it / 9.80665, 2) }, "g", Modifier.weight(1f))
         }
     }
 }

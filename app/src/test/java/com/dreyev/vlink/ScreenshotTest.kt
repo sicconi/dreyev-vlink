@@ -23,6 +23,7 @@ import com.dreyev.vlink.obd.UnitSystem
 import com.dreyev.vlink.obd.TempUnit
 import com.dreyev.vlink.obd.VehicleState
 import com.dreyev.vlink.obd.VehicleStore
+import com.dreyev.vlink.ui.FitToHeight
 import com.dreyev.vlink.ui.BottomTabs
 import com.dreyev.vlink.ui.C
 import com.dreyev.vlink.ui.DriveLandscape
@@ -61,12 +62,15 @@ class ScreenshotTest {
                 Column(Modifier.fillMaxSize().background(C.bg)) {
                     val (title, dot) = linkTitle(s)
                     ScreenHeader(if (tab == Tab.DRIVE) title else tab.title, linkSubtitle(s), dot, {}) { EnginePill(s) }
-                    Box(Modifier.fillMaxWidth().weight(1f)) {
-                        when (tab) {
-                            Tab.DRIVE -> DriveScreen(s, u, now)
-                            Tab.TIRES -> TiresScreen(s, u, now)
-                            Tab.VEHICLE -> VehicleScreen(s, u, TestStates.trail)
-                            Tab.MAP -> MapScreen(s, u, TestStates.trail) {}
+                    if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, TestStates.trail) {} }
+                    else FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
+                        Box(Modifier.fillMaxWidth()) {
+                            when (tab) {
+                                Tab.DRIVE -> DriveScreen(s, u, now)
+                                Tab.TIRES -> TiresScreen(s, u, now)
+                                Tab.VEHICLE -> VehicleScreen(s, u, TestStates.trail)
+                                Tab.MAP -> Unit
+                            }
                         }
                     }
                     BottomTabs(Tab.entries, tab) {}
@@ -114,21 +118,27 @@ class ScreenshotTest {
         }
     }
 
+    @Test fun mapLandscape() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val s = TestStates.ev(TestStates.simulated())
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { MapScreen(s, UnitPrefs(), TestStates.trail) {} } } }
+    }
+
     @Test fun driveLandscapeIoniq5() {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
         val s = TestStates.ev(TestStates.simulated())
-        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { DriveLandscape(s, UnitPrefs()) } } }
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { DriveLandscape(s, UnitPrefs()) } } } } }
     }
 
     @Test fun driveLandscape() {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
         val s = TestStates.simulated()
-        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { DriveLandscape(s, UnitPrefs()) } } }
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { DriveLandscape(s, UnitPrefs()) } } } } }
     }
 
     @Test fun tiresLandscape() {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
         val s = TestStates.simulated()
-        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { TiresLandscape(s, UnitPrefs(), System.currentTimeMillis()) } } }
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { TiresLandscape(s, UnitPrefs(), System.currentTimeMillis()) } } } } }
     }
 }

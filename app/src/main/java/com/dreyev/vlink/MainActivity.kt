@@ -43,6 +43,7 @@ import com.dreyev.vlink.ui.DriveScreen
 import com.dreyev.vlink.ui.EnginePill
 import com.dreyev.vlink.ui.LandscapeStatus
 import com.dreyev.vlink.ui.LogoChip
+import com.dreyev.vlink.ui.FitToHeight
 import com.dreyev.vlink.ui.MapScreen
 import com.dreyev.vlink.ui.RecordButton
 import com.dreyev.vlink.ui.ScreenHeader
@@ -137,8 +138,8 @@ private fun Dashboard(app: VLinkApp) {
                 SettingsButton { showSettings = true }
             }
             if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, trail) { app.location.clearTrail() } }
-            else Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-                if (tab == Tab.DRIVE) DriveLandscape(s, u) else TiresLandscape(s, u, now)
+            else FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
+                Box(Modifier.fillMaxWidth()) { if (tab == Tab.DRIVE) DriveLandscape(s, u) else TiresLandscape(s, u, now) }
             }
         }
     } else {
@@ -154,12 +155,14 @@ private fun Dashboard(app: VLinkApp) {
                 Tab.MAP -> ScreenHeader("Map", s.gps?.value?.let { "GPS ±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "Waiting for GPS fix", dot, { showSettings = true }) { EnginePill(s) }
             }
             if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, trail) { app.location.clearTrail() } }
-            else Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-                when (tab) {
-                    Tab.DRIVE -> DriveScreen(s, u, now)
-                    Tab.TIRES -> TiresScreen(s, u, now)
-                    Tab.VEHICLE -> VehicleScreen(s, u, trail)
-                    Tab.MAP -> Unit
+            else FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
+                Box(Modifier.fillMaxWidth()) {
+                    when (tab) {
+                        Tab.DRIVE -> DriveScreen(s, u, now)
+                        Tab.TIRES -> TiresScreen(s, u, now)
+                        Tab.VEHICLE -> VehicleScreen(s, u, trail)
+                        Tab.MAP -> Unit
+                    }
                 }
             }
             BottomTabs(Tab.entries, tab) { tab = it }
