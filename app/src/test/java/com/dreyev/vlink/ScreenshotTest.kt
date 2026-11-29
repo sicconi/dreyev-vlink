@@ -42,11 +42,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
 /** Renders each dashboard screen with data that went through the real simulator → parser → poller path. */
 class ScreenshotTest {
+    @Before fun offlineMaps() { com.dreyev.vlink.ui.MapsSwitch.offline = true }
+
     @get:Rule
     val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5, maxPercentDifference = 0.1)
 

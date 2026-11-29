@@ -79,7 +79,10 @@ class StoreScreenshotTest {
         snapshotHandler = storeImageWriter(File("../docs/play-store/screenshots")),
     )
 
-    @Before fun onlyWhenAsked() = assumeTrue(System.getenv("VLINK_STORE_SHOTS") == "1")
+    @Before fun onlyWhenAsked() {
+        com.dreyev.vlink.ui.MapsSwitch.offline = true
+        assumeTrue(System.getenv("VLINK_STORE_SHOTS") == "1")
+    }
 
     private fun screen(tab: Tab, s: VehicleState, theme: ThemeMode = ThemeMode.DARK) {
         val now = System.currentTimeMillis()

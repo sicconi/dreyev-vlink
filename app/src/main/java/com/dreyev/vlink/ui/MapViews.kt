@@ -43,9 +43,12 @@ import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.Polyline
 import com.google.maps.android.compose.rememberCameraPositionState
 
+/** Screenshot tests set this: layoutlib can't run Google Play services, so they get the drawn trace. */
+object MapsSwitch { @Volatile var offline = false }
+
 /** True when a real Google map can be shown (a key was built in, and not in a screenshot test). */
 @Composable
-fun mapsAvailable(): Boolean = BuildConfig.HAS_MAPS_KEY && !LocalInspectionMode.current
+fun mapsAvailable(): Boolean = BuildConfig.HAS_MAPS_KEY && !MapsSwitch.offline && !LocalInspectionMode.current
 
 /**
  * Google map with the vehicle's trace. [follow] keeps the car centered (and heading-up when
@@ -65,7 +68,7 @@ fun TraceMap(
     if (!mapsAvailable()) {
         Box(modifier.background(C.cardInner)) {
             TrailView(trail, Modifier.fillMaxSize())
-            if (!BuildConfig.HAS_MAPS_KEY && !LocalInspectionMode.current) {
+            if (!BuildConfig.HAS_MAPS_KEY && !MapsSwitch.offline && !LocalInspectionMode.current) {
                 Text("Map needs a Google Maps key (see README)", Modifier.align(Alignment.TopCenter).padding(top = noticeTop, start = 8.dp, end = 8.dp), color = C.textFaint, fontSize = 10.sp)
             }
         }
