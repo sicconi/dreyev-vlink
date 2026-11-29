@@ -115,6 +115,10 @@ data class VehicleState(
     val hvPowerKw: Reading<Double>? = null,
     /** Rear motor mechanical power from the motor controller (torque × rpm); + traction, − regen. */
     val rearMotorKw: Reading<Double>? = null,
+    /** HV battery pack temperature: average of the module sensors, plus hottest and coldest. */
+    val batteryTempC: Reading<Double>? = null,
+    val batteryTempMaxC: Reading<Double>? = null,
+    val batteryTempMinC: Reading<Double>? = null,
 
     val profileName: String? = null,
     /** e.g. "Electric · fuel type PID 51 = electric" */

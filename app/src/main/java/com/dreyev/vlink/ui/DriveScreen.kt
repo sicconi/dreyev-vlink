@@ -128,7 +128,8 @@ fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long) {
                 bg = if (on == true) C.redBg else C.card, border = if (on == true) C.red else C.border,
             )
             MiniTile("Outside", u.fmtTemp(s.ambientC?.value), s.ambientC, Source.OBD, Modifier.weight(1f), fallbackTag = "46")
-            MiniTile("Vertical", s.vertical()?.value?.let { UnitPrefs.fmt(it, 2) + " g" } ?: "N/A", s.vertical(), Source.PHONE, Modifier.weight(1f))
+            if (s.isEv) MiniTile("Battery temp", s.batteryTempC?.value?.let { u.fmtTemp(it) } ?: "N/A", s.batteryTempC, Source.MFR, Modifier.weight(1f), fallbackTag = "7E4")
+            else MiniTile("Vertical", s.vertical()?.value?.let { UnitPrefs.fmt(it, 2) + " g" } ?: "N/A", s.vertical(), Source.PHONE, Modifier.weight(1f))
         }
     }
 }

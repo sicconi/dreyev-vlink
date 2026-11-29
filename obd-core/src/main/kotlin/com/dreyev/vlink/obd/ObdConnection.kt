@@ -18,6 +18,7 @@ class ObdConnection(
     private val log: (String) -> Unit = {},
 ) {
     private var job: Job? = null
+    @Volatile private var current: ObdTransport? = null
 
     val isRunning get() = job?.isActive == true
 
@@ -27,6 +28,7 @@ class ObdConnection(
             var attempt = 0
             while (isActive) {
                 val transport = transportFactory()
+                current = transport
                 try {
                     store.clearCarData(
                         LinkInfo(LinkState.CONNECTING, transport.name, transport.kind, simulated = simulated, message = "Connecting…")
@@ -42,6 +44,7 @@ class ObdConnection(
                     store.updateLink { it.copy(state = LinkState.ERROR, message = e.message ?: e.javaClass.simpleName) }
                 } finally {
                     try { transport.close() } catch (_: Exception) {}
+                    current = null
                 }
                 attempt++
                 delay(minOf(30_000L, 2_000L * attempt))
@@ -52,6 +55,20 @@ class ObdConnection(
     fun stop() {
         job?.cancel()
         job = null
+        store.clearCarData(LinkInfo(LinkState.DISCONNECTED))
+    }
+
+    /**
+     * Stop and wait until the adapter is really released. A Bluetooth socket blocked in a read
+     * ignores cancellation, so it is closed here directly; otherwise the next connection (the
+     * signal finder) finds the adapter still busy.
+     */
+    suspend fun stopAndRelease() {
+        val j = job
+        job = null
+        j?.cancel()
+        try { current?.close() } catch (_: Exception) {}
+        j?.join()
         store.clearCarData(LinkInfo(LinkState.DISCONNECTED))
     }
 }

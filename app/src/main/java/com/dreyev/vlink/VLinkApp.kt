@@ -51,6 +51,8 @@ class VLinkApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.dreyev.vlink.data.AppLog.install(this)
+        com.dreyev.vlink.data.AppLog.event("app start, version ${BuildConfig.VERSION_NAME}")
         settingsRepo = SettingsRepository(this)
         settings = settingsRepo.settings.stateIn(scope, SharingStarted.Eagerly, AppSettings())
         profiles = ProfileRepository(this)
@@ -91,7 +93,10 @@ class VLinkApp : Application() {
     }
 
     /** Hand the adapter to the signal finder: stop live polling but keep the service running. */
-    fun pauseLink() = connection.stop()
+    suspend fun pauseLink() {
+        connection.stopAndRelease()
+        kotlinx.coroutines.delay(800) // let the adapter drop the old Bluetooth link
+    }
 
     /** Give the adapter back to the dashboard after the signal finder. */
     fun resumeLink() { if (simulated) startDemo() else autoConnect() }

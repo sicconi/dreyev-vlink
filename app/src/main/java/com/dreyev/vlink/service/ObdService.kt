@@ -29,8 +29,17 @@ class ObdService : LifecycleService() {
         try {
             ServiceCompat.startForeground(this, 1, notification("Connecting to adapter…"), types)
         } catch (e: Exception) {
-            // Location permission missing → run as connected-device only.
-            if (Build.VERSION.SDK_INT >= 29) ServiceCompat.startForeground(this, 1, notification("Connecting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            // Location permission missing → run as connected-device only. If Android refuses
+            // that too (e.g. started from Android Auto in the background), keep the app alive
+            // without the notification; the link itself runs in the app process.
+            com.dreyev.vlink.data.AppLog.error("foreground start with location refused", e)
+            try {
+                if (Build.VERSION.SDK_INT >= 29) ServiceCompat.startForeground(this, 1, notification("Connecting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            } catch (e2: Exception) {
+                com.dreyev.vlink.data.AppLog.error("foreground start refused", e2)
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
         val app = application as VLinkApp
         lifecycleScope.launch {

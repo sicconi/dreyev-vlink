@@ -53,8 +53,8 @@ class Ioniq5ProfileTest {
         assertEquals(-10.0, value(MfrSignal.BATTERY_CURRENT, b))
         assertEquals(360.0, value(MfrSignal.BATTERY_VOLTAGE, b))
         assertEquals(1.0, value(MfrSignal.READY, b))
-        val s = IntArray(20); s[12] = 0x4C; s[13] = 0xFF   // M=0x4C, N=0xFF → signed(0xFF4C)/10 = -18.0°
-        assertEquals(-18.0, value(MfrSignal.STEERING_ANGLE, s))
+        val s = IntArray(20); s[12] = 0x4C; s[13] = 0xFF   // M=0x4C, N=0xFF → signed(0xFF4C)/10 = -18.0 raw
+        assertEquals(18.0, value(MfrSignal.STEERING_ANGLE, s))  // car counts + to the left; app shows + = clockwise
     }
 
     // ---- Real 2022 Ioniq 5 captures (OBDb/Hyundai-IONIQ-5 test cases, CC BY-SA 4.0) ----
@@ -79,7 +79,7 @@ class Ioniq5ProfileTest {
             "738102262F010FFFF00", "7382100010409040904", "7382206041300847E0F",
             "73823814E80000001FC", "73824362B052E0D9113",
         )
-        assertEquals(1.9, value(MfrSignal.STEERING_ANGLE, b), 1e-6)
+        assertEquals(-1.9, value(MfrSignal.STEERING_ANGLE, b), 1e-6)
         assertEquals(32.28125, value(MfrSignal.WHEEL_SPEED_FL, b), 1e-6)
         assertEquals(32.03125, value(MfrSignal.WHEEL_SPEED_FR, b), 1e-6)
         assertEquals(32.1875, value(MfrSignal.WHEEL_SPEED_RL, b), 1e-6)
@@ -90,9 +90,9 @@ class Ioniq5ProfileTest {
 
     @Test fun steeringFromMdpsCapture() {
         val b = fromCan("7DC1016620101FFF800", "7DC21007E7CFFFFC9FF", "7DC22FC012401651010", "7DC232701AAAAAAAAAA")
-        assertEquals(-5.5, value(MfrSignal.STEERING_ANGLE_ALT, b), 1e-6)
+        assertEquals(5.5, value(MfrSignal.STEERING_ANGLE_ALT, b), 1e-6)
         val c = fromCan("7DC1016620101FFF800", "7DC21007D7C000013FF", "7DC22F4FE67040A1010", "7DC232701AAAAAAAAAA")
-        assertEquals(1.9, value(MfrSignal.STEERING_ANGLE_ALT, c), 1e-6)
+        assertEquals(-1.9, value(MfrSignal.STEERING_ANGLE_ALT, c), 1e-6)
     }
 
     @Test fun rearMotorPowerFromMcuCapture() {
@@ -128,5 +128,17 @@ class Ioniq5ProfileTest {
         )
         assertEquals(1.0, value(MfrSignal.READY, b))         // capacitor 619 V while driving
         assertEquals(-179.0, value(MfrSignal.MOTOR_RPM_REAR, b))
+    }
+
+    @Test fun batteryPackTemperature() {
+        // OBDb 2023 capture: pack sensors 32, 31, 32, 30, 31 °C, max 33, min 30
+        val b = fromCan(
+            "7EC103E620101EFFBE7", "7EC21EF8E0000000000", "7EC22000F1D3E211E20", "7EC231F201E1F004BC3",
+            "7EC2411C2A900008700", "7EC2505957100058B78", "7EC2600042F41000408",
+            "7EC27A202B4C8C00002", "7EC28E8000000000BB8",
+        )
+        assertEquals(31.2, value(MfrSignal.BATTERY_TEMP, b), 1e-9)
+        assertEquals(33.0, value(MfrSignal.BATTERY_TEMP_MAX, b), 1e-9)
+        assertEquals(30.0, value(MfrSignal.BATTERY_TEMP_MIN, b), 1e-9)
     }
 }

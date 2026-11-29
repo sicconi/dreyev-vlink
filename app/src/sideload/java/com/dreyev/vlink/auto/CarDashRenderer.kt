@@ -131,8 +131,9 @@ class CarDashRenderer {
 
         // bottom line
         text(c, "Outside " + u.fmtTemp(s.ambientC?.value), 40f, 540f, 18f, K.dim)
-        text(c, "Vertical " + (s.vertical()?.value?.let { UnitPrefs.fmt(it, 2) + " g" } ?: "N/A"), 260f, 540f, 18f, K.dim)
-        text(c, "Odometer " + (s.odometerKm?.value?.let { u.fmtDistance(it) + " " + u.distanceUnit } ?: "N/A"), 880f, 540f, 18f, K.dim)
+        if (s.isEv) text(c, "Battery " + com.dreyev.vlink.ui.batteryTempText(s, u), 260f, 540f, 18f, K.dim)
+        else text(c, "Vertical " + (s.vertical()?.value?.let { UnitPrefs.fmt(it, 2) + " g" } ?: "N/A"), 260f, 540f, 18f, K.dim)
+        text(c, "Odometer " + (s.odometerKm?.value?.let { u.fmtOdometer(it) + " " + u.distanceUnit } ?: "N/A"), 880f, 540f, 18f, K.dim)
     }
 
     // ---------------- TIRES ----------------
@@ -191,7 +192,7 @@ class CarDashRenderer {
 
         card(c, 20f, 235f, 560f, 120f)
         label(c, "ODOMETER", 36f, 265f); badge(c, s.odometerKm?.label ?: "OBD A6", 564f, 251f, K.src(s.odometerKm?.source), right = true)
-        text(c, s.odometerKm?.value?.let { u.fmtDistance(it) + " " + u.distanceUnit } ?: "N/A", 36f, 330f, 46f, if (s.odometerKm == null) K.faint else K.text, mono)
+        text(c, s.odometerKm?.value?.let { u.fmtOdometer(it) + " " + u.distanceUnit } ?: "N/A", 36f, 330f, 46f, if (s.odometerKm == null) K.faint else K.text, mono)
 
         card(c, 20f, 370f, 270f, 160f)
         label(c, "OUTSIDE", 36f, 400f)
@@ -202,7 +203,7 @@ class CarDashRenderer {
         if (s.isEv) {
             label(c, "BATTERY", 326f, 400f)
             text(c, s.socPct?.value?.let { "%.0f%%".format(Locale.US, it) } ?: "N/A", 326f, 470f, 52f, if (s.socPct == null) K.faint else K.greenText, bold)
-            text(c, listOfNotNull(s.hvVoltageV?.value?.let { "%.0f V".format(Locale.US, it) }, s.hvPowerKw?.value?.let { "%.1f kW".format(Locale.US, it) }).joinToString(" · ").ifEmpty { "MFR" }, 326f, 510f, 15f, K.faint)
+            text(c, listOfNotNull(s.hvVoltageV?.value?.let { "%.0f V".format(Locale.US, it) }, s.hvPowerKw?.value?.let { "%.1f kW".format(Locale.US, it) }, s.batteryTempC?.value?.let { u.fmtTemp(it) }).joinToString(" · ").ifEmpty { "MFR" }, 326f, 510f, 15f, K.faint)
         } else {
             label(c, "ENGINE", 326f, 400f)
             val st = s.engine?.value
@@ -338,9 +339,9 @@ class CarDashRenderer {
             c.drawLine(cx + (r * 0.72f * cos(a)).toFloat(), cy + (r * 0.72f * sin(a)).toFloat(), cx + (r * 0.92f * cos(a)).toFloat(), cy + (r * 0.92f * sin(a)).toFloat(), stroke)
         }
         val state = when { total == null -> "N/A"; total < -0.5 -> "REGEN"; total > 0.5 -> "TRACTION"; else -> "COASTING" }
-        text(c, total?.let { "%.0f".format(Locale.US, it) } ?: "N/A", cx, cy + r * 0.1f, r * 0.36f, if (total == null) K.faint else K.text, bold, Paint.Align.CENTER)
-        text(c, "kW", cx, cy + r * 0.27f, r * 0.11f, K.muted, regular, Paint.Align.CENTER)
-        text(c, state, cx, cy + r * 0.44f, r * 0.1f, powerColor(total), bold, Paint.Align.CENTER)
+        text(c, total?.let { "%.0f".format(Locale.US, it) } ?: "N/A", cx, cy + r * 0.15f, r * 0.44f, if (total == null) K.faint else K.text, bold, Paint.Align.CENTER)
+        text(c, "kW", cx, cy + r * 0.31f, r * 0.11f, K.muted, regular, Paint.Align.CENTER)
+        text(c, state, cx, cy + r * 0.46f, r * 0.1f, powerColor(total), bold, Paint.Align.CENTER)
         text(c, "POWER", cx, cy + r + 14f, 16f, K.dim, bold, Paint.Align.CENTER)
         fun kwTxt(v: Double?) = v?.let { "%.0f kW".format(Locale.US, it) } ?: "N/A"
         text(c, "Rear ${kwTxt(rear)} · Front ${kwTxt(front)}" + if (front != null) " est" else "", cx, cy + r + 38f, 15f, K.muted, regular, Paint.Align.CENTER)

@@ -20,6 +20,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.dreyev.vlink.BuildConfig
 import com.dreyev.vlink.R
+import com.dreyev.vlink.data.AppLog
 import com.dreyev.vlink.VLinkApp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -46,6 +47,7 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
 
     private val surfaceCallback = object : SurfaceCallback {
         override fun onSurfaceAvailable(container: SurfaceContainer) {
+            AppLog.event("car: surface ${container.width}x${container.height} @${container.dpi}dpi, valid=${container.surface?.isValid}")
             surface = container.surface; width = container.width; height = container.height; dpi = container.dpi
             mapFailed = false
             render()
@@ -57,15 +59,17 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
             render()
         }
         override fun onStableAreaChanged(stableArea: Rect) { if (visible == null) render() }
-        override fun onSurfaceDestroyed(container: SurfaceContainer) { mapPresenter.release(); surface = null }
+        override fun onSurfaceDestroyed(container: SurfaceContainer) { AppLog.event("car: surface destroyed"); mapPresenter.release(); surface = null }
     }
 
     init {
         lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onCreate(owner: LifecycleOwner) {
+                AppLog.event("car: dashboard created")
                 carContext.getCarService(AppManager::class.java).setSurfaceCallback(surfaceCallback)
             }
             override fun onStart(owner: LifecycleOwner) {
+                AppLog.event("car: dashboard started")
                 // ~10 fps is plenty for gauges and keeps the phone cool.
                 loop = lifecycleScope.launch {
                     while (isActive) { render(); delay(100) }
@@ -75,8 +79,17 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
         })
     }
 
+    private var renderErrors = 0
+
     @Synchronized
     private fun render() {
+        try { renderFrame() } catch (e: Exception) {
+            // Never let one bad frame take the whole car screen down; log the first few.
+            if (renderErrors++ < 3) AppLog.error("car: render", e)
+        }
+    }
+
+    private fun renderFrame() {
         val sf = surface ?: return
         if (!sf.isValid || width == 0) return
         val area = visible?.takeIf { it.width() > 0 && it.height() > 0 } ?: Rect(0, 0, width, height)
@@ -122,6 +135,7 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
     }
 
     override fun onGetTemplate(): Template {
+        AppLog.event("car: template requested (page ${page.title})")
         val strip = ActionStrip.Builder().apply { CarPage.entries.forEach { addAction(pageAction(it)) } }.build()
         return NavigationTemplate.Builder()
             .setActionStrip(strip)

@@ -68,10 +68,22 @@ class SignalFinder(private val app: VLinkApp) {
         _state.update { it.copy(running = true, error = null, step = "Connecting to the adapter…", progress = 0f, changes = if (mode == Mode.WATCH) emptyList() else it.changes) }
         job = app.scope.launch {
             app.pauseLink()
-            val transport = factory()
+            var transport = factory()
             try {
                 openLog(mode)
-                transport.open()
+                log("# opening ${transport.name}")
+                // The dashboard just let go of the adapter; give Bluetooth a few tries.
+                var opened = false
+                for (attempt in 1..3) {
+                    try { transport.open(); opened = true; break } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        log("# open attempt $attempt failed: ${e.message}")
+                        try { transport.close() } catch (_: Exception) {}
+                        kotlinx.coroutines.delay(1_500)
+                        transport = factory()
+                    }
+                }
+                if (!opened) throw IllegalStateException("Couldn't open the adapter. Turn the car on (READY) and try again.")
                 val elm = Elm327(transport) { Log.d("VLinkFinder", it) }
                 val info = elm.initialize()
                 log("# adapter ${info.version}, ${info.protocol}, ${info.voltage ?: "?"} V, mode $mode")
@@ -86,6 +98,7 @@ class SignalFinder(private val app: VLinkApp) {
                 _state.update { it.copy(step = "Stopped") }
             } catch (e: Exception) {
                 Log.w("VLinkFinder", "finder failed", e)
+                log("# error: ${e.javaClass.simpleName}: ${e.message}")
                 _state.update { it.copy(error = e.message ?: e.javaClass.simpleName) }
             } finally {
                 out?.flush(); out?.close(); out = null
@@ -160,7 +173,7 @@ class SignalFinder(private val app: VLinkApp) {
         val uris = files.filter { it.exists() }.map { FileProvider.getUriForFile(context, context.packageName + ".files", it) }
         if (uris.isEmpty()) return
         val send = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
-            type = "text/csv"
+            type = "text/*"
             if (uris.size == 1) putExtra(Intent.EXTRA_STREAM, uris[0]) else putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
             putExtra(Intent.EXTRA_SUBJECT, "dreyev VLink log")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

@@ -85,7 +85,8 @@ fun DriveLandscape(s: VehicleState, u: UnitPrefs) {
                 Text(Corner.entries.joinToString("  ") { c -> u.fmtTemp(s.tires[c]?.tempC?.value) }, color = C.textMuted, fontSize = 10.sp, maxLines = 1)
             }
             StripCell("Outside", s.ambientC, Source.OBD, Modifier.weight(0.8f)) { StripValue(u.fmtTemp(s.ambientC?.value)) }
-            StripCell("Odometer", s.odometerKm, Source.OBD, Modifier.weight(1f)) { StripValue(s.odometerKm?.value?.let { u.fmtDistance(it) + " " + u.distanceUnit } ?: "N/A") }
+            if (s.isEv) StripCell("Battery", s.batteryTempC, Source.MFR, Modifier.weight(0.8f)) { StripValue(s.batteryTempC?.value?.let { u.fmtTemp(it) } ?: "N/A") }
+            StripCell("Odometer", s.odometerKm, Source.OBD, Modifier.weight(1f)) { StripValue(s.odometerKm?.value?.let { u.fmtOdometer(it) + " " + u.distanceUnit } ?: "N/A") }
             StripCell("GPS", s.gps, Source.PHONE, Modifier.weight(1.3f)) {
                 StripValue(s.gps?.value?.let { String.format(Locale.US, "%.5f, %.5f", it.lat, it.lon) } ?: "No fix")
             }

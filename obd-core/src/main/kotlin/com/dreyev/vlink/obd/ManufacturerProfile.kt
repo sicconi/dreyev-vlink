@@ -7,7 +7,7 @@ import org.json.JSONObject
 enum class MfrSignal(val id: String) {
     BRAKE_PEDAL("brakePedal"),             // boolean (non-zero = pressed)
     BRAKE_PRESSURE("brakePressure"),       // bar
-    STEERING_ANGLE("steeringAngle"),       // degrees, + = right
+    STEERING_ANGLE("steeringAngle"),       // degrees, + = right (clockwise)
     STEERING_ANGLE_ALT("steeringAngleAlt"), // degrees; second source, used only while steeringAngle is missing
     WHEEL_SPEED_FL("wheelSpeedFL"), WHEEL_SPEED_FR("wheelSpeedFR"),   // km/h
     WHEEL_SPEED_RL("wheelSpeedRL"), WHEEL_SPEED_RR("wheelSpeedRR"),
@@ -29,7 +29,9 @@ enum class MfrSignal(val id: String) {
     REAR_MOTOR_POWER("rearMotorPower"),                                   // kW, + traction / − regen                                            // % (dashboard SOC)
     BATTERY_CURRENT("batteryCurrent"),                                    // A, + = discharging
     BATTERY_VOLTAGE("batteryVoltage"),                                    // V
-    AUX_BATTERY_VOLTAGE("auxBatteryVoltage");                             // V (12 V battery)
+    AUX_BATTERY_VOLTAGE("auxBatteryVoltage"),                             // V (12 V battery)
+    BATTERY_TEMP("batteryTemp"),                                          // °C, average of the pack sensors
+    BATTERY_TEMP_MAX("batteryTempMax"), BATTERY_TEMP_MIN("batteryTempMin");                             // V (12 V battery)
 
     companion object {
         fun byId(id: String) = entries.firstOrNull { it.id.equals(id, true) }

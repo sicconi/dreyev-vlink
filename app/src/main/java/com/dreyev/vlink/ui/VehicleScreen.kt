@@ -60,11 +60,11 @@ fun VehicleScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double
             CardHeader("Odometer") { SourceBadge(s.odometerKm, Source.OBD, "A6") }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 val v = s.odometerKm?.value?.let { u.distance(it) }
-                val digits = v?.let { String.format(Locale.US, "%08.1f", it).replace(".", "") } ?: "-------"
-                digits.forEachIndexed { i, ch ->
-                    val last = v != null && i == digits.length - 1
-                    Box(Modifier.size(30.dp, 40.dp).clip(RoundedCornerShape(6.dp)).background(if (last) C.text else C.bg), contentAlignment = Alignment.Center) {
-                        Text(ch.toString(), color = if (last) C.bg else if (v == null) C.textFaint else C.text, fontFamily = MonoFont, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                // Cars report whole km or miles, so there is no tenths digit to show.
+                val digits = v?.let { String.format(Locale.US, "%07d", kotlin.math.floor(it + 1e-6).toLong()) } ?: "-------"
+                digits.forEach { ch ->
+                    Box(Modifier.size(32.dp, 40.dp).clip(RoundedCornerShape(6.dp)).background(C.bg), contentAlignment = Alignment.Center) {
+                        Text(ch.toString(), color = if (v == null) C.textFaint else C.text, fontFamily = MonoFont, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 Text(u.distanceUnit, color = C.textMuted, fontSize = 13.sp, modifier = Modifier.padding(start = 6.dp))
@@ -92,6 +92,10 @@ fun VehicleScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double
                         s.hvVoltageV?.value?.let { "%.0f V".format(it) },
                         s.hvPowerKw?.value?.let { "%.1f kW".format(it) },
                     ).joinToString(" · ").ifEmpty { "Battery N/A" },
+                    color = C.textFaint, fontSize = 11.sp,
+                )
+                Text(
+                    "Battery temp " + batteryTempText(s, u),
                     color = C.textFaint, fontSize = 11.sp,
                 )
             } else DashCard(Modifier.weight(1f)) {

@@ -21,11 +21,11 @@ object Downloads {
     fun displayPath(name: String) = "Downloads/$FOLDER/$name"
 
     /** Copy [file]; returns the display path, or null if the copy failed. */
-    fun save(context: Context, file: File): String? = try {
+    fun save(context: Context, file: File, mime: String = "text/csv"): String? = try {
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
-                put(MediaStore.MediaColumns.MIME_TYPE, "text/csv")
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + FOLDER)
             }
             val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)

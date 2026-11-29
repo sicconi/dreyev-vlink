@@ -206,7 +206,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
 
 private fun previewRows(u: UnitPrefs) = listOf(
     "Speed" to "${u.fmtSpeed(75.6)} ${u.speedUnit}",
-    "Odometer" to "${u.fmtDistance(77591.9)} ${u.distanceUnit}",
+    "Odometer" to "${u.fmtOdometer(77591.9)} ${u.distanceUnit}",
     "Tire pressure" to "${u.fmtTire(242.7)} ${u.tirePressureUnit}",
     "Brake pressure" to "${UnitPrefs.fmt(u.brakePressure(40.0), 0)} ${u.brakePressureUnit}",
     "Acceleration" to "0.21 g · ${UnitPrefs.fmt(u.accelMs2(0.21 * 9.80665), 1)} ${u.accelUnit}",

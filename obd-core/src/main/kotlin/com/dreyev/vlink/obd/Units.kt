@@ -50,6 +50,8 @@ data class UnitPrefs(
     fun fmtTemp(c: Double?) = c?.let { "${fmt(temperature(it), 0)} $tempUnit" } ?: NA
     fun fmtTire(kpa: Double?) = kpa?.let { fmt(tirePressure(it), if (imperial) 1 else 2) } ?: NA
     fun fmtDistance(km: Double?) = km?.let { group(distance(it), 1) } ?: NA
+    /** Odometer in whole units: cars report whole km or miles, so a tenths digit would always read 0. */
+    fun fmtOdometer(km: Double?) = km?.let { group(kotlin.math.floor(distance(it) + 1e-6), 0) } ?: NA
     fun fmtAltitude(m: Double?) = m?.let { "${fmt(altitude(it), 0)} $altitudeUnit" } ?: NA
     fun fmtForce(kn: Double?) = kn?.let { "${fmt(force(it), if (imperial) 0 else 1)} $forceUnit" } ?: NA
 

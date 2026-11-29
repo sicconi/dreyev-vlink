@@ -63,7 +63,8 @@ fun SignalFinderScreen(app: VLinkApp, onBack: () -> Unit) {
             StatusCard(st, onStop = { app.finder.stop() }, onShare = {
                 // Latest check + scan + watch logs and the latest trip, in one share.
                 val logs = app.finder.allLogs().groupBy { it.name.substringBefore("-2") }.values.map { it.first() }
-                app.finder.share(context, logs + listOfNotNull(app.finder.latestTrip()))
+                val appLogs = com.dreyev.vlink.data.AppLog.dir(context).listFiles()?.sortedByDescending { it.lastModified() }?.take(3).orEmpty()
+                app.finder.share(context, logs + listOfNotNull(app.finder.latestTrip()) + appLogs)
             })
 
             DashCard(Modifier.fillMaxWidth()) {
@@ -152,7 +153,7 @@ private fun StatusCard(st: FinderState, onStop: () -> Unit, onShare: () -> Unit)
         }
         SendLogsButton(enabled = !st.running, onShare)
         Text(
-            "Send logs opens your phone's share menu with the latest check, scan and watch logs plus your latest trip. " +
+            "Send logs opens your phone's share menu with the latest check, scan and watch logs, your latest trip and the app's diagnostic log. " +
                 "Pick Save to Drive, email or Files, or find them later in Downloads/dreyev-vlink.",
             color = C.textFaint, fontSize = 11.sp,
         )

@@ -51,6 +51,7 @@ object TestStates {
             socPct = Reading(78.5, Source.MFR, "7E4", t), hvVoltageV = Reading(712.0, Source.MFR, "7E4", t),
             hvCurrentA = Reading(64.0, Source.MFR, "7E4", t), hvPowerKw = Reading(45.6, Source.MFR, "7E4", t),
             rearMotorKw = Reading(36.0, Source.MFR, "7E3", t),
+            batteryTempC = Reading(31.2, Source.MFR, "7E4", t), batteryTempMaxC = Reading(33.0, Source.MFR, "7E4", t), batteryTempMinC = Reading(30.0, Source.MFR, "7E4", t),
             motorRpmRear = Reading(4200.0, Source.MFR, "7E4", t), motorRpmFront = Reading(4180.0, Source.MFR, "7E4", t),
             speedKmh = s.speedKmh?.copy(source = Source.MFR, tag = "7B3"),
             tires = s.tires.mapValues { (_, ts) -> ts.copy(wheelSpeedKmh = null, caliperForceKn = null) },

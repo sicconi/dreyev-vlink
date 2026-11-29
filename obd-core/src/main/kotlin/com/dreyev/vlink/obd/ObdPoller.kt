@@ -291,6 +291,9 @@ class ObdPoller(
                 s.copy(hvVoltageV = num(), hvPowerKw = p ?: s.hvPowerKw)
             }
             MfrSignal.AUX_BATTERY_VOLTAGE -> store.update { it.copy(batteryV = num()) }
+            MfrSignal.BATTERY_TEMP -> store.update { it.copy(batteryTempC = num()) }
+            MfrSignal.BATTERY_TEMP_MAX -> store.update { it.copy(batteryTempMaxC = num()) }
+            MfrSignal.BATTERY_TEMP_MIN -> store.update { it.copy(batteryTempMinC = num()) }
         }
     }
 }

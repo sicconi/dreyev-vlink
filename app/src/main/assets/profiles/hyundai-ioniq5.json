@@ -15,8 +15,8 @@
     { "signal": "tireTempRL",     "header": "7A0", "request": "22C00B", "formula": "P-50", "unit": "C",   "intervalMs": 5000 },
     { "signal": "tireTempRR",     "header": "7A0", "request": "22C00B", "formula": "U-50", "unit": "C",   "intervalMs": 5000 },
 
-    { "signal": "steeringAngle",  "header": "730", "request": "22F010", "formula": "signed(N*256+M,16)/10", "unit": "deg", "intervalMs": 150 },
-    { "signal": "steeringAngleAlt", "header": "7D4", "request": "220101", "formula": "signed(H*256+I,16)/10", "unit": "deg", "intervalMs": 200 },
+    { "signal": "steeringAngle",  "header": "730", "request": "22F010", "formula": "(0-signed(N*256+M,16))/10", "unit": "deg", "intervalMs": 150 },
+    { "signal": "steeringAngleAlt", "header": "7D4", "request": "220101", "formula": "(0-signed(H*256+I,16))/10", "unit": "deg", "intervalMs": 200 },
     { "signal": "wheelSpeedFR",   "header": "730", "request": "22F010", "formula": "(F*256+E)/32", "unit": "km/h", "intervalMs": 150 },
     { "signal": "wheelSpeedFL",   "header": "730", "request": "22F010", "formula": "(H*256+G)/32", "unit": "km/h", "intervalMs": 150 },
     { "signal": "wheelSpeedRR",   "header": "730", "request": "22F010", "formula": "(J*256+I)/32", "unit": "km/h", "intervalMs": 150 },
@@ -24,7 +24,7 @@
     { "signal": "accelLat",       "header": "730", "request": "22F010", "formula": "(P*256+O)*8.354/65535-4.177", "unit": "m/s2", "intervalMs": 150 },
     { "signal": "accelLong",      "header": "730", "request": "22F010", "formula": "(R*256+Q)*8.354/65535-4.177", "unit": "m/s2", "intervalMs": 150 },
 
-    { "signal": "brakePedal",     "header": "7A0", "request": "22B008", "formula": "bit(G,4)", "intervalMs": 300 },
+    { "signal": "brakePedal",     "header": "7A0", "request": "22B008", "formula": "bit(G,4)", "intervalMs": 100 },
 
     { "signal": "accelPedal",     "header": "7E2", "request": "22E004", "formula": "(J*256+I)/512", "unit": "%", "intervalMs": 200 },
 
@@ -34,6 +34,9 @@
     { "signal": "odometer",       "header": "7C6", "request": "22B002", "formula": "max(G*65536+H*256+I, (J*65536+K*256+L)*1.609344)", "unit": "km", "intervalMs": 30000 },
 
     { "signal": "ready",          "header": "7E4", "request": "220101", "formula": "min(1, max(0, AZ*256+BA-100))", "intervalMs": 400 },
+    { "signal": "batteryTemp",    "header": "7E4", "request": "220101", "formula": "(signed(Q,8)+signed(R,8)+signed(S,8)+signed(T,8)+signed(U,8))/5", "unit": "C", "intervalMs": 400 },
+    { "signal": "batteryTempMax", "header": "7E4", "request": "220101", "formula": "signed(O,8)", "unit": "C", "intervalMs": 400 },
+    { "signal": "batteryTempMin", "header": "7E4", "request": "220101", "formula": "signed(P,8)", "unit": "C", "intervalMs": 400 },
     { "signal": "batteryCurrent", "header": "7E4", "request": "220101", "formula": "signed(K*256+L,16)/10", "unit": "A", "intervalMs": 400 },
     { "signal": "batteryVoltage", "header": "7E4", "request": "220101", "formula": "(M*256+N)/10", "unit": "V", "intervalMs": 400 },
     { "signal": "motorRpmRear",   "header": "7E4", "request": "220101", "formula": "signed(BB*256+BC,16)", "unit": "rpm", "intervalMs": 400 },

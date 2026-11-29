@@ -56,6 +56,13 @@ fun powerState(kw: Double?): String = when {
     else -> "COASTING"
 }
 
+/** HV battery temperature: pack average, with the coldest–hottest sensors, e.g. "88 °F (86–91 °F)". */
+fun batteryTempText(s: VehicleState, u: UnitPrefs): String {
+    val avg = s.batteryTempC?.value ?: return "N/A"
+    val lo = s.batteryTempMinC?.value; val hi = s.batteryTempMaxC?.value
+    return u.fmtTemp(avg) + if (lo != null && hi != null) " (${u.fmtTemp(lo).substringBefore(' ')}–${u.fmtTemp(hi)})" else ""
+}
+
 /** EV speed gauge: same look as the other gauges, arc = speed. */
 @Composable
 fun EvSpeedGauge(s: VehicleState, u: UnitPrefs, size: Dp) {
@@ -88,8 +95,8 @@ fun PowerGauge(s: VehicleState, size: Dp, now: Long = System.currentTimeMillis()
                 val k = this.size.width / 100f
                 scale(k, k, pivot = Offset.Zero) { drawPowerArcs(total, rear?.value, front?.value) }
             }
-            Column(Modifier.fillMaxWidth().padding(top = size * 0.33f), horizontalAlignment = Alignment.CenterHorizontally) {
-                val main = (size.value * 0.19f).sp
+            Column(Modifier.fillMaxWidth().padding(top = size * 0.28f), horizontalAlignment = Alignment.CenterHorizontally) {
+                val main = (size.value * 0.25f).sp
                 Text(
                     total?.let { String.format(Locale.US, "%.0f", it) } ?: "N/A",
                     color = if (total == null) C.textFaint else C.text, fontFamily = NumberFont, fontWeight = FontWeight.SemiBold,
