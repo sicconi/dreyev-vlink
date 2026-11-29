@@ -95,8 +95,8 @@ fun PowerGauge(s: VehicleState, size: Dp, now: Long = System.currentTimeMillis()
                 val k = this.size.width / 100f
                 scale(k, k, pivot = Offset.Zero) { drawPowerArcs(total, rear?.value, front?.value) }
             }
-            Column(Modifier.fillMaxWidth().padding(top = size * 0.28f), horizontalAlignment = Alignment.CenterHorizontally) {
-                val main = (size.value * 0.25f).sp
+            Column(Modifier.fillMaxWidth().padding(top = size * 0.33f), horizontalAlignment = Alignment.CenterHorizontally) {
+                val main = (size.value * 0.19f).sp
                 Text(
                     total?.let { String.format(Locale.US, "%.0f", it) } ?: "N/A",
                     color = if (total == null) C.textFaint else C.text, fontFamily = NumberFont, fontWeight = FontWeight.SemiBold,

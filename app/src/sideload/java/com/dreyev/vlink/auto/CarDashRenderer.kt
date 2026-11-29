@@ -339,9 +339,9 @@ class CarDashRenderer {
             c.drawLine(cx + (r * 0.72f * cos(a)).toFloat(), cy + (r * 0.72f * sin(a)).toFloat(), cx + (r * 0.92f * cos(a)).toFloat(), cy + (r * 0.92f * sin(a)).toFloat(), stroke)
         }
         val state = when { total == null -> "N/A"; total < -0.5 -> "REGEN"; total > 0.5 -> "TRACTION"; else -> "COASTING" }
-        text(c, total?.let { "%.0f".format(Locale.US, it) } ?: "N/A", cx, cy + r * 0.15f, r * 0.44f, if (total == null) K.faint else K.text, bold, Paint.Align.CENTER)
-        text(c, "kW", cx, cy + r * 0.31f, r * 0.11f, K.muted, regular, Paint.Align.CENTER)
-        text(c, state, cx, cy + r * 0.46f, r * 0.1f, powerColor(total), bold, Paint.Align.CENTER)
+        text(c, total?.let { "%.0f".format(Locale.US, it) } ?: "N/A", cx, cy + r * 0.1f, r * 0.36f, if (total == null) K.faint else K.text, bold, Paint.Align.CENTER)
+        text(c, "kW", cx, cy + r * 0.27f, r * 0.11f, K.muted, regular, Paint.Align.CENTER)
+        text(c, state, cx, cy + r * 0.44f, r * 0.1f, powerColor(total), bold, Paint.Align.CENTER)
         text(c, "POWER", cx, cy + r + 14f, 16f, K.dim, bold, Paint.Align.CENTER)
         fun kwTxt(v: Double?) = v?.let { "%.0f kW".format(Locale.US, it) } ?: "N/A"
         text(c, "Rear ${kwTxt(rear)} · Front ${kwTxt(front)}" + if (front != null) " est" else "", cx, cy + r + 38f, 15f, K.muted, regular, Paint.Align.CENTER)
