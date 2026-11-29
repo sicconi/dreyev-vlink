@@ -29,6 +29,8 @@ class Elm327(
 ) {
     private val mutex = Mutex()
     private var header: String? = null
+    /** Request header currently set on the adapter (null = functional 7DF). */
+    val currentHeader: String? get() = header
     private var isCan = true
     var protocol: String = "?"
         private set

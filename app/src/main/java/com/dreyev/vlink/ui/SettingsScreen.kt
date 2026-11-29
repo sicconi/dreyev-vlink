@@ -55,6 +55,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
     val scanning by app.scanner.scanning.collectAsState()
     val cal by app.motion.calStep.collectAsState()
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val u = settings.units
     var importMsg by remember { mutableStateOf<String?>(null) }
     val profiles = remember(importMsg) { app.profiles.all() }
@@ -199,7 +200,27 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
                 }
             }
-            Text("Trip logs are saved to Android/data/com.dreyev.vlink/files/trips as CSV.", color = C.textFaint, fontSize = 11.sp, modifier = Modifier.padding(bottom = 24.dp))
+            DashCard(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Start when the phone starts", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Reconnects to your adapter in the background after a restart. Off by default.", color = C.textFaint, fontSize = 11.sp)
+                    }
+                    Switch(settings.startAtBoot, { v -> scope.launch { app.settingsRepo.setStartAtBoot(v) } },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
+            }
+
+            // ---- Close ----
+            DashCard(Modifier.fillMaxWidth()) {
+                SectionLabel("Close app")
+                Text("Disconnects from the adapter, stops GPS and the background service, and closes the app. Open it again any time.", color = C.textFaint, fontSize = 11.sp)
+                ActionButton("Close app", C.red) {
+                    app.shutdown()
+                    (context as? android.app.Activity)?.finishAndRemoveTask()
+                }
+            }
+            Text("Trip logs are saved to Downloads/dreyev-vlink as CSV.", color = C.textFaint, fontSize = 11.sp, modifier = Modifier.padding(bottom = 24.dp))
         }
     }
 }

@@ -20,7 +20,7 @@ class ObdPoller(
     private val clock: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = {},
 ) {
-    private class Item(val key: String, var intervalMs: Long, val action: suspend () -> ObdResult) {
+    private class Item(val key: String, var intervalMs: Long, val header: String? = null, val action: suspend () -> ObdResult) {
         var lastRun = 0L
         var misses = 0
         val baseInterval = intervalMs
@@ -55,9 +55,14 @@ class ObdPoller(
         rateWindowStart = clock()
         while (currentCoroutineContext().isActive) {
             val now = clock()
-            val due = items.filter { now - it.lastRun >= it.intervalMs }
-                .maxByOrNull { (now - it.lastRun).toDouble() / it.intervalMs }
-            if (due == null) { delay(10); continue }
+            // Most overdue first, but a due request on the header already set wins if it is
+            // nearly as overdue: switching headers costs two extra adapter round trips.
+            val ready = items.filter { now - it.lastRun >= it.intervalMs }
+            fun urgency(i: Item) = (now - i.lastRun).toDouble() / i.intervalMs
+            val top = ready.maxByOrNull(::urgency)
+            if (top == null) { delay(5); continue }
+            val sameHeader = ready.filter { it.header == elm.currentHeader }.maxByOrNull(::urgency)
+            val due = if (sameHeader != null && urgency(sameHeader) >= urgency(top) * 0.7) sameHeader else top
             due.lastRun = now
             val r = due.action()
             queryCount++
@@ -198,7 +203,7 @@ class ObdPoller(
             .groupBy { Triple(it.header, it.request, it.responsePrefix) }
         for ((key, pids) in groups) {
             val (header, request, prefix) = key
-            items += Item("MFR ${header ?: ""} $request", pids.minOf { it.intervalMs }) {
+            items += Item("MFR ${header ?: ""} $request", pids.minOf { it.intervalMs }, header) {
                 val r = elm.query(request, header = header, prefix = prefix, timeoutMs = 2_000)
                 if (r is ObdResult.Data) {
                     val t = clock()

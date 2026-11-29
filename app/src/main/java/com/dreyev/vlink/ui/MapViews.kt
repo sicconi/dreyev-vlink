@@ -36,6 +36,14 @@ import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.MapStyleOptions
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.google.maps.android.compose.CameraMoveStartedReason
+import com.google.maps.android.compose.CameraPositionState
+import com.google.maps.android.compose.MapType
+import kotlinx.coroutines.launch
 import com.google.maps.android.compose.Circle
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
@@ -64,6 +72,9 @@ fun TraceMap(
     zoom: Float = 16f,
     interactive: Boolean = true,
     noticeTop: Dp = 8.dp,
+    satellite: Boolean = false,
+    camera: CameraPositionState? = null,
+    onUserMove: () -> Unit = {},
 ) {
     if (!mapsAvailable()) {
         Box(modifier.background(C.cardInner)) {
@@ -75,15 +86,21 @@ fun TraceMap(
         return
     }
     val last = trail.lastOrNull()?.let { LatLng(it.first, it.second) }
-    val camera = rememberCameraPositionState { position = CameraPosition.fromLatLngZoom(last ?: LatLng(0.0, 0.0), if (last == null) 2f else zoom) }
+    val own = rememberCameraPositionState { position = CameraPosition.fromLatLngZoom(last ?: LatLng(0.0, 0.0), if (last == null) 2f else zoom) }
+    val camera = camera ?: own
+    LaunchedEffect(camera) {
+        // First fix after the map opened at (0, 0): jump there instead of flying across the globe.
+        if (last != null && camera.position.zoom < 5f) camera.position = CameraPosition.fromLatLngZoom(last, zoom)
+    }
     val dark = C.isDark
-    val style = remember(dark) { if (dark) MapStyleOptions(DARK_MAP_STYLE) else null }
+    val style = remember(dark, satellite) { if (dark && !satellite) MapStyleOptions(DARK_MAP_STYLE) else null }
     GoogleMap(
         modifier = modifier,
         cameraPositionState = camera,
-        properties = MapProperties(mapStyleOptions = style, isBuildingEnabled = false, isTrafficEnabled = false),
+        properties = MapProperties(mapStyleOptions = style, isBuildingEnabled = false, isTrafficEnabled = false, mapType = if (satellite) MapType.HYBRID else MapType.NORMAL),
         uiSettings = MapUiSettings(
-            zoomControlsEnabled = false, mapToolbarEnabled = false, myLocationButtonEnabled = false,
+            // The compass appears while the map is rotated; tap it to turn north up again.
+            compassEnabled = interactive, zoomControlsEnabled = false, mapToolbarEnabled = false, myLocationButtonEnabled = false,
             scrollGesturesEnabled = interactive, zoomGesturesEnabled = interactive, rotationGesturesEnabled = interactive, tiltGesturesEnabled = false,
         ),
     ) {
@@ -93,6 +110,10 @@ fun TraceMap(
         if (last != null) {
             Circle(center = last, radius = 6.0, fillColor = C.obd, strokeColor = C.card, strokeWidth = 4f)
         }
+    }
+    // Any pan, pinch or twist by the driver stops following, so the map stays where they put it.
+    LaunchedEffect(camera.isMoving) {
+        if (camera.isMoving && camera.cameraMoveStartedReason == CameraMoveStartedReason.GESTURE) onUserMove()
     }
     LaunchedEffect(last, follow, headingDeg) {
         if (follow && last != null) {
@@ -107,9 +128,25 @@ fun TraceMap(
 @Composable
 fun MapScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>, onClear: () -> Unit) {
     var follow by rememberSaveable { mutableStateOf(true) }
+    var satellite by rememberSaveable { mutableStateOf(false) }
     val moving = (s.gps?.value?.speedKmh ?: 0.0) > 5.0
+    val live = mapsAvailable()
+    val last = trail.lastOrNull()?.let { LatLng(it.first, it.second) }
+    val camera = rememberCameraPositionState { position = CameraPosition.fromLatLngZoom(last ?: LatLng(0.0, 0.0), if (last == null) 2f else 16.5f) }
+    val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxSize()) {
-        TraceMap(trail, if (moving) s.gps?.value?.headingDeg else null, Modifier.fillMaxSize(), follow = follow, zoom = 16.5f, noticeTop = 84.dp)
+        TraceMap(
+            trail, if (moving) s.gps?.value?.headingDeg else null, Modifier.fillMaxSize(), follow = follow, zoom = 16.5f, noticeTop = 84.dp,
+            satellite = satellite, camera = camera, onUserMove = { follow = false },
+        )
+        if (live) {
+            // Right side: map / satellite, zoom in, zoom out.
+            Column(Modifier.align(Alignment.CenterEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
+                MapButton(if (satellite) "Map" else "Satellite", C.textDim) { satellite = !satellite }
+                RoundMapButton("+", "Zoom in") { scope.launch { camera.animate(CameraUpdateFactory.zoomIn(), 250) } }
+                RoundMapButton("−", "Zoom out") { scope.launch { camera.animate(CameraUpdateFactory.zoomOut(), 250) } }
+            }
+        }
         // Top overlay: speed and trace length
         Row(Modifier.align(Alignment.TopStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MapChip("Speed", (s.speedKmh?.value ?: s.gps?.value?.speedKmh)?.let { u.fmtSpeed(it) + " " + u.speedUnit } ?: "N/A")
@@ -124,6 +161,15 @@ fun MapScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>, 
             Text("Waiting for GPS fix…", Modifier.align(Alignment.BottomStart).padding(16.dp).clip(RoundedCornerShape(8.dp)).background(C.card.copy(alpha = 0.9f)).padding(8.dp), color = C.textDim, fontSize = 12.sp)
         }
     }
+}
+
+@Composable
+private fun RoundMapButton(label: String, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).background(C.card.copy(alpha = 0.95f)).border(1.dp, C.border, RoundedCornerShape(24.dp))
+            .semantics { contentDescription = description }.clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = C.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold) }
 }
 
 @Composable

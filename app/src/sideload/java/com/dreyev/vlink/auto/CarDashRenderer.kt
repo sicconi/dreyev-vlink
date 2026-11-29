@@ -383,15 +383,36 @@ class CarDashRenderer {
         text(c, UnitPrefs.signedG(r?.value), 1164f, y + 6f, 17f, if (r == null) K.faint else K.text, bold, Paint.Align.RIGHT)
     }
 
+    private val gTrail = com.dreyev.vlink.ui.GTrail()
+
+    /** ±1 g friction circle: 0.35 g yellow (hard), 0.5 g orange (extreme), 3-second trail. */
     private fun friction(c: Canvas, cx: Float, cy: Float, r: Float, lat: Double?, lon: Double?) {
+        val now = System.currentTimeMillis()
+        val trail = gTrail.add(lat, lon, now)
+        val hard = 0xFFFFC53D.toInt(); val extreme = 0xFFFF8A3D.toInt()
         fill.color = K.inner; c.drawCircle(cx, cy, r, fill)
         stroke.color = K.grid; stroke.strokeWidth = 2f; c.drawCircle(cx, cy, r, stroke)
-        stroke.pathEffect = DashPathEffect(floatArrayOf(5f, 5f), 0f); c.drawCircle(cx, cy, r / 2, stroke); stroke.pathEffect = null
+        stroke.pathEffect = DashPathEffect(floatArrayOf(5f, 5f), 0f); c.drawCircle(cx, cy, r * 0.75f, stroke); stroke.pathEffect = null
         c.drawLine(cx - r, cy, cx + r, cy, stroke); c.drawLine(cx, cy - r, cx, cy + r, stroke)
+        stroke.strokeWidth = 2.5f
+        stroke.color = extreme; c.drawCircle(cx, cy, r * 0.5f, stroke)
+        stroke.color = hard; c.drawCircle(cx, cy, r * 0.35f, stroke)
+        text(c, ".35", cx - 3f, cy - r * 0.35f + 11f, 11f, hard, bold, Paint.Align.RIGHT)
+        text(c, ".5", cx + 3f, cy - r * 0.5f + 11f, 11f, extreme, bold)
+        text(c, "1g", cx + 3f, cy - r + 12f, 11f, K.muted, bold)
+        fun px(la: Double) = cx + (la.coerceIn(-1.0, 1.0) * r).toFloat()
+        fun py(lo: Double) = cy - (lo.coerceIn(-1.0, 1.0) * r).toFloat()
+        stroke.strokeWidth = 3f
+        for (i in 1 until trail.size) {
+            val a = trail[i - 1]; val b = trail[i]
+            val alpha = (180 * (1f - ((now - b.third) / 3_000f).coerceIn(0f, 1f))).toInt()
+            stroke.color = (alpha shl 24) or (K.phone and 0xFFFFFF)
+            c.drawLine(px(a.first), py(a.second), px(b.first), py(b.second), stroke)
+        }
         if (lat != null && lon != null) {
-            val x = cx + (lat.coerceIn(-1.0, 1.0) * r).toFloat(); val y = cy - (lon.coerceIn(-1.0, 1.0) * r).toFloat()
-            stroke.color = K.phone; stroke.strokeWidth = 3f; c.drawLine(cx, cy, x, y, stroke)
-            fill.color = K.phone; c.drawCircle(x, y, 10f, fill)
+            val mag = kotlin.math.hypot(lat, lon)
+            fill.color = when { mag >= 0.5 -> extreme; mag >= 0.35 -> hard; else -> K.phone }
+            c.drawCircle(px(lat), py(lon), 10f, fill)
         }
     }
 

@@ -27,6 +27,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -273,21 +276,62 @@ fun BeltStatus(buckled: Boolean?, passenger: Boolean, source: Reading<*>?) {
 }
 
 /** Friction circle: lateral (x) vs longitudinal (y) g, ring = 1 g, dashed = 0.5 g. */
+/** Rolling 3-second history of the G-force dot, so the friction circle can draw a trail. */
+class GTrail(private val windowMs: Long = 3_000) {
+    private val pts = ArrayDeque<Triple<Double, Double, Long>>()
+    fun add(lat: Double?, lon: Double?, t: Long): List<Triple<Double, Double, Long>> {
+        if (lat != null && lon != null && (pts.isEmpty() || t - pts.last().third >= 40)) pts.addLast(Triple(lat, lon, t))
+        while (pts.isNotEmpty() && t - pts.first().third > windowMs) pts.removeFirst()
+        return pts.toList()
+    }
+}
+
+/** Friction-circle zones: hard driving from 0.35 g, extreme from 0.5 g. */
+val G_HARD = Color(0xFFFFC53D)
+val G_EXTREME = Color(0xFFFF8A3D)
+
+/**
+ * Friction circle on a ±1 g scale with labeled rings (0.35 g yellow = hard, 0.5 g orange =
+ * extreme, 0.75 g and 1 g grey) and a fading trail of the last 3 seconds.
+ */
 @Composable
-fun FrictionCircle(latG: Double?, longG: Double?, size: Dp = 120.dp) {
+fun FrictionCircle(latG: Double?, longG: Double?, size: Dp = 120.dp, now: Long = System.currentTimeMillis()) {
+    val history = remember { GTrail() }
+    val trail = history.add(latG, longG, now)
     Canvas(Modifier.size(size).semantics { contentDescription = "Friction circle" }) {
         val k = this.size.width / 100f
         scale(k, k, pivot = Offset.Zero) {
-            drawCircle(C.cardInner, 44f, Offset(50f, 50f))
-            drawCircle(C.grid, 44f, Offset(50f, 50f), style = Stroke(1f))
-            drawCircle(C.grid, 22f, Offset(50f, 50f), style = Stroke(1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 2f))))
+            val c = Offset(50f, 50f); val r = 44f
+            drawCircle(C.cardInner, r, c)
+            drawCircle(C.grid, r, c, style = Stroke(1f))
+            drawCircle(C.grid, r * 0.75f, c, style = Stroke(0.8f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 2f))))
+            drawCircle(G_EXTREME.copy(alpha = 0.85f), r * 0.5f, c, style = Stroke(1.1f))
+            drawCircle(G_HARD.copy(alpha = 0.85f), r * 0.35f, c, style = Stroke(1.1f))
             drawLine(C.grid, Offset(6f, 50f), Offset(94f, 50f), 0.8f)
             drawLine(C.grid, Offset(50f, 6f), Offset(50f, 94f), 0.8f)
+            // Ring labels along the top of the vertical axis (0.35 left, the rest right, so they don't collide).
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 5.2f; isFakeBoldText = true }
+            fun label(t: String, gy: Float, color: Color, left: Boolean) {
+                paint.color = color.toArgb()
+                paint.textAlign = if (left) android.graphics.Paint.Align.RIGHT else android.graphics.Paint.Align.LEFT
+                drawContext.canvas.nativeCanvas.drawText(t, if (left) 49f else 51f, 50f - r * gy + 4.6f, paint)
+            }
+            label(".35", 0.35f, G_HARD, true)
+            label(".5", 0.5f, G_EXTREME, false)
+            label(".75", 0.75f, C.textMuted, false)
+            label("1g", 1f, C.textMuted, false)
+            fun pos(lat: Double, lon: Double) = Offset(50f + (lat.coerceIn(-1.0, 1.0) * r).toFloat(), 50f - (lon.coerceIn(-1.0, 1.0) * r).toFloat())
+            // Trail: older points fade out.
+            for (i in 1 until trail.size) {
+                val a = trail[i - 1]; val b = trail[i]
+                val age = ((now - b.third) / 3_000f).coerceIn(0f, 1f)
+                drawLine(C.phone.copy(alpha = 0.7f * (1f - age)), pos(a.first, a.second), pos(b.first, b.second), 1.6f, StrokeCap.Round)
+            }
             if (latG != null && longG != null) {
-                val x = 50f + (latG.coerceIn(-1.0, 1.0) * 44).toFloat()
-                val y = 50f - (longG.coerceIn(-1.0, 1.0) * 44).toFloat()
-                drawLine(C.phone.copy(alpha = 0.6f), Offset(50f, 50f), Offset(x, y), 1.5f)
-                drawCircle(C.phone, 5f, Offset(x, y))
+                val p = pos(latG, longG)
+                val mag = kotlin.math.hypot(latG, longG)
+                val dot = when { mag >= 0.5 -> G_EXTREME; mag >= 0.35 -> G_HARD; else -> C.phone }
+                drawCircle(dot, 5f, p)
             }
         }
     }

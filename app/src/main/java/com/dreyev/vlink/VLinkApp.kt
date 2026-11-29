@@ -98,6 +98,20 @@ class VLinkApp : Application() {
         kotlinx.coroutines.delay(800) // let the adapter drop the old Bluetooth link
     }
 
+    /**
+     * "Close app": drop the adapter link, stop GPS and motion sensors and the background
+     * service. The activity then finishes itself.
+     */
+    fun shutdown() {
+        com.dreyev.vlink.data.AppLog.event("close app")
+        trips.stop()
+        connection.stop()
+        simulated = false
+        location.stop()
+        motion.stop()
+        stopService(Intent(this, ObdService::class.java))
+    }
+
     /** Give the adapter back to the dashboard after the signal finder. */
     fun resumeLink() { if (simulated) startDemo() else autoConnect() }
 

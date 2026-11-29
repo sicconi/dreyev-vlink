@@ -19,7 +19,8 @@ import kotlinx.coroutines.runBlocking
 object TestStates {
     fun simulated(): VehicleState = runBlocking {
         val store = VehicleStore()
-        val sim = SimulatedElm327(latencyMs = 1)
+        // Frozen simulator clock: every reply describes the same instant, so snapshots don't depend on poll order.
+        val sim = SimulatedElm327(clock = { 0L }, latencyMs = 1)
         val demo = ManufacturerProfile.fromJson(SimulatedElm327.DEMO_PROFILE_JSON)
         val job = launch(Dispatchers.Default) { ObdPoller(Elm327(sim), store, sim.name, sim.kind, true, { _ -> demo }).run() }
         delay(3_500)
