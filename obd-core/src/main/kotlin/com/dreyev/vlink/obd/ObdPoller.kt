@@ -24,6 +24,8 @@ class ObdPoller(
         var lastRun = 0L
         var misses = 0
         val baseInterval = intervalMs
+        // Achieved rate, logged every 30 s so car tests show what each request really gets.
+        var runs = 0
     }
 
     private val accel = SpeedDerivative()
@@ -31,6 +33,11 @@ class ObdPoller(
     private var profile: ManufacturerProfile = ManufacturerProfile.NONE
     private var queryCount = 0
     private var rateWindowStart = 0L
+    private var statsWindowStart = 0L
+    // Turn lamps blink (~0.35 s on, ~0.35 s off), so a single sample can land in the dark
+    // half. Hold "on" for a little over one blink period after the last lit sample.
+    private var lastLeftOn = Long.MIN_VALUE / 2
+    private var lastRightOn = Long.MIN_VALUE / 2
 
     suspend fun run() {
         store.updateLink { it.copy(state = LinkState.INITIALIZING, deviceName = transportName, transport = transportKind, simulated = simulated, message = "Initializing adapter…") }
@@ -66,6 +73,7 @@ class ObdPoller(
             due.lastRun = now
             val r = due.action()
             queryCount++
+            due.runs++
             when (r) {
                 is ObdResult.Data -> { due.misses = 0; due.intervalMs = due.baseInterval }
                 else -> {
@@ -78,6 +86,15 @@ class ObdPoller(
                 val hz = queryCount * 1000.0 / (now - rateWindowStart)
                 store.updateLink { it.copy(pollHz = hz) }
                 queryCount = 0; rateWindowStart = now
+            }
+            if (statsWindowStart == 0L) statsWindowStart = now
+            if (now - statsWindowStart >= 30_000) {
+                val secs = (now - statsWindowStart) / 1000.0
+                log("poll rates (avg ms between reads, wanted): " + items.filter { it.runs > 0 }.joinToString("; ") {
+                    "${it.key} ${(secs * 1000 / it.runs).toInt()}/${it.intervalMs}"
+                })
+                items.forEach { it.runs = 0 }
+                statsWindowStart = now
             }
         }
     }
@@ -260,8 +277,14 @@ class ObdPoller(
             MfrSignal.TIRE_TEMP_FR -> store.updateTire(Corner.FR) { it.copy(tempC = num()) }
             MfrSignal.TIRE_TEMP_RL -> store.updateTire(Corner.RL) { it.copy(tempC = num()) }
             MfrSignal.TIRE_TEMP_RR -> store.updateTire(Corner.RR) { it.copy(tempC = num()) }
-            MfrSignal.TURN_LEFT -> store.update { it.copy(turnLeft = bool()) }
-            MfrSignal.TURN_RIGHT -> store.update { it.copy(turnRight = bool()) }
+            MfrSignal.TURN_LEFT -> {
+                if (v != 0.0) lastLeftOn = t
+                store.update { it.copy(turnLeft = Reading(t - lastLeftOn < TURN_HOLD_MS, Source.MFR, tag, t)) }
+            }
+            MfrSignal.TURN_RIGHT -> {
+                if (v != 0.0) lastRightOn = t
+                store.update { it.copy(turnRight = Reading(t - lastRightOn < TURN_HOLD_MS, Source.MFR, tag, t)) }
+            }
             MfrSignal.BELT_DRIVER -> store.update { it.copy(beltDriver = bool()) }
             MfrSignal.BELT_PASSENGER -> store.update { it.copy(beltPassenger = bool()) }
             MfrSignal.ACCEL_LONG -> store.update {
@@ -300,5 +323,9 @@ class ObdPoller(
             MfrSignal.BATTERY_TEMP_MAX -> store.update { it.copy(batteryTempMaxC = num()) }
             MfrSignal.BATTERY_TEMP_MIN -> store.update { it.copy(batteryTempMinC = num()) }
         }
+    }
+
+    private companion object {
+        const val TURN_HOLD_MS = 900L
     }
 }

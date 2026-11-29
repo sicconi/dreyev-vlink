@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -100,8 +101,8 @@ fun TraceMap(
         cameraPositionState = camera,
         properties = MapProperties(mapStyleOptions = style, isBuildingEnabled = false, isTrafficEnabled = false, mapType = if (satellite) MapType.HYBRID else MapType.NORMAL),
         uiSettings = MapUiSettings(
-            // The compass appears while the map is rotated; tap it to turn north up again.
-            compassEnabled = interactive, zoomControlsEnabled = false, mapToolbarEnabled = false, myLocationButtonEnabled = false,
+            // The map's own compass sits top-left, under the speed boxes; the Map tab draws its own.
+            compassEnabled = false, zoomControlsEnabled = false, mapToolbarEnabled = false, myLocationButtonEnabled = false,
             scrollGesturesEnabled = interactive, zoomGesturesEnabled = interactive, rotationGesturesEnabled = interactive, tiltGesturesEnabled = false,
         ),
     ) {
@@ -146,6 +147,13 @@ fun MapScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>, 
                 MapButton(if (satellite) "Map" else "Satellite", C.textDim) { satellite = !satellite }
             }
             Column(Modifier.align(Alignment.CenterEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
+                // Compass: always visible, needle points north; tap to turn north up again.
+                CompassButton(camera.position.bearing) {
+                    scope.launch {
+                        val p = camera.position
+                        camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(p).bearing(0f).tilt(0f).build()), 300)
+                    }
+                }
                 RoundMapButton("+", "Zoom in") { scope.launch { camera.animate(CameraUpdateFactory.zoomIn(), 250) } }
                 RoundMapButton("−", "Zoom out") { scope.launch { camera.animate(CameraUpdateFactory.zoomOut(), 250) } }
             }
@@ -172,6 +180,26 @@ fun MapScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>, 
         }
         if (s.gps == null) {
             Text("Waiting for GPS fix…", Modifier.align(Alignment.BottomStart).padding(16.dp).clip(RoundedCornerShape(8.dp)).background(C.card.copy(alpha = 0.9f)).padding(8.dp), color = C.textDim, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun CompassButton(bearing: Float, onClick: () -> Unit) {
+    Box(
+        Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).background(C.card.copy(alpha = 0.95f)).border(1.dp, C.border, RoundedCornerShape(24.dp))
+            .semantics { contentDescription = "Compass, tap for north up" }.clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        val north = C.red
+        val south = C.textDim
+        androidx.compose.foundation.Canvas(Modifier.size(32.dp)) {
+            val cx = size.width / 2; val cy = size.height / 2; val r = size.minDimension / 2
+            rotate(-bearing, androidx.compose.ui.geometry.Offset(cx, cy)) {
+                val w = r * 0.32f
+                drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(cx, cy - r); lineTo(cx + w, cy); lineTo(cx - w, cy); close() }, north)
+                drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(cx, cy + r); lineTo(cx + w, cy); lineTo(cx - w, cy); close() }, south)
+            }
         }
     }
 }

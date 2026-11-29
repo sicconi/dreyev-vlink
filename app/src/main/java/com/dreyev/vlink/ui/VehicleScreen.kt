@@ -89,13 +89,8 @@ fun VehicleScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double
                 Text(
                     listOfNotNull(
                         s.socPct?.value?.let { "SOC %.0f%%".format(it) },
-                        s.hvVoltageV?.value?.let { "%.0f V".format(it) },
                         s.hvPowerKw?.value?.let { "%.1f kW".format(it) },
                     ).joinToString(" · ").ifEmpty { "Battery N/A" },
-                    color = C.textFaint, fontSize = 11.sp,
-                )
-                Text(
-                    "Battery temp " + batteryTempText(s, u),
                     color = C.textFaint, fontSize = 11.sp,
                 )
             } else DashCard(Modifier.weight(1f)) {
@@ -110,7 +105,34 @@ fun VehicleScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double
             }
         }
 
+        BatteriesCard(s, u)
+
         GpsCard(s, u, trail)
+    }
+}
+
+/** Main (high-voltage) battery on EVs, plus the 12 V battery on every car. */
+@Composable
+private fun BatteriesCard(s: VehicleState, u: UnitPrefs) {
+    DashCard(Modifier.fillMaxWidth()) {
+        if (s.isEv) CardHeader("Batteries") { SourceBadge(s.hvVoltageV, Source.MFR, "7E4") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (s.isEv) {
+                InnerStat("Main battery", s.hvVoltageV?.value?.let { UnitPrefs.fmt(it, 0) }, "V", Modifier.weight(1f))
+                InnerStat("Main temp", s.batteryTempC?.value?.let { UnitPrefs.fmt(u.temperature(it), 0) }, u.tempUnit, Modifier.weight(1f))
+            }
+            InnerStat("12 V battery", s.batteryV?.value?.let { UnitPrefs.fmt(it, 1) }, "V", Modifier.weight(1f))
+        }
+        if (s.isEv) {
+            val lo = s.batteryTempMinC?.value; val hi = s.batteryTempMaxC?.value
+            Text(
+                listOfNotNull(
+                    if (lo != null && hi != null) "Cell temps ${UnitPrefs.fmt(u.temperature(lo), 0)}–${u.fmtTemp(hi)}" else null,
+                    s.hvCurrentA?.value?.let { "Current ${UnitPrefs.fmt(it, 0)} A" },
+                ).joinToString(" · ").ifEmpty { "Main battery data comes from the battery module (7E4)" },
+                color = C.textFaint, fontSize = 11.sp,
+            )
+        }
     }
 }
 

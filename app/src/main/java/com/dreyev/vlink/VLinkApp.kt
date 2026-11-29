@@ -68,7 +68,7 @@ class VLinkApp : Application() {
         connection = ObdConnection(
             scope, store,
             profileFor = { car -> profiles.resolve(settings.value.profileId, car, simulated) },
-            log = { Log.d("VLink", it) },
+            log = { Log.d("VLink", it); com.dreyev.vlink.data.AppLog.event("obd: $it") },
         )
     }
 

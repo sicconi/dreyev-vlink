@@ -54,8 +54,8 @@ class ScreenshotTest {
     @get:Rule
     val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5, maxPercentDifference = 0.1)
 
-    private fun portrait(tab: Tab, u: UnitPrefs = UnitPrefs(), theme: ThemeMode = ThemeMode.DARK) {
-        val s = TestStates.simulated()
+    private fun portrait(tab: Tab, u: UnitPrefs = UnitPrefs(), theme: ThemeMode = ThemeMode.DARK, ev: Boolean = false) {
+        val s = TestStates.simulated().let { if (ev) TestStates.ev(it) else it }
         val now = System.currentTimeMillis()
         paparazzi.snapshot {
             VLinkTheme(theme) {
@@ -82,6 +82,7 @@ class ScreenshotTest {
     @Test fun drivePortrait() = portrait(Tab.DRIVE)
     @Test fun tiresPortrait() = portrait(Tab.TIRES)
     @Test fun vehiclePortrait() = portrait(Tab.VEHICLE)
+    @Test fun vehicleIoniq5() = portrait(Tab.VEHICLE, ev = true)
     @Test fun mapPortrait() = portrait(Tab.MAP)
     @Test fun driveLight() = portrait(Tab.DRIVE, theme = ThemeMode.LIGHT)
     @Test fun tiresLight() = portrait(Tab.TIRES, theme = ThemeMode.LIGHT)
