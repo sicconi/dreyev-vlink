@@ -1,7 +1,7 @@
 {
   "id": "hyundai-ioniq5",
   "name": "Hyundai Ioniq 5 (2022–2024, E-GMP)",
-  "notes": "Community-published PIDs: OBDb/Hyundai-IONIQ-5 (CC BY-SA 4.0, decoded from 2022-2024 car captures), Esprit1st/Hyundai-Ioniq-5-Torque-Pro-PIDs and meatpiHQ/wican-fw. Turn signals, seat belts and brake line pressure are not in any public list; use Settings > Signal finder to look for them.",
+  "notes": "Community-published PIDs: OBDb/Hyundai-IONIQ-5 (CC BY-SA 4.0, decoded from 2022-2024 car captures), Esprit1st/Hyundai-Ioniq-5-Torque-Pro-PIDs and meatpiHQ/wican-fw. Turn signals (770 22BC07) and brake pressure (7D1 220104) were found with the Signal finder on a 2022 car. Seat belts are not found yet; use Settings > Signal finder to look for them.",
   "powertrain": "ev",
   "wmi": ["KM8KM", "KM8KN", "KM8KR", "KM8KS"],
   "brakes": { "frontPistonAreaCm2": 25.5, "rearPistonAreaCm2": 11.3 },
@@ -24,6 +24,9 @@
     { "signal": "accelLat",       "header": "730", "request": "22F010", "formula": "(P*256+O)*8.354/65535-4.177", "unit": "m/s2", "intervalMs": 150 },
     { "signal": "accelLong",      "header": "730", "request": "22F010", "formula": "(R*256+Q)*8.354/65535-4.177", "unit": "m/s2", "intervalMs": 150 },
 
+    { "signal": "turnLeft",       "header": "770", "request": "22BC07", "formula": "bit(H,2)", "intervalMs": 250 },
+    { "signal": "turnRight",      "header": "770", "request": "22BC07", "formula": "bit(H,3)", "intervalMs": 250 },
+    { "signal": "brakePressure",  "header": "7D1", "request": "220104", "formula": "max(0, signed(Q*256+R,16)/100)", "unit": "bar", "intervalMs": 150 },
     { "signal": "brakePedal",     "header": "7A0", "request": "22B008", "formula": "bit(G,4)", "intervalMs": 100 },
 
     { "signal": "accelPedal",     "header": "7E2", "request": "22E004", "formula": "(J*256+I)/512", "unit": "%", "intervalMs": 200 },

@@ -66,6 +66,8 @@ class SignalFinder(private val app: VLinkApp) {
             return
         }
         _state.update { it.copy(running = true, error = null, step = "Connecting to the adapter…", progress = 0f, changes = if (mode == Mode.WATCH) emptyList() else it.changes) }
+        // Resolve the profile while the dashboard still knows the car (VIN, EV): pausing clears it.
+        val profile = app.currentProfile()
         job = app.scope.launch {
             app.pauseLink()
             var transport = factory()
@@ -89,7 +91,7 @@ class SignalFinder(private val app: VLinkApp) {
                 log("# adapter ${info.version}, ${info.protocol}, ${info.voltage ?: "?"} V, mode $mode")
                 val prober = Prober(elm, { row -> out?.println(row.csv()) })
                 when (mode) {
-                    Mode.CHECK_PROFILE -> checkProfile(prober)
+                    Mode.CHECK_PROFILE -> checkProfile(prober, profile)
                     Mode.SCAN -> scan(prober)
                     Mode.WATCH -> watch(prober)
                 }
@@ -117,8 +119,7 @@ class SignalFinder(private val app: VLinkApp) {
         if (app.isSimulated) ({ SimulatedElm327() })
         else app.settings.value.device?.let { app.transportFor(it) }
 
-    private suspend fun checkProfile(p: Prober) {
-        val profile = app.currentProfile()
+    private suspend fun checkProfile(p: Prober, profile: com.dreyev.vlink.obd.ManufacturerProfile) {
         log("# profile ${profile.id}")
         val rows = p.checkProfile(profile) { i, n ->
             _state.update { it.copy(step = "Checking ${profile.name}: request ${minOf(i + 1, n)} of $n", progress = if (n == 0) 1f else i.toFloat() / n) }
@@ -134,9 +135,9 @@ class SignalFinder(private val app: VLinkApp) {
     }
 
     private suspend fun watch(p: Prober) {
-        val fromScan = _state.value.found.filter { it.header in Prober.WATCH_ECUS }.map { Prober.Target(it.header, it.request) }
-        val targets = fromScan.ifEmpty { KNOWN_BODY_TARGETS }
-        log("# watching ${targets.size} DIDs" + if (fromScan.isEmpty()) " (known list; run a scan first for more)" else "")
+        // A short list keeps each DID read every few seconds, so short actions aren't missed.
+        val targets = KNOWN_BODY_TARGETS
+        log("# watching ${targets.size} DIDs")
         val last = HashMap<String, IntArray>()
         var n = 0
         p.watch(targets, { marker.value }) { row ->
@@ -185,13 +186,16 @@ class SignalFinder(private val app: VLinkApp) {
         File(app.getExternalFilesDir(null) ?: app.filesDir, "trips").listFiles()?.maxByOrNull { it.lastModified() }
 
     companion object {
-        /** Body/chassis DIDs known to answer on 2022–2024 Ioniq 5 (OBDb), watched when no scan has run. */
-        val KNOWN_BODY_TARGETS = listOf(
-            "770" to "22BC03", "770" to "22BC06", "770" to "22BC10",
-            "7A0" to "22B008", "7A0" to "22B00C",
-            "730" to "22F010", "7D1" to "220104", "7D4" to "220101",
-            "7E2" to "22E004", "7C6" to "22B002",
-        ).map { (h, r) -> Prober.Target(h, r) }
+        /**
+         * Body and chassis DIDs that answer on Roberto's 2022 Ioniq 5 (scan of 2026-11-28): the
+         * body control module (770), the brake module (7D1) and 7C4. Turn signals (770 BC07) and
+         * brake pressure (7D1 0104) were found this way; seat belts are still being looked for.
+         */
+        val KNOWN_BODY_TARGETS = (
+            listOf("010B", "010C", "010D", "010E", "010F", "BC01", "BC03", "BC04", "BC05", "BC06", "BC07", "BC08", "BC09", "BC10").map { "770" to "22$it" } +
+                listOf("0100", "0104", "0105", "0106").map { "7D1" to "22$it" } +
+                listOf("0100", "0101", "0102", "0103").map { "7C4" to "22$it" }
+            ).map { (h, r) -> Prober.Target(h, r) }
 
         /** Actions offered as markers on the watch screen. */
         val MARKERS = listOf(

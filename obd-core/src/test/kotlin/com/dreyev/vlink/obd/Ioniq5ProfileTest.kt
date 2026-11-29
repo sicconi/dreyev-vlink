@@ -141,4 +141,23 @@ class Ioniq5ProfileTest {
         assertEquals(33.0, value(MfrSignal.BATTERY_TEMP_MAX, b), 1e-9)
         assertEquals(30.0, value(MfrSignal.BATTERY_TEMP_MIN, b), 1e-9)
     }
+
+    // ---- Roberto's 2022 Ioniq 5, Signal finder watch log (2026-11-28) ----
+    private fun hex(h: String) = Elm327.hexToInts(h).toIntArray()
+
+    @Test fun turnSignalsFromBcm() {
+        val left = hex("3800133E00000844AAAA"); val right = hex("3800133E00000848AAAA")
+        val hazards = hex("3800133E0000084CAAAA"); val off = hex("3800133E00000840AAAA")
+        assertEquals(1.0, value(MfrSignal.TURN_LEFT, left)); assertEquals(0.0, value(MfrSignal.TURN_RIGHT, left))
+        assertEquals(0.0, value(MfrSignal.TURN_LEFT, right)); assertEquals(1.0, value(MfrSignal.TURN_RIGHT, right))
+        assertEquals(1.0, value(MfrSignal.TURN_LEFT, hazards)); assertEquals(1.0, value(MfrSignal.TURN_RIGHT, hazards))
+        assertEquals(0.0, value(MfrSignal.TURN_LEFT, off)); assertEquals(0.0, value(MfrSignal.TURN_RIGHT, off))
+    }
+
+    @Test fun brakePressureFromBrakeModule() {
+        val firm = hex("FFFEFFFC0000000001BD000000000474194E7FFF00F0F0F4FCD5FD000011D4009DF500000000145AFD0003AAAA")
+        val rest = hex("FFFEFFFC0000000001BD000000000012FFEE7FFF00F0F0F0FCD5FC000011D0009DF5000000000032FD0004AAAA")
+        assertEquals(64.78, value(MfrSignal.BRAKE_PRESSURE, firm), 1e-9)
+        assertEquals(0.0, value(MfrSignal.BRAKE_PRESSURE, rest), 1e-9)
+    }
 }
