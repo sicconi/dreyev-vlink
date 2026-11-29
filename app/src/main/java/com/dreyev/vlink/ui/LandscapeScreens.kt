@@ -87,10 +87,8 @@ fun DriveLandscape(s: VehicleState, u: UnitPrefs) {
             StripCell("Outside", s.ambientC, Source.OBD, Modifier.weight(0.8f)) { StripValue(u.fmtTemp(s.ambientC?.value)) }
             if (s.isEv) StripCell("Battery", s.batteryTempC, Source.MFR, Modifier.weight(0.8f)) { StripValue(s.batteryTempC?.value?.let { u.fmtTemp(it) } ?: "N/A") }
             StripCell("Odometer", s.odometerKm, Source.OBD, Modifier.weight(1f)) { StripValue(s.odometerKm?.value?.let { u.fmtOdometer(it) + " " + u.distanceUnit } ?: "N/A") }
-            StripCell("GPS", s.gps, Source.PHONE, Modifier.weight(1.3f)) {
-                StripValue(s.gps?.value?.let { String.format(Locale.US, "%.5f, %.5f", it.lat, it.lon) } ?: "No fix")
-            }
-            StripCell("VIN", s.vin, Source.OBD, Modifier.weight(1.4f)) { StripValue(s.vin?.value ?: "N/A", mono = true) }
+            // Efficiency took the place of GPS coordinates and VIN (both still on Vehicle & GPS).
+            EfficiencyStrip(s, u, Modifier.weight(2.7f))
         }
     }
 }

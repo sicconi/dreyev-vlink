@@ -41,6 +41,7 @@ class VLinkApp : Application() {
     lateinit var settingsRepo: SettingsRepository; private set
     lateinit var settings: StateFlow<AppSettings>; private set
     lateinit var profiles: ProfileRepository; private set
+    lateinit var efficiency: com.dreyev.vlink.data.EfficiencyMonitor; private set
     lateinit var scanner: DeviceScanner; private set
     lateinit var location: PhoneLocation; private set
     lateinit var motion: PhoneMotion; private set
@@ -60,6 +61,7 @@ class VLinkApp : Application() {
         location = PhoneLocation(this, store)
         motion = PhoneMotion(this, store)
         trips = com.dreyev.vlink.data.TripRecorder(this, store, scope)
+        efficiency = com.dreyev.vlink.data.EfficiencyMonitor(this, store, scope)
         finder = com.dreyev.vlink.diag.SignalFinder(this)
         motion.onCalibrated = { c -> scope.launch { settingsRepo.setMountCalibration(c.encode()) } }
         scope.launch {
@@ -104,6 +106,7 @@ class VLinkApp : Application() {
      */
     fun shutdown() {
         com.dreyev.vlink.data.AppLog.event("close app")
+        efficiency.save()
         trips.stop()
         connection.stop()
         simulated = false

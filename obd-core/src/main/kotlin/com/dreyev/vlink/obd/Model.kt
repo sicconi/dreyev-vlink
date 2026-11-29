@@ -83,6 +83,10 @@ data class VehicleState(
     val vin: Reading<String>? = null,
     val batteryV: Reading<Double>? = null,
     val engine: Reading<EngineState>? = null,
+    /** Fuel use: PID 5E when the car reports it (OBD), else from air flow PID 10 (EST). */
+    val fuelRateLph: Reading<Double>? = null,
+    /** Instant / trip / long-term efficiency, worked out in the app from speed and power or fuel. */
+    val efficiency: Efficiency? = null,
 
     // Manufacturer-specific
     val brakePedalOn: Reading<Boolean>? = null,

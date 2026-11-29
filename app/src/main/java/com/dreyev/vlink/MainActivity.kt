@@ -160,7 +160,7 @@ private fun Dashboard(app: VLinkApp) {
                     when (tab) {
                         Tab.DRIVE -> DriveScreen(s, u, now)
                         Tab.TIRES -> TiresScreen(s, u, now)
-                        Tab.VEHICLE -> VehicleScreen(s, u, trail)
+                        Tab.VEHICLE -> VehicleScreen(s, u, trail, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
                         Tab.MAP -> Unit
                     }
                 }

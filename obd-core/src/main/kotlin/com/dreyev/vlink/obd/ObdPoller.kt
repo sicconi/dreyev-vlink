@@ -192,6 +192,16 @@ class ObdPoller(
         std(StandardPids.LOAD, 400) { b, t ->
             store.update { it.copy(engineLoadPct = Reading(StandardPids.percent(b), Source.OBD, "04", t)) }
         }?.let(items::add)
+        // Fuel use for efficiency (engines only): the car's own fuel rate, else air flow.
+        if (!profile.isEv) {
+            val rate = std(StandardPids.FUEL_RATE, 500) { b, t ->
+                store.update { it.copy(fuelRateLph = Reading(StandardPids.fuelRateLph(b), Source.OBD, "5E", t)) }
+            }
+            if (rate != null && StandardPids.FUEL_RATE in supported) items += rate
+            else std(StandardPids.MAF, 500) { b, t ->
+                store.update { it.copy(fuelRateLph = Reading(EfficiencyTracker.fuelLphFromMaf(StandardPids.mafGs(b)), Source.EST, "MAF", t)) }
+            }?.let(items::add)
+        }
         std(StandardPids.RUNTIME, 1_000) { b, t ->
             store.update { it.copy(runTimeS = Reading(StandardPids.runtimeS(b), Source.OBD, "1F", t)) }
         }?.let(items::add)

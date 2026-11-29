@@ -1,0 +1,83 @@
+package com.dreyev.vlink.data
+
+import android.content.Context
+import com.dreyev.vlink.obd.EfficiencyTotals
+import com.dreyev.vlink.obd.EfficiencyTracker
+import com.dreyev.vlink.obd.LinkState
+import com.dreyev.vlink.obd.Source
+import com.dreyev.vlink.obd.VehicleStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * Samples speed and battery power (or fuel rate) four times a second and publishes instant,
+ * trip and long-term efficiency into the vehicle state. Long-term totals survive restarts.
+ * A new trip starts by itself after the car has been off (no samples) for 10 minutes.
+ */
+class EfficiencyMonitor(context: Context, private val store: VehicleStore, scope: CoroutineScope) {
+    private val prefs = context.getSharedPreferences("efficiency", Context.MODE_PRIVATE)
+    private val ev = EfficiencyTracker(load("ev"))
+    private val fuel = EfficiencyTracker(load("fuel"))
+    private var lastActive = 0L
+    private var lastSave = 0L
+
+    init {
+        scope.launch {
+            while (isActive) {
+                try { tick(System.currentTimeMillis()) } catch (e: Exception) { AppLog.error("efficiency", e) }
+                delay(250)
+            }
+        }
+    }
+
+    private fun tick(now: Long) {
+        val s = store.state.value
+        if (s.link.state != LinkState.CONNECTED) return
+        val electric = s.isEv
+        val rateReading = if (electric) s.hvPowerKw else s.fuelRateLph
+        val rate = rateReading?.takeIf { now - it.timeMs < 5_000 }?.value ?: return
+        val speed = s.speedKmh?.takeIf { now - it.timeMs < 5_000 }?.value
+            ?: s.gps?.value?.speedKmh ?: return
+        val tracker = if (electric) ev else fuel
+        if (lastActive != 0L && now - lastActive > NEW_TRIP_AFTER_MS) tracker.resetTrip()
+        lastActive = now
+        val e = tracker.add(now, speed, rate, electric, estimated = !electric && rateReading.source == Source.EST)
+        store.update { it.copy(efficiency = e) }
+        if (now - lastSave > 15_000) { save(); lastSave = now }
+    }
+
+    /** Current kind's trip back to zero (the long-term average keeps it). */
+    fun resetTrip() {
+        current().resetTrip(); refresh(); save()
+    }
+
+    /** Current kind's long-term average back to zero. */
+    fun resetLongTerm() {
+        current().resetLifetime(); refresh(); save()
+    }
+
+    fun save() {
+        prefs.edit()
+            .putFloat("ev_km", ev.lifetimeTotals.km.toFloat()).putFloat("ev_energy", ev.lifetimeTotals.energy.toFloat())
+            .putFloat("fuel_km", fuel.lifetimeTotals.km.toFloat()).putFloat("fuel_energy", fuel.lifetimeTotals.energy.toFloat())
+            .apply()
+    }
+
+    private fun current() = if (store.state.value.isEv) ev else fuel
+
+    private fun refresh() {
+        // Re-publish right away so the screen shows the reset without waiting for motion.
+        store.update { s -> s.efficiency?.let { e -> s.copy(efficiency = e.copy(trip = null, tripKm = 0.0).let { x ->
+            val life = current().lifetimeTotals
+            x.copy(lifetimeKm = life.km, lifetime = if (life.km < 0.1 || life.energy <= 0) null else life.km / life.energy)
+        }) } ?: s }
+    }
+
+    private fun load(kind: String) = EfficiencyTotals(
+        prefs.getFloat("${kind}_km", 0f).toDouble(), prefs.getFloat("${kind}_energy", 0f).toDouble(),
+    )
+
+    private companion object { const val NEW_TRIP_AFTER_MS = 10 * 60_000L }
+}

@@ -120,6 +120,8 @@ fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long) {
             SteeringCard(s, Modifier.weight(1f))
         }
 
+        EfficiencyStrip(s, u, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val on = s.brakePedalOn?.value
             MiniTile(

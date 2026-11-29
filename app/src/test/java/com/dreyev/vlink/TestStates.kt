@@ -35,6 +35,8 @@ object TestStates {
                 phoneAccel = Reading(Accel3(0.12, -0.2, 1.03), Source.PHONE, "IMU", t),
                 gps = Reading(GpsFix(25.76171, -80.19180, 3.7, 74.8, 72.0, 3.0, 11), Source.PHONE, "GNSS", t),
                 gpsAccelMs2 = Reading(0.9, Source.PHONE, "GNSS", t),
+                // 34.2 / 30.8 / 32.5 mpg, from air flow.
+                efficiency = com.dreyev.vlink.obd.Efficiency(false, 14.54, false, 13.09, 42.3, 13.82, 6120.0, estimated = true),
             )
         }
         store.state.value
@@ -52,6 +54,8 @@ object TestStates {
             socPct = Reading(78.5, Source.MFR, "7E4", t), hvVoltageV = Reading(712.0, Source.MFR, "7E4", t),
             hvCurrentA = Reading(64.0, Source.MFR, "7E4", t), hvPowerKw = Reading(45.6, Source.MFR, "7E4", t),
             rearMotorKw = Reading(36.0, Source.MFR, "7E3", t),
+            // 3.4 / 3.1 / 3.6 mi/kWh.
+            efficiency = com.dreyev.vlink.obd.Efficiency(true, 5.47, false, 4.99, 42.3, 5.79, 8045.0, estimated = false),
             batteryTempC = Reading(31.2, Source.MFR, "7E4", t), batteryTempMaxC = Reading(33.0, Source.MFR, "7E4", t), batteryTempMinC = Reading(30.0, Source.MFR, "7E4", t),
             motorRpmRear = Reading(4200.0, Source.MFR, "7E4", t), motorRpmFront = Reading(4180.0, Source.MFR, "7E4", t),
             speedKmh = s.speedKmh?.copy(source = Source.MFR, tag = "7B3"),

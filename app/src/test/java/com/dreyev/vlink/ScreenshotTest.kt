@@ -95,7 +95,7 @@ class ScreenshotTest {
             VLinkTheme {
                 Column(Modifier.fillMaxSize().background(C.bg)) {
                     ScreenHeader("VLink connected", "Bluetooth Classic · ELM327 · 14 Hz", C.green, {}) { EnginePill(s) }
-                    Box(Modifier.fillMaxWidth().weight(1f)) { DriveScreen(s, UnitPrefs(), System.currentTimeMillis()) }
+                    FitToHeight(Modifier.fillMaxWidth().weight(1f)) { Box(Modifier.fillMaxWidth()) { DriveScreen(s, UnitPrefs(), System.currentTimeMillis()) } }
                     BottomTabs(Tab.entries, Tab.DRIVE) {}
                 }
             }
@@ -107,12 +107,12 @@ class ScreenshotTest {
         val s = TestStates.ev(TestStates.simulated()).copy(
             hvPowerKw = Reading(-38.0, Source.MFR, "7E4", t), rearMotorKw = Reading(-30.0, Source.MFR, "7E3", t),
             motorRpmFront = Reading(0.0, Source.MFR, "7E4", t),
-        )
+        ).let { it.copy(efficiency = it.efficiency?.copy(instant = null, recovering = true)) }
         paparazzi.snapshot {
             VLinkTheme {
                 Column(Modifier.fillMaxSize().background(C.bg)) {
                     ScreenHeader("VLink connected", "Bluetooth Classic · ELM327 · 14 Hz", C.green, {}) { EnginePill(s) }
-                    Box(Modifier.fillMaxWidth().weight(1f)) { DriveScreen(s, UnitPrefs(), t) }
+                    FitToHeight(Modifier.fillMaxWidth().weight(1f)) { Box(Modifier.fillMaxWidth()) { DriveScreen(s, UnitPrefs(), t) } }
                     BottomTabs(Tab.entries, Tab.DRIVE) {}
                 }
             }

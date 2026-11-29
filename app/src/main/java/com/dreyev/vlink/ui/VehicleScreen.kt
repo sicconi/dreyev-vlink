@@ -43,7 +43,10 @@ fun RecordButton(recording: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun VehicleScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>) {
+fun VehicleScreen(
+    s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>,
+    onResetTrip: () -> Unit = {}, onResetLongTerm: () -> Unit = {},
+) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         DashCard(Modifier.fillMaxWidth().padding(top = 8.dp)) {
             CardHeader("VIN") { SourceBadge(s.vin, Source.OBD, "09 02") }
@@ -107,6 +110,8 @@ fun VehicleScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double
 
         BatteriesCard(s, u)
 
+        EfficiencyCard(s, u, onResetTrip, onResetLongTerm)
+
         GpsCard(s, u, trail)
     }
 }
@@ -144,8 +149,8 @@ fun GpsCard(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>) {
             val detail = listOfNotNull("PHONE GNSS", g?.satellites?.let { "$it sats" }, g?.accuracyM?.let { "±${it.toInt()} m" }).joinToString(" · ")
             Badge(if (g == null) "PHONE · no fix" else detail, if (g == null) C.textFaint else C.phone, false)
         }
-        Box(Modifier.fillMaxWidth().height(128.dp).clip(RoundedCornerShape(12.dp)).background(C.cardInner).border(1.dp, C.border, RoundedCornerShape(12.dp))) {
-            TraceMap(trail, null, Modifier.fillMaxWidth().height(128.dp), zoom = 15f, interactive = false)
+        Box(Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(12.dp)).background(C.cardInner).border(1.dp, C.border, RoundedCornerShape(12.dp))) {
+            TraceMap(trail, null, Modifier.fillMaxWidth().height(96.dp), zoom = 15f, interactive = false)
             Text(if (g == null) "Waiting for GPS fix…" else "Your track · full map in the Map tab", Modifier.align(Alignment.BottomStart).padding(10.dp), color = C.textFaint, fontSize = 10.sp)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

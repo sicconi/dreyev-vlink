@@ -17,6 +17,7 @@ import com.dreyev.vlink.obd.VehicleState
 import com.dreyev.vlink.obd.Vin
 import java.util.Locale
 import kotlin.math.abs
+import androidx.compose.ui.graphics.toArgb
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -133,7 +134,29 @@ class CarDashRenderer {
         text(c, "Outside " + u.fmtTemp(s.ambientC?.value), 40f, 540f, 18f, K.dim)
         if (s.isEv) text(c, "Battery " + com.dreyev.vlink.ui.batteryTempText(s, u), 260f, 540f, 18f, K.dim)
         else text(c, "Vertical " + (s.vertical()?.value?.let { UnitPrefs.fmt(it, 2) + " g" } ?: "N/A"), 260f, 540f, 18f, K.dim)
+        efficiency(c, s, u, 505f, 540f)
         text(c, "Odometer " + (s.odometerKm?.value?.let { u.fmtOdometer(it) + " " + u.distanceUnit } ?: "N/A"), 880f, 540f, 18f, K.dim)
+    }
+
+    /** "Now 3.4  Trip 3.1  Avg 3.6 mi/kWh", with Now colored like the phone's efficiency bar. */
+    private fun efficiency(c: Canvas, s: VehicleState, u: UnitPrefs, x0: Float, y: Float) {
+        val e = s.efficiency
+        val electric = e?.electric ?: s.isEv
+        var x = x0
+        fun put(str: String, color: Int, tf: Typeface = regular, gap: Float = 10f) {
+            text(c, str, x, y, 17f, color, tf); x += measure(str, 17f, tf) + gap
+        }
+        put("Now", K.muted, gap = 5f)
+        val (now, col) = when {
+            e == null -> "N/A" to K.faint
+            e.recovering -> (if (electric) "REGEN" else "COAST") to com.dreyev.vlink.ui.EFF_REGEN.toArgb()
+            e.instant == null -> "—" to K.dim
+            else -> u.fmtEfficiency(e.instant, electric) to com.dreyev.vlink.ui.efficiencyColorArgb(e, e.instant)
+        }
+        put(now, col, bold, 14f)
+        put("Trip", K.muted, gap = 5f); put(u.fmtEfficiency(e?.trip, electric), K.text, bold, 14f)
+        put("Avg", K.muted, gap = 5f); put(u.fmtEfficiency(e?.lifetime, electric), K.text, bold, 6f)
+        put(u.efficiencyUnit(electric), K.faint)
     }
 
     // ---------------- TIRES ----------------

@@ -89,6 +89,7 @@ class SimulatedElm327(
                 "A0" -> "41A004000000"   // A6
                 "0D" -> "410D" + hx(min(255, s.speedKmh.roundToInt()))
                 "04" -> "4104" + hx((s.load * 2.55).roundToInt())
+                "10" -> if (electric) "NO DATA" else "4110" + hx(*u16(((4 + s.load * 0.35 + s.speedKmh * 0.05) * 100).roundToInt()))
                 "11" -> "4111" + hx((s.pedal * 2.55).roundToInt())
                 "49" -> "4149" + hx((s.pedal * 2.55).roundToInt())
                 "46" -> "4146" + hx(23 + 40)
