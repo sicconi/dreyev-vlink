@@ -16,6 +16,10 @@ class ObdConnection(
     private val store: VehicleStore,
     private val profileFor: (CarIdentity) -> ManufacturerProfile,
     private val log: (String) -> Unit = {},
+    /** Every adapter command and reply (very chatty: keep it out of files). */
+    private val trace: (String) -> Unit = {},
+    /** Use the speed-ups the adapter passes a check for (see [Elm327.tuneUp]). */
+    private val fastMode: () -> Boolean = { true },
 ) {
     private var job: Job? = null
     @Volatile private var current: ObdTransport? = null
@@ -35,8 +39,8 @@ class ObdConnection(
                     )
                     transport.open()
                     attempt = 0
-                    val elm = Elm327(transport, log)
-                    ObdPoller(elm, store, transport.name, transport.kind, simulated, profileFor, log = log).run()
+                    val elm = Elm327(transport, trace)
+                    ObdPoller(elm, store, transport.name, transport.kind, simulated, profileFor, log = log, fastMode = fastMode).run()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

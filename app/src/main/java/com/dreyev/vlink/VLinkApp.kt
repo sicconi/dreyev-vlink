@@ -71,6 +71,8 @@ class VLinkApp : Application() {
             scope, store,
             profileFor = { car -> profiles.resolve(settings.value.profileId, car, simulated) },
             log = { Log.d("VLink", it); com.dreyev.vlink.data.AppLog.event("obd: $it") },
+            trace = { Log.v("VLink", it) },
+            fastMode = { settings.value.fastAdapter },
         )
     }
 

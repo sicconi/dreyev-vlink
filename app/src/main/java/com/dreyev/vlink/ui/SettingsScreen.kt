@@ -211,6 +211,22 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                 }
             }
 
+            // ---- Adapter speed ----
+            DashCard(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Fast adapter mode", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "On connect, the app tests which speed-ups your adapter handles and uses only those. Turn off if readings look wrong. Applies at the next connect.",
+                            color = C.textFaint, fontSize = 11.sp,
+                        )
+                    }
+                    Switch(settings.fastAdapter, { v -> scope.launch { app.settingsRepo.setFastAdapter(v) } },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
+                state.link.adapterNote?.let { Text(it, color = C.textDim, fontSize = 11.sp) }
+            }
+
             // ---- Close ----
             DashCard(Modifier.fillMaxWidth()) {
                 SectionLabel("Close app")

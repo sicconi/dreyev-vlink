@@ -60,6 +60,8 @@ data class LinkInfo(
     val elmVersion: String? = null,
     val protocol: String? = null,
     val pollHz: Double = 0.0,
+    /** What the speed check found, e.g. "Fast mode: quick timing, single-reply shortcut · 38 ms/request". */
+    val adapterNote: String? = null,
     val message: String? = null,
     val simulated: Boolean = false,
 )

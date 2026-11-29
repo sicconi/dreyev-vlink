@@ -35,6 +35,15 @@ class Elm327(
     var protocol: String = "?"
         private set
 
+    // ---- speed-ups, switched on only after [tuneUp] checks them on this adapter and car ----
+    /** Skip ATCRA on header changes: the adapter's automatic receive filter already matches. */
+    private var skipCra = false
+    private var craMisses = 0
+    /** Append the expected reply count ("…1") to requests known to get one single-frame reply,
+     *  so the adapter answers as soon as it arrives instead of waiting out its timeout. */
+    private var countSuffix = false
+    private val singleFrame = HashMap<String, Boolean>()
+
     /** Send a raw command and return the text before the '>' prompt. */
     suspend fun command(cmd: String, timeoutMs: Long = 2_000): String = mutex.withLock {
         rawCommand(cmd, timeoutMs)
@@ -85,6 +94,63 @@ class Elm327(
     suspend fun voltage(): Double? = parseVoltage(command("ATRV"))
 
     /**
+     * Find out which speed-ups this adapter (and car) handle, and switch on only those:
+     *  1. aggressive adaptive timing (ATAT2);
+     *  2. the reply-count shortcut ("01001");
+     *  3. header changes without ATCRA (CAN only; checked against [probeHeader]/[probeRequest]).
+     * Each is verified by comparing replies with the plain way. Returns a one-line summary
+     * with the measured time per request before and after.
+     */
+    suspend fun tuneUp(probeHeader: String?, probeRequest: String?): String {
+        val base = timePerRequest("0100", null)
+        val baseProbe = probeHeader?.let { h -> probeRequest?.let { query(it, h, timeoutMs = 2_000) } }
+        val on = mutableListOf<String>()
+        val version = try { command("ATI").trim().lines().lastOrNull()?.trim() } catch (_: Exception) { null }
+
+        mutex.withLock {
+            if (rawCommand("ATAT2", 1_000).contains("OK", true)) on += "quick timing"
+        }
+        val okAt2 = (1..3).all { query("0100") is ObdResult.Data } &&
+            (baseProbe !is ObdResult.Data || (1..3).all { query(probeRequest!!, probeHeader, timeoutMs = 2_000) is ObdResult.Data })
+        if (!okAt2 && on.remove("quick timing")) mutex.withLock { rawCommand("ATAT1", 1_000) }
+
+        val plain = query("0100")
+        if (plain is ObdResult.Data) {
+            val short = mutex.withLock {
+                if (header != null) { rawCommand("ATSH" + if (isCan) "7DF" else "686AF1", 1_000); if (isCan) rawCommand("ATCRA", 1_000); header = null }
+                parse(rawCommand("01001", 1_500), "4100")
+            }
+            if (short is ObdResult.Data && short.bytes.contentEquals(plain.bytes)) { countSuffix = true; on += "single-reply shortcut" }
+        }
+
+        if (isCan && probeHeader != null && probeRequest != null && baseProbe is ObdResult.Data) {
+            val noFilter = mutex.withLock {
+                rawCommand("ATCRA", 1_000)
+                rawCommand("ATSH$probeHeader", 1_000)
+                header = probeHeader
+                parse(rawCommand(probeRequest, 2_000), defaultPrefix(probeRequest))
+            }
+            if (noFilter is ObdResult.Data && noFilter.bytes.size == baseProbe.bytes.size) { skipCra = true; on += "fewer header commands" }
+            else mutex.withLock { header = "?" } // force a full header + filter set next time
+        }
+        val after = timePerRequest("0100", null)
+        val ms = { v: Double? -> v?.let { "${it.toInt()} ms" } ?: "?" }
+        val summary = (if (on.isEmpty()) "Standard mode (no speed-ups passed the check)" else "Fast mode: " + on.joinToString(", ")) +
+            " · ${ms(base)} → ${ms(after)} per request" + (version?.let { " · $it" } ?: "")
+        log(summary)
+        return summary
+    }
+
+    /** Average round trip of [request] over a few tries, or null if it doesn't answer. */
+    private suspend fun timePerRequest(request: String, hdr: String?): Double? {
+        query(request, hdr) // header change / warm-up
+        val t0 = System.nanoTime()
+        var ok = 0
+        repeat(5) { if (query(request, hdr) is ObdResult.Data) ok++ }
+        return if (ok == 0) null else (System.nanoTime() - t0) / 1e6 / 5
+    }
+
+    /**
      * Send an OBD request such as "010D" or "221234".
      * [header] selects the target ECU for manufacturer PIDs (e.g. "7B0"); null = broadcast.
      * [prefix] overrides the expected response prefix (default: mode+0x40 followed by the PID bytes).
@@ -107,11 +173,26 @@ class Elm327(
             if (header != this.header) {
                 val target = header ?: if (isCan) "7DF" else "686AF1"
                 rawCommand("ATSH$target", 1_000)
-                if (isCan) rawCommand(if (header == null) "ATCRA" else "ATCRA${responseHeaderFor(header)}", 1_000)
+                if (isCan && !skipCra) rawCommand(if (header == null) "ATCRA" else "ATCRA${responseHeaderFor(header)}", 1_000)
                 this.header = header
             }
-            val raw = rawCommand(request.replace(" ", ""), timeoutMs)
-            RawReply(raw.trim().replace("\r", "|").replace("\n", "|"), parse(raw, prefix ?: defaultPrefix(request)))
+            val req = request.replace(" ", "")
+            val key = "$header|$req"
+            val useSuffix = countSuffix && singleFrame[key] == true
+            val raw = rawCommand(if (useSuffix) req + "1" else req, timeoutMs)
+            val result = parse(raw, prefix ?: defaultPrefix(request))
+            if (countSuffix) {
+                if (!useSuffix && result is ObdResult.Data) singleFrame[key] = isSingleFrame(raw)
+                // Shortcut gave nothing where a full wait worked: never use it for this request again.
+                if (useSuffix && result !is ObdResult.Data) singleFrame[key] = false
+            }
+            if (skipCra && header != null) {
+                if (result is ObdResult.NoData && result.reason.startsWith("unexpected")) {
+                    // Someone else's frames got through without the filter: go back to ATCRA.
+                    if (++craMisses >= 3) { skipCra = false; this.header = "?"; log("speed-up off: receive filter needed") }
+                } else if (result is ObdResult.Data) craMisses = 0
+            }
+            RawReply(raw.trim().replace("\r", "|").replace("\n", "|"), result)
         } catch (e: ElmTimeoutException) {
             RawReply("", ObdResult.Failure("timeout"))
         }
@@ -183,6 +264,12 @@ class Elm327(
                 }
             }
             return ObdResult.NoData("unexpected reply: ${lines.joinToString("|")}")
+        }
+
+        /** One line, no ISO-TP "0:" segments, at most 7 data bytes: a CAN single frame. */
+        fun isSingleFrame(raw: String): Boolean {
+            val lines = raw.split('\r', '\n').map { it.trim().replace(" ", "") }.filter { it.isNotEmpty() && !it.startsWith("SEARCHING", true) }
+            return lines.size == 1 && !Regex("^[0-9A-F]:").containsMatchIn(lines[0]) && lines[0].length <= 14
         }
 
         fun hexToInts(s: String): List<Int> = s.chunked(2).filter { it.length == 2 }.mapNotNull { it.toIntOrNull(16) }

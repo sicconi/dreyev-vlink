@@ -19,6 +19,7 @@ class ObdPoller(
     private val pickProfile: (CarIdentity) -> ManufacturerProfile,
     private val clock: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = {},
+    private val fastMode: () -> Boolean = { true },
 ) {
     private class Item(val key: String, var intervalMs: Long, val header: String? = null, val action: suspend () -> ObdResult) {
         var lastRun = 0L
@@ -54,8 +55,12 @@ class ObdPoller(
         profile = pickProfile(CarIdentity(vin, ev, why))
         for (c in profile.initCommands) elm.command(c)
         store.update { it.copy(profileName = profile.name, isEv = profile.isEv || ev, powertrainNote = (if (ev) "Electric" else "Combustion / hybrid") + " · " + why) }
+        val note = if (fastMode()) {
+            val probe = profile.pids.filter { it.header != null }.minByOrNull { it.intervalMs }
+            try { elm.tuneUp(probe?.header, probe?.request) } catch (e: Exception) { log("speed check failed: ${e.message}"); null }
+        } else "Standard mode (fast adapter mode is off)"
         store.updateLink {
-            it.copy(state = LinkState.CONNECTED, elmVersion = info.version, protocol = info.protocol, message = null)
+            it.copy(state = LinkState.CONNECTED, elmVersion = info.version, protocol = info.protocol, message = null, adapterNote = note)
         }
 
         val items = buildSchedule()
