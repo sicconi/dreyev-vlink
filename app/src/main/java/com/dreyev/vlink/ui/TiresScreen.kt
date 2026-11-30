@@ -45,14 +45,13 @@ fun TiresScreen(s: VehicleState, u: UnitPrefs, now: Long) {
                 TireCard(Corner.FL, s.tires[Corner.FL], u, now)
                 TireCard(Corner.RL, s.tires[Corner.RL], u, now)
             }
-            CarTopView(s, Modifier.width(56.dp), 300.dp)
+            CarTopView(s, Modifier.width(64.dp), 380.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TireCard(Corner.FR, s.tires[Corner.FR], u, now)
                 TireCard(Corner.RR, s.tires[Corner.RR], u, now)
             }
         }
-        BrakeCard(s, u, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), 124.dp)
-        AccelCard(s, Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+        // Brakes and acceleration moved to the Dynamics page; wheel speeds stay with the tires.
     }
 }
 
@@ -63,22 +62,22 @@ fun TireCard(c: Corner, t: TireState?, u: UnitPrefs, now: Long, compact: Boolean
     DashCard(borderColor = if (low) C.mfr else C.border, radius = 16.dp, padding = if (compact) 9.dp else 11.dp) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             SectionLabel(c.label, Modifier.weight(1f))
-            Badge("TPMS·${t?.pressureKpa?.source?.name ?: "MFR"}", if (t?.pressureKpa == null) C.textFaint else C.mfr, false, small = true)
+            if (compact) Badge(t?.pressureKpa?.source?.name ?: "MFR", if (t?.pressureKpa == null) C.textFaint else C.mfr, false, small = true)
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 u.fmtTire(kpa), color = when { kpa == null -> C.textFaint; low -> C.lowAmber; else -> C.text },
-                fontFamily = NumberFont, fontSize = if (kpa == null) 22.sp else if (compact) 24.sp else 30.sp, fontWeight = FontWeight.SemiBold, lineHeight = 30.sp,
+                fontFamily = NumberFont, fontSize = if (kpa == null) 26.sp else if (compact) 28.sp else 40.sp, fontWeight = FontWeight.SemiBold, lineHeight = if (compact) 30.sp else 44.sp,
             )
-            Text(if (compact) "${u.tirePressureUnit} · ${u.fmtTemp(t?.tempC?.value)}" else u.tirePressureUnit, color = C.textMuted, fontSize = 11.sp, modifier = Modifier.padding(bottom = 3.dp))
+            Text(if (compact) "${u.tirePressureUnit} · ${u.fmtTemp(t?.tempC?.value)}" else u.tirePressureUnit, color = C.textMuted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 3.dp))
             if (low) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    Text("LOW", Modifier.clip(RoundedCornerShape(4.dp)).background(C.mfr).padding(horizontal = 6.dp, vertical = 2.dp), color = C.onAmber, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("LOW", Modifier.clip(RoundedCornerShape(4.dp)).background(C.mfr).padding(horizontal = 6.dp, vertical = 2.dp), color = C.onAmber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
-        if (!compact) Text("${u.fmtTemp(t?.tempC?.value)} tire temp", color = if (t?.tempC == null) C.textFaint else C.textDim, fontSize = 12.sp)
-        ageText(t?.pressureKpa, now)?.let { Text("Updated $it", color = C.textFaint, fontSize = 10.sp) }
+        if (!compact) Text("${u.fmtTemp(t?.tempC?.value)} tire temp", color = if (t?.tempC == null) C.textFaint else C.textDim, fontSize = 14.sp)
+        ageText(t?.pressureKpa, now)?.let { Text("Updated $it", color = C.textFaint, fontSize = 12.sp) }
         Box(Modifier.fillMaxWidth().height(1.dp).background(C.border))
         RowKV("Wheel", t?.wheelSpeedKmh?.value?.let { u.fmtSpeed(it, 1) + " " + u.speedUnit } ?: "N/A", t?.wheelSpeedKmh, Source.MFR)
         RowKV("Caliper", u.fmtForce(t?.caliperForceKn?.value), t?.caliperForceKn, Source.EST)
@@ -88,13 +87,13 @@ fun TireCard(c: Corner, t: TireState?, u: UnitPrefs, now: Long, compact: Boolean
 @Composable
 fun RowKV(k: String, v: String, r: Reading<*>?, fallback: Source) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(k, color = C.textMuted, fontSize = 11.sp)
-            Text(v, color = if (v == "N/A") C.textFaint else C.text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(k, color = C.textMuted, fontSize = 13.sp, maxLines = 1)
+            Text(v, color = if (v == "N/A") C.textFaint else C.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
         }
         val src = r?.source ?: fallback
         if (src == Source.EST) Badge("EST", if (r == null) C.textFaint else C.est, true, small = true)
-        else Text(src.name, color = if (r == null) C.textFaint else C.source(src), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        // Other sources are the card's own (MFR): no label, so the value keeps the room.
     }
 }
 
@@ -130,13 +129,13 @@ fun BrakeCard(s: VehicleState, u: UnitPrefs, modifier: Modifier = Modifier, gaug
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Brake pedal", color = C.textDim, fontSize = 12.sp)
+                    Text("Brake pedal", color = C.textDim, fontSize = 14.sp)
                     val on = s.brakePedalOn?.value
-                    Pill(when (on) { true -> "ON"; false -> "OFF"; null -> "N/A" }, if (on == true) C.redSoft else C.textDim, if (on == true) C.redBg else C.track, fontSize = 12.sp)
+                    Pill(when (on) { true -> "ON"; false -> "OFF"; null -> "N/A" }, if (on == true) C.redSoft else C.textDim, if (on == true) C.redBg else C.track, fontSize = 14.sp)
                 }
                 CaliperBar("Front caliper force", s.caliperFrontKn?.value, u, 1f)
                 CaliperBar("Rear caliper force", s.caliperRearKn?.value, u, 0.75f)
-                Text("Caliper force is estimated: pressure × piston area per corner.", color = C.textFaint, fontSize = 10.sp, lineHeight = 13.sp)
+                Text("Caliper force is estimated: pressure × piston area per corner.", color = C.textFaint, fontSize = 12.sp, lineHeight = 13.sp)
             }
         }
     }
@@ -146,8 +145,8 @@ fun BrakeCard(s: VehicleState, u: UnitPrefs, modifier: Modifier = Modifier, gaug
 fun CaliperBar(label: String, kn: Double?, u: UnitPrefs, alpha: Float) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label, color = C.textMuted, fontSize = 11.sp)
-            Text(u.fmtForce(kn), color = if (kn == null) C.textFaint else C.text, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = C.textMuted, fontSize = 13.sp)
+            Text(u.fmtForce(kn), color = if (kn == null) C.textFaint else C.text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
         FillBar(kn?.let { u.force(it) / u.forceMax }, C.red.copy(alpha = alpha), Modifier.fillMaxWidth())
     }
@@ -169,7 +168,7 @@ fun AccelCard(s: VehicleState, modifier: Modifier = Modifier) {
         AxisRow("From speed", fs)
         Text(
             "Car sensors when the make profile supports them, else phone. Vertical is phone only. “From speed” = change in OBD speed (EST).",
-            color = C.textFaint, fontSize = 10.sp, lineHeight = 13.sp,
+            color = C.textFaint, fontSize = 12.sp, lineHeight = 13.sp,
         )
     }
 }
@@ -177,9 +176,9 @@ fun AccelCard(s: VehicleState, modifier: Modifier = Modifier) {
 @Composable
 fun AxisRow(name: String, r: Reading<Double>?) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(name, Modifier.width(96.dp), color = C.textDim, fontSize = 12.sp, maxLines = 1)
+        Text(name, Modifier.width(96.dp), color = C.textDim, fontSize = 14.sp, maxLines = 1)
         AxisBar(r?.value, Modifier.weight(1f), if (r?.source == Source.EST) C.est else C.phone)
-        Text(UnitPrefs.signedG(r?.value), Modifier.width(62.dp), color = if (r == null) C.textFaint else C.text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+        Text(UnitPrefs.signedG(r?.value), Modifier.width(62.dp), color = if (r == null) C.textFaint else C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
 }
 

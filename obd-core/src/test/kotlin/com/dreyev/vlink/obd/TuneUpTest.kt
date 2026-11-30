@@ -18,9 +18,8 @@ class TuneUpTest {
         assertFalse(note.isBlank())
     }
 
-    @Test fun singleFrameDetection() {
-        assertTrue(Elm327.isSingleFrame("410D3C\r\r"))
-        assertFalse(Elm327.isSingleFrame("014\r0:490201314847\r1:434D3832363333"))
-        assertFalse(Elm327.isSingleFrame("410D3C\r410D3D"))
+    @Test fun frameCounting() {
+        assertTrue(Elm327.frameCount("410D3C\r\r") == 1)
+        assertTrue(Elm327.frameCount("014\r0:490201314847\r1:434D3832363333\r2:41303034333532") == 3)
     }
 }

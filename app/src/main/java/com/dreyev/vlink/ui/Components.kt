@@ -76,7 +76,7 @@ fun Badge(text: String, color: Color, dashed: Boolean, modifier: Modifier = Modi
             )
             .padding(horizontal = 5.dp, vertical = 1.dp),
     ) {
-        Text(text, color = color, fontSize = if (small) 8.sp else 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp, maxLines = 1)
+        Text(text, color = color, fontSize = if (small) 10.sp else 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp, maxLines = 1)
     }
 }
 
@@ -89,7 +89,7 @@ private fun Modifier.dashedBorder(color: Color) = this.drawBehind {
 
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(text.uppercase(), modifier = modifier, color = C.textDim, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, maxLines = 1)
+    Text(text.uppercase(), modifier = modifier, color = C.textDim, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, maxLines = 1)
 }
 
 @Composable
@@ -185,11 +185,11 @@ fun Gauge(
                 Text(unit, color = C.textMuted, fontSize = maxOf(9f, size.value * 0.068f).sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 if (sub != null) Text(sub, color = C.textMuted, fontSize = maxOf(9f, size.value * 0.05f).sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
             }
-            Text(fmtScale(min), Modifier.align(Alignment.BottomStart).padding(start = size * 0.2f), color = C.scaleText, fontSize = 9.sp)
-            Text(fmtScale(max), Modifier.align(Alignment.BottomEnd).padding(end = size * 0.2f), color = C.scaleText, fontSize = 9.sp)
+            Text(fmtScale(min), Modifier.align(Alignment.BottomStart).padding(start = size * 0.2f), color = C.scaleText, fontSize = 11.sp)
+            Text(fmtScale(max), Modifier.align(Alignment.BottomEnd).padding(end = size * 0.2f), color = C.scaleText, fontSize = 11.sp)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(label.uppercase(), color = C.textDim, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, textAlign = TextAlign.Center, maxLines = 1)
+            Text(label.uppercase(), color = C.textDim, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, textAlign = TextAlign.Center, maxLines = 1)
             SourceBadge(source, sourceTag)
         }
     }
@@ -270,8 +270,8 @@ fun BeltStatus(buckled: Boolean?, passenger: Boolean, source: Reading<*>?) {
     val txt = when (buckled) { true -> "Buckled"; false -> "UNBUCKLED"; null -> "N/A" }
     Column(Modifier.width(56.dp).semantics { contentDescription = (if (passenger) "Passenger" else "Driver") + " seatbelt $txt" }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         SeatbeltIcon(buckled, passenger)
-        Text(txt, color = color, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(source?.source?.name ?: "MFR", color = if (source == null) C.textFaint else C.source(source.source), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text(txt, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(source?.source?.name ?: "MFR", color = if (source == null) C.textFaint else C.source(source.source), fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
 }
 

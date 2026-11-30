@@ -24,6 +24,8 @@ import com.dreyev.vlink.obd.TempUnit
 import com.dreyev.vlink.obd.VehicleState
 import com.dreyev.vlink.obd.VehicleStore
 import com.dreyev.vlink.ui.FitToHeight
+import com.dreyev.vlink.ui.DynamicsScreen
+import com.dreyev.vlink.ui.DynamicsLandscape
 import com.dreyev.vlink.ui.BottomTabs
 import com.dreyev.vlink.ui.C
 import com.dreyev.vlink.ui.DriveLandscape
@@ -67,6 +69,7 @@ class ScreenshotTest {
                         Box(Modifier.fillMaxWidth()) {
                             when (tab) {
                                 Tab.DRIVE -> DriveScreen(s, u, now)
+                                Tab.DYNAMICS -> DynamicsScreen(s, u)
                                 Tab.TIRES -> TiresScreen(s, u, now)
                                 Tab.VEHICLE -> VehicleScreen(s, u, TestStates.trail)
                                 Tab.MAP -> Unit
@@ -82,6 +85,12 @@ class ScreenshotTest {
     @Test fun drivePortrait() = portrait(Tab.DRIVE)
     @Test fun tiresPortrait() = portrait(Tab.TIRES)
     @Test fun vehiclePortrait() = portrait(Tab.VEHICLE)
+    @Test fun dynamicsPortrait() = portrait(Tab.DYNAMICS)
+    @Test fun dynamicsLandscape() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val s = TestStates.simulated()
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { DynamicsLandscape(s, UnitPrefs()) } } } } }
+    }
     @Test fun vehicleIoniq5() = portrait(Tab.VEHICLE, ev = true)
     @Test fun mapPortrait() = portrait(Tab.MAP)
     @Test fun driveLight() = portrait(Tab.DRIVE, theme = ThemeMode.LIGHT)

@@ -105,11 +105,11 @@ fun PowerGauge(s: VehicleState, size: Dp, now: Long = System.currentTimeMillis()
                 Text("kW", color = C.textMuted, fontSize = maxOf(9f, size.value * 0.068f).sp, fontWeight = FontWeight.Medium)
                 Text(powerState(total), color = color, fontSize = maxOf(9f, size.value * 0.055f).sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, modifier = Modifier.padding(top = 2.dp))
             }
-            Text("${POWER_MIN.toInt()}", Modifier.align(Alignment.BottomStart).padding(start = size * 0.17f), color = C.scaleText, fontSize = 9.sp)
-            Text("+${POWER_MAX.toInt()}", Modifier.align(Alignment.BottomEnd).padding(end = size * 0.15f), color = C.scaleText, fontSize = 9.sp)
+            Text("${POWER_MIN.toInt()}", Modifier.align(Alignment.BottomStart).padding(start = size * 0.17f), color = C.scaleText, fontSize = 11.sp)
+            Text("+${POWER_MAX.toInt()}", Modifier.align(Alignment.BottomEnd).padding(end = size * 0.15f), color = C.scaleText, fontSize = 11.sp)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("POWER", color = C.textDim, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, textAlign = TextAlign.Center)
+            Text("POWER", color = C.textDim, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, textAlign = TextAlign.Center)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MotorLegend("Rear", rear, size)
                 MotorLegend("Front", front, size)
@@ -128,7 +128,7 @@ private fun MotorLegend(name: String, r: Reading<Double>?, size: Dp) {
             v?.let { String.format(Locale.US, "%.0f kW", it) } ?: "N/A",
             color = powerColor(v), fontSize = maxOf(9f, size.value * 0.058f).sp, fontWeight = FontWeight.Bold, maxLines = 1,
         )
-        if (r?.source == Source.EST) Text("est", color = C.est, fontSize = 8.sp)
+        if (r?.source == Source.EST) Text("est", color = C.est, fontSize = 10.sp)
     }
 }
 

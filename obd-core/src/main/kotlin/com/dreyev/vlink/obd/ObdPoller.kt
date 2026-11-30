@@ -39,6 +39,10 @@ class ObdPoller(
     // half. Hold "on" for a little over one blink period after the last lit sample.
     private var lastLeftOn = Long.MIN_VALUE / 2
     private var lastRightOn = Long.MIN_VALUE / 2
+    // Fast steering source: its zero can sit a few degrees off the main sensor, so learn the offset.
+    private var fastSteer: Pair<Double, Long>? = null
+    private var mainSteer: Pair<Double, Long>? = null
+    private var steerOffset: Double? = null
 
     suspend fun run() {
         store.updateLink { it.copy(state = LinkState.INITIALIZING, deviceName = transportName, transport = transportKind, simulated = simulated, message = "Initializing adapter…") }
@@ -98,6 +102,7 @@ class ObdPoller(
                 log("poll rates (avg ms between reads, wanted): " + items.filter { it.runs > 0 }.joinToString("; ") {
                     "${it.key} ${(secs * 1000 / it.runs).toInt()}/${it.intervalMs}"
                 })
+                elm.shortcuts().takeIf { it.isNotEmpty() }?.let { log("reply-count shortcuts: " + it.entries.joinToString { (k, v) -> "$k+$v" }) }
                 items.forEach { it.runs = 0 }
                 statsWindowStart = now
             }
@@ -274,7 +279,20 @@ class ObdPoller(
                     )
                 }
             }
-            MfrSignal.STEERING_ANGLE -> store.update { it.copy(steeringDeg = num()) }
+            MfrSignal.STEERING_ANGLE -> {
+                mainSteer = v to t
+                fastSteer?.let { (fv, ft) ->
+                    if (kotlin.math.abs(t - ft) < 250) steerOffset = steerOffset?.let { it * 0.8 + (v - fv) * 0.2 } ?: (v - fv)
+                }
+                // The fast source drives the gauge while it is alive; the main one fills in otherwise.
+                if (fastSteer?.let { t - it.second < 700 } != true) store.update { it.copy(steeringDeg = num()) }
+            }
+            MfrSignal.STEERING_ANGLE_FAST -> {
+                fastSteer = v to t
+                val mainAlive = mainSteer?.let { t - it.second < 3_000 } == true
+                // Until the offset is known, wait for the main sensor if it is answering.
+                if (steerOffset != null || !mainAlive) store.update { it.copy(steeringDeg = Reading(v + (steerOffset ?: 0.0), Source.MFR, tag, t)) }
+            }
             MfrSignal.STEERING_ANGLE_ALT -> store.update {
                 val cur = it.steeringDeg
                 // Primary source wins while it is fresh; otherwise the alternate keeps the gauge alive.

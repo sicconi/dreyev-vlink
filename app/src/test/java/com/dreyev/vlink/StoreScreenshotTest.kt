@@ -90,12 +90,16 @@ class StoreScreenshotTest {
             VLinkTheme(theme) {
                 Column(Modifier.fillMaxSize().background(C.bg)) {
                     ScreenHeader(if (tab == Tab.DRIVE) "VLink connected" else tab.title, "Bluetooth Classic · ELM327 · 14 Hz", C.green, {}) { EnginePill(s) }
-                    Box(Modifier.fillMaxWidth().weight(1f)) {
-                        when (tab) {
-                            Tab.DRIVE -> DriveScreen(s, UnitPrefs(), now)
-                            Tab.TIRES -> TiresScreen(s, UnitPrefs(), now)
-                            Tab.VEHICLE -> VehicleScreen(s, UnitPrefs(), TestStates.trail)
-                            Tab.MAP -> MapScreen(s, UnitPrefs(), TestStates.trail) {}
+                    if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, UnitPrefs(), TestStates.trail) {} }
+                    else com.dreyev.vlink.ui.FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
+                        Box(Modifier.fillMaxWidth()) {
+                            when (tab) {
+                                Tab.DRIVE -> DriveScreen(s, UnitPrefs(), now)
+                                Tab.DYNAMICS -> com.dreyev.vlink.ui.DynamicsScreen(s, UnitPrefs())
+                                Tab.TIRES -> TiresScreen(s, UnitPrefs(), now)
+                                Tab.VEHICLE -> VehicleScreen(s, UnitPrefs(), TestStates.trail)
+                                Tab.MAP -> Unit
+                            }
                         }
                     }
                     BottomTabs(Tab.entries, tab) {}

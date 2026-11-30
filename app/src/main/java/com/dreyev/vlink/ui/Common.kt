@@ -34,7 +34,10 @@ import com.dreyev.vlink.obd.EngineState
 import com.dreyev.vlink.obd.LinkState
 import com.dreyev.vlink.obd.VehicleState
 
-enum class Tab(val title: String) { DRIVE("Drive"), TIRES("Tires & chassis"), VEHICLE("Vehicle & GPS"), MAP("Map") }
+/** [short] goes on the tab bar (five tabs share the width); [title] heads the page. */
+enum class Tab(val title: String, val short: String) {
+    DRIVE("Drive", "Drive"), DYNAMICS("Dynamics", "Dynamics"), TIRES("Tires", "Tires"), VEHICLE("Vehicle & GPS", "Vehicle"), MAP("Map", "Map")
+}
 
 fun linkTitle(s: VehicleState): Pair<String, Color> = when (s.link.state) {
     LinkState.CONNECTED -> (if (s.link.simulated) "Demo mode" else "VLink connected") to C.green
@@ -84,7 +87,7 @@ fun ScreenHeader(
                     StatusDot(dot)
                     Text(title, color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
-                Text(subtitle, color = C.textFaint, fontSize = 11.sp, maxLines = 1)
+                Text(subtitle, color = C.textFaint, fontSize = 13.sp, maxLines = 1)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -127,6 +130,12 @@ fun TabIcon(tab: Tab, color: Color) {
                     drawArc(color, 180f, 180f, false, Offset(4f, 9f), androidx.compose.ui.geometry.Size(16f, 16f), style = st)
                     drawLine(color, Offset(12f, 17f), Offset(16f, 12f), 1.8f, StrokeCap.Round)
                 }
+                Tab.DYNAMICS -> {
+                    // G-force circle with a dot
+                    drawCircle(color, 8.5f, Offset(12f, 12f), style = st)
+                    drawLine(color, Offset(12f, 5f), Offset(12f, 19f), 1.2f); drawLine(color, Offset(5f, 12f), Offset(19f, 12f), 1.2f)
+                    drawCircle(color, 2.6f, Offset(15.5f, 9f))
+                }
                 Tab.TIRES -> { drawCircle(color, 8f, Offset(12f, 12f), style = st); drawCircle(color, 3.5f, Offset(12f, 12f), style = st) }
                 Tab.VEHICLE -> {
                     val p = Path().apply {
@@ -161,7 +170,7 @@ fun BottomTabs(tabs: List<Tab>, current: Tab, onSelect: (Tab) -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
             ) {
                 TabIcon(t, color)
-                Text(t.title, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text(t.short, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -178,7 +187,7 @@ fun TopTabs(tabs: List<Tab>, current: Tab, onSelect: (Tab) -> Unit) {
                     .clickable(role = Role.Tab) { onSelect(t) }.heightIn(min = 40.dp).padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(t.title, color = if (sel) C.obd else C.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(t.short, color = if (sel) C.obd else C.textMuted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }

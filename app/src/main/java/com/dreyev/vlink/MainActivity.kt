@@ -44,6 +44,8 @@ import com.dreyev.vlink.ui.EnginePill
 import com.dreyev.vlink.ui.LandscapeStatus
 import com.dreyev.vlink.ui.LogoChip
 import com.dreyev.vlink.ui.FitToHeight
+import com.dreyev.vlink.ui.DynamicsScreen
+import com.dreyev.vlink.ui.DynamicsLandscape
 import com.dreyev.vlink.ui.MapScreen
 import com.dreyev.vlink.ui.RecordButton
 import com.dreyev.vlink.ui.ScreenHeader
@@ -124,7 +126,7 @@ private fun Dashboard(app: VLinkApp) {
 
     if (landscape) {
         // Landscape: Drive, Tires and Map; Vehicle info lives in the Drive bottom strip.
-        val tabs = listOf(Tab.DRIVE, Tab.TIRES, Tab.MAP)
+        val tabs = listOf(Tab.DRIVE, Tab.DYNAMICS, Tab.TIRES, Tab.MAP)
         if (tab == Tab.VEHICLE) tab = Tab.DRIVE
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -139,14 +141,21 @@ private fun Dashboard(app: VLinkApp) {
             }
             if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, trail) { app.location.clearTrail() } }
             else FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
-                Box(Modifier.fillMaxWidth()) { if (tab == Tab.DRIVE) DriveLandscape(s, u) else TiresLandscape(s, u, now) }
+                Box(Modifier.fillMaxWidth()) {
+                    when (tab) {
+                        Tab.DYNAMICS -> DynamicsLandscape(s, u)
+                        Tab.TIRES -> TiresLandscape(s, u, now)
+                        else -> DriveLandscape(s, u)
+                    }
+                }
             }
         }
     } else {
         Column(Modifier.fillMaxSize()) {
             when (tab) {
                 Tab.DRIVE -> ScreenHeader(title, linkSubtitle(s), dot, { showSettings = true }) { EnginePill(s) }
-                Tab.TIRES -> ScreenHeader("Tires & chassis", if (s.link.state == LinkState.CONNECTED) "TPMS via ${s.profileName ?: "manufacturer PIDs"}" else linkSubtitle(s), dot, { showSettings = true }) { EnginePill(s) }
+                Tab.DYNAMICS -> ScreenHeader("Dynamics", linkSubtitle(s), dot, { showSettings = true }) { EnginePill(s) }
+                Tab.TIRES -> ScreenHeader("Tires", if (s.link.state == LinkState.CONNECTED) "TPMS via ${s.profileName ?: "manufacturer PIDs"}" else linkSubtitle(s), dot, { showSettings = true }) { EnginePill(s) }
                 Tab.VEHICLE -> ScreenHeader(
                     "Vehicle & GPS",
                     listOfNotNull(s.link.protocol, s.batteryV?.value?.let { "%.1f V".format(it) }, if (s.link.simulated) "simulated" else null).joinToString(" · ").ifEmpty { linkSubtitle(s) },
@@ -159,6 +168,7 @@ private fun Dashboard(app: VLinkApp) {
                 Box(Modifier.fillMaxWidth()) {
                     when (tab) {
                         Tab.DRIVE -> DriveScreen(s, u, now)
+                        Tab.DYNAMICS -> DynamicsScreen(s, u)
                         Tab.TIRES -> TiresScreen(s, u, now)
                         Tab.VEHICLE -> VehicleScreen(s, u, trail, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
                         Tab.MAP -> Unit

@@ -160,4 +160,10 @@ class Ioniq5ProfileTest {
         assertEquals(64.78, value(MfrSignal.BRAKE_PRESSURE, firm), 1e-9)
         assertEquals(0.0, value(MfrSignal.BRAKE_PRESSURE, rest), 1e-9)
     }
+
+    @Test fun fastSteeringFromBrakeModule() {
+        // Watch log, wheel at full right lock: + = right, like the main sensor.
+        val right = hex("FFFEFFFC0000000001BE000000000012FFEE7FFF00F0F0F0FCD5FC000011D0ED0BF5FFFE00000032FD0003AAAA")
+        assertEquals(485.3, value(MfrSignal.STEERING_ANGLE_FAST, right), 1e-6)
+    }
 }

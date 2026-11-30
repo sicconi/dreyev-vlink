@@ -111,15 +111,15 @@ fun EfficiencyBar(e: Efficiency?, modifier: Modifier = Modifier, height: Dp = 10
 private fun EffTitle(unit: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         SectionLabel("Efficiency")
-        Text(" · $unit", color = C.textDim, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(" · $unit", color = C.textDim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
 @Composable
 private fun EffStat(label: String, value: String, modifier: Modifier = Modifier, color: Color = C.text, big: Boolean = false) {
     Column(modifier) {
-        Text(label.uppercase(), color = C.textMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, maxLines = 1)
-        Text(value, color = if (value == "N/A") C.textFaint else color, fontSize = if (big) 26.sp else 18.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1)
+        Text(label.uppercase(), color = C.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, maxLines = 1)
+        Text(value, color = if (value == "N/A") C.textFaint else color, fontSize = if (big) 34.sp else 24.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1)
     }
 }
 
@@ -131,7 +131,7 @@ fun EfficiencyStrip(s: VehicleState, u: UnitPrefs, modifier: Modifier = Modifier
     DashCard(modifier, radius = 14.dp, padding = 10.dp) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             EffTitle(u.efficiencyUnit(electric))
-            Text(if (e?.estimated == true) "EST" else if (electric) "MFR" else "OBD", color = C.source(if (e?.estimated == true) com.dreyev.vlink.obd.Source.EST else if (electric) com.dreyev.vlink.obd.Source.MFR else com.dreyev.vlink.obd.Source.OBD), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Text(if (e?.estimated == true) "EST" else if (electric) "MFR" else "OBD", color = C.source(if (e?.estimated == true) com.dreyev.vlink.obd.Source.EST else if (electric) com.dreyev.vlink.obd.Source.MFR else com.dreyev.vlink.obd.Source.OBD), fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val (txt, col) = instantText(e, u)
@@ -164,7 +164,7 @@ fun EfficiencyCard(s: VehicleState, u: UnitPrefs, onResetTrip: () -> Unit, onRes
         Text(
             "Trip ${u.fmtDistance(e?.tripKm ?: 0.0)} ${u.distanceUnit} · long-term ${u.fmtDistance(e?.lifetimeKm ?: 0.0)} ${u.distanceUnit}. " +
                 "A new trip starts after the car is off for 10 minutes.",
-            color = C.textFaint, fontSize = 10.sp,
+            color = C.textFaint, fontSize = 12.sp,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onResetTrip, Modifier.weight(1f)) { Text("Reset trip", color = C.text, fontSize = 13.sp) }
