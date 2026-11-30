@@ -46,6 +46,45 @@ fun linkTitle(s: VehicleState): Pair<String, Color> = when (s.link.state) {
     LinkState.DISCONNECTED -> "Not connected" to C.textFaint
 }
 
+/**
+ * Compact link status for the landscape header: a plug that is plugged in (connected; purple in
+ * demo mode) or pulled apart (connecting in amber, disconnected or lost in red, with a slash).
+ * Replaces the text title, which wrapped and squeezed the page below. Tap opens Settings.
+ */
+@Composable
+fun LinkIcon(s: VehicleState, onClick: () -> Unit) {
+    val st = s.link.state
+    val connected = st == LinkState.CONNECTED
+    val color = when (st) {
+        LinkState.CONNECTED -> if (s.link.simulated) C.phone else C.green
+        LinkState.CONNECTING, LinkState.INITIALIZING -> C.mfr
+        LinkState.ERROR -> C.red
+        LinkState.DISCONNECTED -> C.textFaint
+    }
+    val desc = linkTitle(s).first
+    Box(
+        Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).background(C.card).border(1.5.dp, color, RoundedCornerShape(22.dp))
+            .semantics { contentDescription = "Adapter: $desc" }.clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.size(28.dp)) {
+            val k = size.width / 28f
+            val gap = if (connected) 0f else 3.5f
+            // Plug (left): body plus two prongs pointing right.
+            drawRoundRect(color, androidx.compose.ui.geometry.Offset((4f - gap) * k, 9f * k), androidx.compose.ui.geometry.Size(7f * k, 10f * k), androidx.compose.ui.geometry.CornerRadius(2f * k))
+            drawLine(color, androidx.compose.ui.geometry.Offset((11f - gap) * k, 11.5f * k), androidx.compose.ui.geometry.Offset((14.5f - gap) * k, 11.5f * k), 1.8f * k)
+            drawLine(color, androidx.compose.ui.geometry.Offset((11f - gap) * k, 16.5f * k), androidx.compose.ui.geometry.Offset((14.5f - gap) * k, 16.5f * k), 1.8f * k)
+            drawLine(color, androidx.compose.ui.geometry.Offset(0f, 14f * k), androidx.compose.ui.geometry.Offset((4f - gap) * k, 14f * k), 2f * k)
+            // Socket (right).
+            drawRoundRect(color, androidx.compose.ui.geometry.Offset((14.5f + gap) * k, 9f * k), androidx.compose.ui.geometry.Size(7f * k, 10f * k), androidx.compose.ui.geometry.CornerRadius(2f * k))
+            drawLine(color, androidx.compose.ui.geometry.Offset((21.5f + gap) * k, 14f * k), androidx.compose.ui.geometry.Offset(28f * k, 14f * k), 2f * k)
+            if (st == LinkState.ERROR || st == LinkState.DISCONNECTED) {
+                drawLine(color, androidx.compose.ui.geometry.Offset(6f * k, 25f * k), androidx.compose.ui.geometry.Offset(22f * k, 3f * k), 2.2f * k, androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+        }
+    }
+}
+
 fun linkSubtitle(s: VehicleState): String = when (s.link.state) {
     LinkState.CONNECTED -> listOfNotNull(
         s.link.transport, s.link.elmVersion?.substringBefore(' ')?.let { "ELM327" },
@@ -184,7 +223,7 @@ fun TopTabs(tabs: List<Tab>, current: Tab, onSelect: (Tab) -> Unit) {
             val sel = t == current
             Box(
                 Modifier.clip(RoundedCornerShape(999.dp)).background(if (sel) C.selected else Color.Transparent)
-                    .clickable(role = Role.Tab) { onSelect(t) }.heightIn(min = 40.dp).padding(horizontal = 14.dp),
+                    .clickable(role = Role.Tab) { onSelect(t) }.heightIn(min = 40.dp).padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(t.short, color = if (sel) C.obd else C.textMuted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)

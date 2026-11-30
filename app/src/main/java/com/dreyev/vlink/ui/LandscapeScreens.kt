@@ -26,7 +26,7 @@ import java.util.Locale
 /** Status chips shown in the landscape header: brake, turn signals, belts. */
 @Composable
 fun LandscapeStatus(s: VehicleState) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         EnginePill(s)
         val on = s.brakePedalOn?.value
         Pill("BRAKE " + when (on) { true -> "ON"; false -> "OFF"; null -> "N/A" }, if (on == true) C.redSoft else C.textMuted, if (on == true) C.redBg else C.track)

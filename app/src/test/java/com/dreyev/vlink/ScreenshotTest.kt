@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.android.resources.Density
@@ -92,6 +94,31 @@ class ScreenshotTest {
         paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { DynamicsLandscape(s, UnitPrefs()) } } } } }
     }
     @Test fun vehicleIoniq5() = portrait(Tab.VEHICLE, ev = true)
+    /** Full landscape screen with the header, while the adapter is lost (demo at a desk). */
+    @Test fun landscapeReconnecting() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val base = TestStates.ev(TestStates.simulated())
+        val s = base.copy(link = base.link.copy(state = com.dreyev.vlink.obd.LinkState.ERROR, message = "Adapter not responding, retrying in 5 s"))
+        paparazzi.snapshot {
+            VLinkTheme {
+                Column(Modifier.fillMaxSize().background(C.bg)) {
+                    androidx.compose.foundation.layout.Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                    ) {
+                        com.dreyev.vlink.ui.LogoChip()
+                        com.dreyev.vlink.ui.LinkIcon(s) {}
+                        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                        com.dreyev.vlink.ui.LandscapeStatus(s)
+                        com.dreyev.vlink.ui.TopTabs(Tab.entries, Tab.DRIVE) {}
+                        com.dreyev.vlink.ui.SettingsButton {}
+                    }
+                    FitToHeight(Modifier.fillMaxWidth().weight(1f)) { Box(Modifier.fillMaxWidth()) { DriveLandscape(s, UnitPrefs(), {}, {}) } }
+                }
+            }
+        }
+    }
+
     @Test fun vehicleLandscape() {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
         val s = TestStates.ev(TestStates.simulated())

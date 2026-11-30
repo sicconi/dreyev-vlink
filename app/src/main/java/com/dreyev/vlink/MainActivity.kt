@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -58,6 +59,7 @@ import com.dreyev.vlink.ui.TopTabs
 import com.dreyev.vlink.ui.VLinkTheme
 import com.dreyev.vlink.ui.VehicleScreen
 import com.dreyev.vlink.ui.VehicleLandscape
+import com.dreyev.vlink.ui.LinkIcon
 import com.dreyev.vlink.ui.linkSubtitle
 import com.dreyev.vlink.ui.linkTitle
 import kotlinx.coroutines.delay
@@ -133,10 +135,9 @@ private fun Dashboard(app: VLinkApp) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 LogoChip()
-                Column(Modifier.weight(1f)) {
-                    androidx.compose.material3.Text(title, color = C.text, fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp))
-                    androidx.compose.material3.Text(linkSubtitle(s), color = C.textFaint, fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp), maxLines = 1)
-                }
+                // Icon instead of the status text, which wrapped ("Reconnecting…") and squeezed the page.
+                LinkIcon(s) { showSettings = true }
+                Spacer(Modifier.weight(1f))
                 LandscapeStatus(s)
                 TopTabs(tabs, tab) { tab = it }
                 SettingsButton { showSettings = true }
