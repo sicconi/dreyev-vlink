@@ -2,6 +2,9 @@ package com.dreyev.vlink.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,13 +41,15 @@ fun DynamicsScreen(s: VehicleState, u: UnitPrefs) {
 
 @Composable
 fun DynamicsLandscape(s: VehicleState, u: UnitPrefs) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-        BigGForceCard(s, 210.dp, Modifier.weight(1.35f), compact = true)
+    // All three columns share one height, so the G-force card reaches the bottom like the others,
+    // with the circle on top and the values underneath (as in portrait).
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+        BigGForceCard(s, 290.dp, Modifier.weight(1.3f).fillMaxHeight(), stacked = true)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BigSteeringCard(s, 120.dp, Modifier.fillMaxWidth())
             BrakePedalCard(s, Modifier.fillMaxWidth())
         }
-        PedalGaugesCard(s, u, 118.dp, Modifier.weight(1f), vertical = true)
+        PedalGaugesCard(s, u, 118.dp, Modifier.weight(1f).fillMaxHeight(), vertical = true)
     }
 }
 

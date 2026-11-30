@@ -57,6 +57,7 @@ import com.dreyev.vlink.ui.TiresScreen
 import com.dreyev.vlink.ui.TopTabs
 import com.dreyev.vlink.ui.VLinkTheme
 import com.dreyev.vlink.ui.VehicleScreen
+import com.dreyev.vlink.ui.VehicleLandscape
 import com.dreyev.vlink.ui.linkSubtitle
 import com.dreyev.vlink.ui.linkTitle
 import kotlinx.coroutines.delay
@@ -127,9 +128,8 @@ private fun Dashboard(app: VLinkApp) {
     val trail = app.location.trail.toList()
 
     if (landscape) {
-        // Landscape: Drive, Tires and Map; Vehicle info lives in the Drive bottom strip.
-        val tabs = listOf(Tab.DRIVE, Tab.DYNAMICS, Tab.TIRES, Tab.MAP)
-        if (tab == Tab.VEHICLE) tab = Tab.DRIVE
+        // Landscape has the same five pages as portrait.
+        val tabs = Tab.entries
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 LogoChip()
@@ -147,6 +147,7 @@ private fun Dashboard(app: VLinkApp) {
                     when (tab) {
                         Tab.DYNAMICS -> DynamicsLandscape(s, u)
                         Tab.TIRES -> TiresLandscape(s, u, now)
+                        Tab.VEHICLE -> VehicleLandscape(s, u, trail, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
                         else -> DriveLandscape(s, u, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
                     }
                 }

@@ -119,7 +119,13 @@ private fun EffTitle(unit: String) {
 private fun EffStat(label: String, value: String, modifier: Modifier = Modifier, color: Color = C.text, big: Boolean = false) {
     Column(modifier) {
         Text(label.uppercase(), color = C.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, maxLines = 1)
-        Text(value, color = if (value == "N/A") C.textFaint else color, fontSize = if (big) 34.sp else 24.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1)
+        // Words (REGEN, COAST) are wider than numbers, so they get a smaller size and never wrap.
+        val word = value.any { it.isLetter() } && value != "N/A"
+        Text(
+            value, color = if (value == "N/A") C.textFaint else color,
+            fontSize = if (big) (if (word) 26.sp else 34.sp) else 24.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont,
+            maxLines = 1, softWrap = false, lineHeight = if (big) 38.sp else 28.sp,
+        )
     }
 }
 
@@ -138,9 +144,9 @@ fun EfficiencyStrip(
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val (txt, col) = instantText(e, u)
-            EffStat("Now", txt, Modifier.weight(1.2f), col, big = true)
-            EffStat("Trip", u.fmtEfficiency(e?.trip, electric), Modifier.weight(1f))
-            EffStat("Long-term", u.fmtEfficiency(e?.lifetime, electric), Modifier.weight(1f), C.textDim)
+            EffStat("Now", txt, Modifier.weight(1.05f), col, big = true)
+            EffStat("Trip", u.fmtEfficiency(e?.trip, electric), Modifier.weight(0.85f))
+            EffStat("Long-term", u.fmtEfficiency(e?.lifetime, electric), Modifier.weight(1.1f), C.textDim)
         }
         EfficiencyBar(e, height = 8.dp)
         if (onResetTrip != null && onResetLongTerm != null) ResetButtons(onResetTrip, onResetLongTerm, compact = true)
@@ -171,24 +177,24 @@ private fun ResetButtons(onResetTrip: () -> Unit, onResetLongTerm: () -> Unit, c
 
 /** Full card for Vehicle & GPS, with distances and the reset buttons. */
 @Composable
-fun EfficiencyCard(s: VehicleState, u: UnitPrefs, onResetTrip: () -> Unit, onResetLongTerm: () -> Unit) {
+fun EfficiencyCard(s: VehicleState, u: UnitPrefs, onResetTrip: () -> Unit, onResetLongTerm: () -> Unit, compact: Boolean = false) {
     val e = s.efficiency
     val electric = e?.electric ?: s.isEv
     DashCard(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             EffTitle(u.efficiencyUnit(electric))
-            Badge(if (e?.estimated == true) "EST · from air flow" else if (electric) "MFR · battery power" else "OBD · fuel rate", C.textDim, false)
+            Badge(if (e?.estimated == true) (if (compact) "EST" else "EST · from air flow") else if (electric) (if (compact) "MFR" else "MFR · battery power") else (if (compact) "OBD" else "OBD · fuel rate"), C.textDim, false)
         }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val (txt, col) = instantText(e, u)
-            EffStat("Now", txt, Modifier.weight(1.2f), col, big = true)
-            EffStat("Trip", u.fmtEfficiency(e?.trip, electric), Modifier.weight(1f))
-            EffStat("Long-term", u.fmtEfficiency(e?.lifetime, electric), Modifier.weight(1f), C.textDim)
+            EffStat("Now", txt, Modifier.weight(1.05f), col, big = true)
+            EffStat("Trip", u.fmtEfficiency(e?.trip, electric), Modifier.weight(0.85f))
+            EffStat("Long-term", u.fmtEfficiency(e?.lifetime, electric), Modifier.weight(1.1f), C.textDim)
         }
         EfficiencyBar(e)
         Text(
-            "Trip ${u.fmtDistance(e?.tripKm ?: 0.0)} ${u.distanceUnit} · long-term ${u.fmtDistance(e?.lifetimeKm ?: 0.0)} ${u.distanceUnit}. " +
-                "A new trip starts after the car is off for 10 minutes.",
+            "Trip ${u.fmtDistance(e?.tripKm ?: 0.0)} ${u.distanceUnit} · long-term ${u.fmtDistance(e?.lifetimeKm ?: 0.0)} ${u.distanceUnit}." +
+                if (compact) "" else " A new trip starts after the car is off for 10 minutes.",
             color = C.textFaint, fontSize = 12.sp,
         )
         ResetButtons(onResetTrip, onResetLongTerm)

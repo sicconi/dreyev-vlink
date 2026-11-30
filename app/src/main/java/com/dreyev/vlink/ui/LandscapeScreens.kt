@@ -39,25 +39,26 @@ fun LandscapeStatus(s: VehicleState) {
 
 @Composable
 fun DriveLandscape(s: VehicleState, u: UnitPrefs, onResetTrip: (() -> Unit)? = null, onResetLongTerm: (() -> Unit)? = null) {
-    // Speed and power large on the left; the battery group (SOC, temperatures, efficiency) on the right.
+    // Full width: pedal bars, speed and power large, then the battery group (SOC with one-line
+    // tiles, efficiency underneath) taking the rest of the width.
     // G-force, steering and brakes have their own Dynamics page; tires and odometer theirs.
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.height(230.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.height(230.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             PedalBar("GAS", s.pedalPct?.value?.div(100), s.pedalPct?.value?.let { "${it.toInt()}%" }, C.obd, s.pedalPct, Source.OBD)
             val b = brakePct(s, u)
             PedalBar("BRAKE", b?.div(u.brakePressureMax), b?.let { "${it.toInt()} ${u.brakePressureUnit}" }, C.red, s.brakePressureBar, Source.MFR)
         }
         if (s.isEv) {
-            EvSpeedGauge(s, u, 196.dp)
-            PowerGauge(s, 196.dp)
-        } else HeroGauge(s, u, 250.dp)
+            EvSpeedGauge(s, u, 214.dp)
+            PowerGauge(s, 214.dp)
+        } else HeroGauge(s, u, 260.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                LoadOrSocGauge(s, 104.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                LoadOrSocGauge(s, 96.dp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (s.isEv) MiniTile("Batt. temp", s.batteryTempC?.value?.let { u.fmtTemp(it) } ?: "N/A", s.batteryTempC, Source.MFR, Modifier.fillMaxWidth(), fallbackTag = "7E4")
-                    MiniTile("12 V batt.", s.batteryV?.value?.let { UnitPrefs.fmt(it, 1) + " V" } ?: "N/A", s.batteryV, Source.OBD, Modifier.fillMaxWidth(), valueColor = twelveVoltColor(s.batteryV?.value), fallbackTag = "ATRV")
-                    MiniTile("Outside", u.fmtTemp(s.ambientC?.value), s.ambientC, Source.OBD, Modifier.fillMaxWidth(), fallbackTag = "46")
+                    if (s.isEv) MiniTile("Batt. temp", s.batteryTempC?.value?.let { u.fmtTemp(it) } ?: "N/A", s.batteryTempC, Source.MFR, Modifier.fillMaxWidth(), inline = true)
+                    MiniTile("12 V", s.batteryV?.value?.let { UnitPrefs.fmt(it, 1) + " V" } ?: "N/A", s.batteryV, Source.OBD, Modifier.fillMaxWidth(), valueColor = twelveVoltColor(s.batteryV?.value), inline = true)
+                    MiniTile("Outside", u.fmtTemp(s.ambientC?.value), s.ambientC, Source.OBD, Modifier.fillMaxWidth(), inline = true)
                 }
             }
             EfficiencyStrip(s, u, Modifier.fillMaxWidth(), onResetTrip, onResetLongTerm)

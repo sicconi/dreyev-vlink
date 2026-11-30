@@ -92,6 +92,11 @@ class ScreenshotTest {
         paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { DynamicsLandscape(s, UnitPrefs()) } } } } }
     }
     @Test fun vehicleIoniq5() = portrait(Tab.VEHICLE, ev = true)
+    @Test fun vehicleLandscape() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val s = TestStates.ev(TestStates.simulated())
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { com.dreyev.vlink.ui.VehicleLandscape(s, UnitPrefs(), TestStates.trail) } } } } }
+    }
     @Test fun mapPortrait() = portrait(Tab.MAP)
     @Test fun driveLight() = portrait(Tab.DRIVE, theme = ThemeMode.LIGHT)
     @Test fun tiresLight() = portrait(Tab.TIRES, theme = ThemeMode.LIGHT)

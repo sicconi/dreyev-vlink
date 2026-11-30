@@ -137,7 +137,18 @@ fun SrcText(r: Reading<*>?, fallback: Source = Source.MFR) {
 fun MiniTile(
     title: String, value: String, r: Reading<*>?, fallback: Source, modifier: Modifier = Modifier,
     valueColor: Color = if (value == "N/A") C.textFaint else C.text, bg: Color = C.card, border: Color = C.border, fallbackTag: String = "",
+    inline: Boolean = false,
 ) {
+    // Inline: title on the left, value on the right, one row (landscape, where height is short).
+    if (inline) {
+        DashCard(modifier, borderColor = border, background = bg, radius = 14.dp, padding = 10.dp) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title.uppercase(), Modifier.weight(1f), color = C.textDim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp, maxLines = 1)
+                Text(value, color = valueColor, fontSize = 22.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1, softWrap = false)
+            }
+        }
+        return
+    }
     DashCard(modifier, borderColor = border, background = bg, radius = 14.dp, padding = 10.dp) {
         val label = r?.let { if (it.tag.isBlank()) it.source.name else "${it.source.name} ${it.tag}" } ?: "$fallback ${fallbackTag}".trim()
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
