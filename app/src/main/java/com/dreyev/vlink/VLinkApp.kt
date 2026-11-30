@@ -49,6 +49,7 @@ class VLinkApp : Application() {
     lateinit var finder: com.dreyev.vlink.diag.SignalFinder; private set
     private lateinit var connection: ObdConnection
     private var simulated = false
+    private var demoElectric = false
 
     override fun onCreate() {
         super.onCreate()
@@ -118,7 +119,7 @@ class VLinkApp : Application() {
     }
 
     /** Give the adapter back to the dashboard after the signal finder. */
-    fun resumeLink() { if (simulated) startDemo() else autoConnect() }
+    fun resumeLink() { if (simulated) startDemo(demoElectric) else autoConnect() }
 
     fun connect(device: SavedDevice) {
         val factory = transportFor(device) ?: return
@@ -140,9 +141,11 @@ class VLinkApp : Application() {
         if (scanner.isEnabled) connect(saved)
     }
 
-    fun startDemo() {
+    /** Demo mode without a car: [electric] answers like an EV, so the EV layout can be checked at home. */
+    fun startDemo(electric: Boolean = false) {
         simulated = true
-        connection.start({ SimulatedElm327() }, simulated = true)
+        demoElectric = electric
+        connection.start({ SimulatedElm327(electric = electric) }, simulated = true)
     }
 
     fun disconnect() {

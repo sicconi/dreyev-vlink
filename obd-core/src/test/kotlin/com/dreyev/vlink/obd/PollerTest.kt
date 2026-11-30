@@ -41,6 +41,21 @@ class PollerTest {
         assertTrue(s.link.pollHz > 5, "poll rate ${s.link.pollHz}")
     }
 
+    @Test fun electricDemoShowsEvSignals() = runBlocking {
+        val store = VehicleStore()
+        val sim = SimulatedElm327(latencyMs = 2, electric = true)
+        val demoEv = ManufacturerProfile.fromJson(SimulatedElm327.DEMO_EV_PROFILE_JSON)
+        val job = launch(Dispatchers.Default) { ObdPoller(Elm327(sim), store, sim.name, sim.kind, true, { _ -> demoEv }).run() }
+        withContext(Dispatchers.Default) { delay(4_500) }
+        job.cancel()
+        val s = store.state.value
+        assertEquals("Demo EV (simulator)", s.profileName)
+        assertTrue(s.isEv)
+        assertEquals(78.5, s.socPct!!.value, 0.2)
+        assertNotNull(s.hvPowerKw); assertNotNull(s.rearMotorKw); assertNotNull(s.batteryTempC)
+        assertEquals(31.0, s.batteryTempC!!.value)
+    }
+
     @Test fun detectsPetrolCar() = runBlocking { assertEquals(false, identify(electric = false).isEv) }
 
     @Test fun detectsElectricCar() = runBlocking {

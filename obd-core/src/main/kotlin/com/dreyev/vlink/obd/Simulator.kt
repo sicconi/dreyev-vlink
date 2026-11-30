@@ -58,6 +58,9 @@ class SimulatedElm327(
         )
     }
 
+    /** Battery power of the electric demo: traction with the pedal, regen (negative) under braking. */
+    private fun evKw(s: Sim) = if (s.brakeBar > 0) -s.brakeBar * 0.6 else 4 + s.pedal * 1.2 + s.speedKmh * 0.08
+
     private fun hx(vararg v: Int) = v.joinToString("") { String.format("%02X", it and 0xFF) }
     private fun u16(v: Int) = intArrayOf((v shr 8) and 0xFF, v and 0xFF)
 
@@ -127,6 +130,13 @@ class SimulatedElm327(
                 "F041" -> "62F041" + hx(1 or (if (s.beltP) 2 else 0))
                 "F050" -> "62F050" + hx(*u16((s.longG * 1000).roundToInt() and 0xFFFF))
                 "F051" -> "62F051" + hx(*u16((s.latG * 1000).roundToInt() and 0xFFFF))
+                // Electric demo only: high-voltage battery and motor (see DEMO_EV_PROFILE_JSON).
+                "F060" -> if (electric) "62F060" + hx(*u16(((78.5 - t * 0.002).coerceAtLeast(5.0) * 10).roundToInt())) else "7F2231"
+                "F061" -> if (electric) "62F061" + hx(*u16(((712 - evKw(s) * 0.15) * 10).roundToInt())) else "7F2231"
+                "F062" -> if (electric) "62F062" + hx(*u16((evKw(s) * 1000 / (712 - evKw(s) * 0.15) * 10).roundToInt() and 0xFFFF)) else "7F2231"
+                "F063" -> if (electric) "62F063" + hx(31 + 40) else "7F2231"
+                "F064" -> if (electric) "62F064" + hx(*u16((evKw(s) * 0.78 * 10).roundToInt() and 0xFFFF)) else "7F2231"
+                "F065" -> if (electric) "62F065" + hx(1) else "7F2231"
                 else -> "7F2231"
             }
         }
@@ -167,5 +177,21 @@ class SimulatedElm327(
   ]
 }
 """
+
+        /** Electric demo: the same car plus battery, motor and READY signals, so the EV layout shows. */
+        val DEMO_EV_PROFILE_JSON: String = DEMO_PROFILE_JSON
+            .replace("\"id\": \"demo\"", "\"id\": \"demo-ev\", \"powertrain\": \"ev\"")
+            .replace("Demo car (simulator)", "Demo EV (simulator)")
+            .replace(
+                "\"intervalMs\": 150 }\n  ]",
+                """"intervalMs": 150 },
+    { "signal": "batterySoc",      "header": "7E0", "request": "22F060", "formula": "(A*256+B)/10", "unit": "%", "intervalMs": 2000 },
+    { "signal": "batteryVoltage",  "header": "7E0", "request": "22F061", "formula": "(A*256+B)/10", "unit": "V", "intervalMs": 500 },
+    { "signal": "batteryCurrent",  "header": "7E0", "request": "22F062", "formula": "signed(A*256+B,16)/10", "unit": "A", "intervalMs": 300 },
+    { "signal": "batteryTemp",     "header": "7E0", "request": "22F063", "formula": "A-40", "unit": "C", "intervalMs": 5000 },
+    { "signal": "rearMotorPower",  "header": "7E0", "request": "22F064", "formula": "signed(A*256+B,16)/10", "unit": "kW", "intervalMs": 500 },
+    { "signal": "ready",           "header": "7E0", "request": "22F065", "formula": "A", "intervalMs": 2000 }
+  ]""",
+            )
     }
 }

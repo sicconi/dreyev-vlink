@@ -105,7 +105,11 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                     ActionButton(if (scanning) "Stop BLE scan" else "Scan for BLE adapters", C.obd) {
                         if (scanning) app.scanner.stopBleScan() else app.scanner.startBleScan()
                     }
-                    ActionButton("Demo mode", C.phone) { app.startDemo(); onBack() }
+                }
+                // Demo mode without a car, as a gas car or as an EV (to check the EV layout at home).
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton("Demo: gas car", C.phone) { app.startDemo(electric = false); onBack() }
+                    ActionButton("Demo: EV", C.phone) { app.startDemo(electric = true); onBack() }
                 }
             }
 

@@ -128,9 +128,14 @@ fun TraceMap(
 
 /** Fourth tab: full-screen map with the trace, a follow toggle, distance and speed. */
 @Composable
-fun MapScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>, onClear: () -> Unit) {
+fun MapScreen(
+    s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>,
+    satelliteSetting: Boolean? = null, onSatelliteChange: (Boolean) -> Unit = {}, onClear: () -> Unit,
+) {
     var follow by rememberSaveable { mutableStateOf(true) }
-    var satellite by rememberSaveable { mutableStateOf(false) }
+    // Saved in settings when the caller provides it (the app does), so it survives tabs and restarts.
+    var localSatellite by rememberSaveable { mutableStateOf(false) }
+    val satellite = satelliteSetting ?: localSatellite
     val moving = (s.gps?.value?.speedKmh ?: 0.0) > 5.0
     val live = mapsAvailable()
     val last = trail.lastOrNull()?.let { LatLng(it.first, it.second) }
@@ -144,7 +149,7 @@ fun MapScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>, 
         if (live) {
             // Top right: map / satellite. Right side: zoom in, zoom out.
             Box(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
-                MapButton(if (satellite) "Map" else "Satellite", C.textDim) { satellite = !satellite }
+                MapButton(if (satellite) "Map" else "Satellite", C.textDim) { if (satelliteSetting != null) onSatelliteChange(!satellite) else localSatellite = !localSatellite }
             }
             Column(Modifier.align(Alignment.CenterEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
                 // Compass: always visible, needle points north; tap to turn north up again.

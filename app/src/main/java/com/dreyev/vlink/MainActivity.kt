@@ -60,6 +60,7 @@ import com.dreyev.vlink.ui.VehicleScreen
 import com.dreyev.vlink.ui.linkSubtitle
 import com.dreyev.vlink.ui.linkTitle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as VLinkApp
@@ -114,6 +115,7 @@ private fun Dashboard(app: VLinkApp) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1_000); now = System.currentTimeMillis() } }
     val u = settings.units
+    val mapScope = androidx.compose.runtime.rememberCoroutineScope()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     if (showSettings) {
@@ -139,7 +141,7 @@ private fun Dashboard(app: VLinkApp) {
                 TopTabs(tabs, tab) { tab = it }
                 SettingsButton { showSettings = true }
             }
-            if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, trail) { app.location.clearTrail() } }
+            if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, trail, settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }) { app.location.clearTrail() } }
             else FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
                 Box(Modifier.fillMaxWidth()) {
                     when (tab) {
@@ -163,7 +165,7 @@ private fun Dashboard(app: VLinkApp) {
                 ) { RecordButton(recording != null) { app.trips.toggle() } }
                 Tab.MAP -> ScreenHeader("Map", s.gps?.value?.let { "GPS ±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "Waiting for GPS fix", dot, { showSettings = true }) { EnginePill(s) }
             }
-            if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, trail) { app.location.clearTrail() } }
+            if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, trail, settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }) { app.location.clearTrail() } }
             else FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
                 Box(Modifier.fillMaxWidth()) {
                     when (tab) {

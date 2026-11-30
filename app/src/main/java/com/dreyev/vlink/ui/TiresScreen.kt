@@ -73,13 +73,17 @@ fun TiresScreen(s: VehicleState, u: UnitPrefs, now: Long) {
                 TireCard(Corner.FL, s.tires[Corner.FL], u, now)
                 TireCard(Corner.RL, s.tires[Corner.RL], u, now)
             }
-            CarTopView(s, Modifier.width(64.dp), 380.dp)
+            CarTopView(s, Modifier.width(64.dp), 340.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TireCard(Corner.FR, s.tires[Corner.FR], u, now)
                 TireCard(Corner.RR, s.tires[Corner.RR], u, now)
             }
         }
-        // Brakes and acceleration moved to the Dynamics page; wheel speeds stay with the tires.
+        // Brake pressure and acceleration underneath, as on the landscape Tires page.
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            BrakeCard(s, u, gaugeSize = 96.dp)
+            AccelCard(s)
+        }
     }
 }
 
