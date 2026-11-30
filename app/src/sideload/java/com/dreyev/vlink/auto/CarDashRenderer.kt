@@ -34,7 +34,7 @@ class CarDashRenderer {
         val bg = 0xFF0B0E12.toInt(); val card = 0xFF141A21.toInt(); val inner = 0xFF10151B.toInt()
         val border = 0xFF222B35.toInt(); val track = 0xFF232C37.toInt(); val grid = 0xFF2A3440.toInt()
         val tick = 0xFF5B6876.toInt(); val wheel = 0xFF3A4552.toInt()
-        val text = 0xFFE8EDF2.toInt(); val dim = 0xFFB4BEC8.toInt(); val muted = 0xFF9AA6B2.toInt(); val faint = 0xFF8C99A6.toInt()
+        val text = 0xFFF4F7FA.toInt(); val dim = 0xFFDDE3E9.toInt(); val muted = 0xFFD0D7DE.toInt(); val faint = 0xFFB5BFC9.toInt()
         val obd = 0xFF4CC9F0.toInt(); val mfr = 0xFFF5A524.toInt(); val phone = 0xFFB7A6FF.toInt(); val est = 0xFFC9D1D9.toInt()
         val red = 0xFFFF6B4A.toInt(); val redSoft = 0xFFFF8A6E.toInt(); val redBg = 0xFF3A1A14.toInt()
         val green = 0xFF3DDC97.toInt(); val greenText = 0xFF5BE3A8.toInt(); val greenBg = 0xFF123A2B.toInt()

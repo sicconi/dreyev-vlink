@@ -38,7 +38,7 @@ fun LandscapeStatus(s: VehicleState) {
 }
 
 @Composable
-fun DriveLandscape(s: VehicleState, u: UnitPrefs) {
+fun DriveLandscape(s: VehicleState, u: UnitPrefs, onResetTrip: (() -> Unit)? = null, onResetLongTerm: (() -> Unit)? = null) {
     // Speed and power large on the left; the battery group (SOC, temperatures, efficiency) on the right.
     // G-force, steering and brakes have their own Dynamics page; tires and odometer theirs.
     Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -56,11 +56,11 @@ fun DriveLandscape(s: VehicleState, u: UnitPrefs) {
                 LoadOrSocGauge(s, 104.dp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (s.isEv) MiniTile("Batt. temp", s.batteryTempC?.value?.let { u.fmtTemp(it) } ?: "N/A", s.batteryTempC, Source.MFR, Modifier.fillMaxWidth(), fallbackTag = "7E4")
-                    else MiniTile("12 V battery", s.batteryV?.value?.let { UnitPrefs.fmt(it, 1) + " V" } ?: "N/A", s.batteryV, Source.OBD, Modifier.fillMaxWidth(), fallbackTag = "ATRV")
+                    MiniTile("12 V batt.", s.batteryV?.value?.let { UnitPrefs.fmt(it, 1) + " V" } ?: "N/A", s.batteryV, Source.OBD, Modifier.fillMaxWidth(), valueColor = twelveVoltColor(s.batteryV?.value), fallbackTag = "ATRV")
                     MiniTile("Outside", u.fmtTemp(s.ambientC?.value), s.ambientC, Source.OBD, Modifier.fillMaxWidth(), fallbackTag = "46")
                 }
             }
-            EfficiencyStrip(s, u, Modifier.fillMaxWidth())
+            EfficiencyStrip(s, u, Modifier.fillMaxWidth(), onResetTrip, onResetLongTerm)
         }
     }
 }

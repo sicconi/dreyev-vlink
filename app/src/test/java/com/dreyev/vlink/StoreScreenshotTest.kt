@@ -94,7 +94,7 @@ class StoreScreenshotTest {
                     else com.dreyev.vlink.ui.FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
                         Box(Modifier.fillMaxWidth()) {
                             when (tab) {
-                                Tab.DRIVE -> DriveScreen(s, UnitPrefs(), now)
+                                Tab.DRIVE -> DriveScreen(s, UnitPrefs(), now, {}, {})
                                 Tab.DYNAMICS -> com.dreyev.vlink.ui.DynamicsScreen(s, UnitPrefs())
                                 Tab.TIRES -> TiresScreen(s, UnitPrefs(), now)
                                 Tab.VEHICLE -> VehicleScreen(s, UnitPrefs(), TestStates.trail)
@@ -117,6 +117,6 @@ class StoreScreenshotTest {
     @Test fun store6Landscape() {
         paparazzi.unsafeUpdateConfig(phone.copy(orientation = ScreenOrientation.LANDSCAPE, screenWidth = 2160, screenHeight = 1080))
         val s = TestStates.ev(TestStates.simulated())
-        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { DriveLandscape(s, UnitPrefs()) } } }
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { DriveLandscape(s, UnitPrefs(), {}, {}) } } }
     }
 }

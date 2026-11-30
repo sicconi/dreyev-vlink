@@ -75,7 +75,7 @@ fun LoadOrSocGauge(s: VehicleState, size: androidx.compose.ui.unit.Dp) {
 }
 
 @Composable
-fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long) {
+fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long, onResetTrip: (() -> Unit)? = null, onResetLongTerm: (() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth()) {
         if (s.isEv) {
             // EV: signals and belts in a slim row, then speed and power side by side.
@@ -110,13 +110,22 @@ fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             LoadOrSocGauge(s, 140.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // EVs need a healthy 12 V battery to start, so it is always on the Drive page.
                 if (s.isEv) MiniTile("Battery temp", s.batteryTempC?.value?.let { u.fmtTemp(it) } ?: "N/A", s.batteryTempC, Source.MFR, Modifier.fillMaxWidth(), fallbackTag = "7E4")
-                else MiniTile("12 V battery", s.batteryV?.value?.let { UnitPrefs.fmt(it, 1) + " V" } ?: "N/A", s.batteryV, Source.OBD, Modifier.fillMaxWidth(), fallbackTag = "ATRV")
+                MiniTile("12 V battery", s.batteryV?.value?.let { UnitPrefs.fmt(it, 1) + " V" } ?: "N/A", s.batteryV, Source.OBD, Modifier.fillMaxWidth(), valueColor = twelveVoltColor(s.batteryV?.value), fallbackTag = "ATRV")
                 MiniTile("Outside", u.fmtTemp(s.ambientC?.value), s.ambientC, Source.OBD, Modifier.fillMaxWidth(), fallbackTag = "46")
             }
         }
-        EfficiencyStrip(s, u, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp))
+        EfficiencyStrip(s, u, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), onResetTrip, onResetLongTerm)
     }
+}
+
+/** 12 V system voltage: amber when low, red when it may not start the car. Charging (≥ 13 V) is fine. */
+fun twelveVoltColor(v: Double?): Color = when {
+    v == null -> C.textFaint
+    v < 11.8 -> C.red
+    v < 12.3 -> G_HARD
+    else -> C.text
 }
 
 @Composable

@@ -1,5 +1,9 @@
 package com.dreyev.vlink.ui
 
+import com.dreyev.vlink.obd.UnitPrefs
+import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -290,23 +294,43 @@ class GTrail(private val windowMs: Long = 3_000) {
 val G_HARD = Color(0xFFFFC53D)
 val G_EXTREME = Color(0xFFFF8A3D)
 
+/** Full-scale steps of the friction circle, in g. Normal driving stays on the first one. */
+private val G_SCALES = floatArrayOf(0.6f, 1.0f, 1.5f, 2.0f, 3.0f)
+
+/** Zoom state: jumps out right away when a reading needs it, comes back in after a few quiet seconds. */
+private class GZoom { var level = G_SCALES[0]; var holdUntil = 0L }
+
+/** Smallest scale step that fits [g] with a little margin. */
+internal fun gScaleFor(g: Double): Float = G_SCALES.firstOrNull { it >= g * 1.05 } ?: G_SCALES.last()
+
 /**
- * Friction circle on a ±1 g scale with labeled rings (0.35 g yellow = hard, 0.5 g orange =
- * extreme, 0.75 g and 1 g grey) and a fading trail of the last 3 seconds.
+ * Friction circle that zooms itself: normally the edge is 0.6 g, so the 0.35 g (yellow, hard) and
+ * 0.5 g (orange, extreme) rings fill the circle. A stronger reading zooms out to 1, 1.5, 2 or 3 g
+ * at once and stays there for 6 seconds after the last one. Fading trail of the last 3 seconds.
  */
 @Composable
 fun FrictionCircle(latG: Double?, longG: Double?, size: Dp = 120.dp, now: Long = System.currentTimeMillis()) {
     val history = remember { GTrail() }
     val trail = history.add(latG, longG, now)
+    val zoom = remember { GZoom() }
+    val peak = trail.maxOfOrNull { kotlin.math.hypot(it.first, it.second) } ?: 0.0
+    val need = gScaleFor(maxOf(peak, if (latG != null && longG != null) kotlin.math.hypot(latG, longG) else 0.0))
+    if (need > G_SCALES[0] && need >= zoom.level) { zoom.level = need; zoom.holdUntil = now + ZOOM_HOLD_MS }
+    else if (now > zoom.holdUntil) zoom.level = need
+    val full by animateFloatAsState(zoom.level, tween(350), label = "gZoom")
     Canvas(Modifier.size(size).semantics { contentDescription = "Friction circle" }) {
         val k = this.size.width / 100f
         scale(k, k, pivot = Offset.Zero) {
             val c = Offset(50f, 50f); val r = 44f
+            fun rad(g: Float) = r * g / full
             drawCircle(C.cardInner, r, c)
             drawCircle(C.grid, r, c, style = Stroke(1f))
-            drawCircle(C.grid, r * 0.75f, c, style = Stroke(0.8f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 2f))))
-            drawCircle(G_EXTREME.copy(alpha = 0.85f), r * 0.5f, c, style = Stroke(1.1f))
-            drawCircle(G_HARD.copy(alpha = 0.85f), r * 0.35f, c, style = Stroke(1.1f))
+            val dashed = PathEffect.dashPathEffect(floatArrayOf(2f, 2f))
+            for (g in floatArrayOf(0.75f, 1f, 1.5f, 2f, 3f)) if (g < full * 0.98f) {
+                drawCircle(C.tick, rad(g), c, style = Stroke(0.9f, pathEffect = if (g == 1f) null else dashed))
+            }
+            drawCircle(G_EXTREME.copy(alpha = 0.9f), rad(0.5f), c, style = Stroke(1.2f))
+            drawCircle(G_HARD.copy(alpha = 0.9f), rad(0.35f), c, style = Stroke(1.2f))
             drawLine(C.grid, Offset(6f, 50f), Offset(94f, 50f), 0.8f)
             drawLine(C.grid, Offset(50f, 6f), Offset(50f, 94f), 0.8f)
             // Ring labels along the top of the vertical axis (0.35 left, the rest right, so they don't collide).
@@ -314,13 +338,19 @@ fun FrictionCircle(latG: Double?, longG: Double?, size: Dp = 120.dp, now: Long =
             fun label(t: String, gy: Float, color: Color, left: Boolean) {
                 paint.color = color.toArgb()
                 paint.textAlign = if (left) android.graphics.Paint.Align.RIGHT else android.graphics.Paint.Align.LEFT
-                drawContext.canvas.nativeCanvas.drawText(t, if (left) 49f else 51f, 50f - r * gy + 4.6f, paint)
+                drawContext.canvas.nativeCanvas.drawText(t, if (left) 49f else 51f, 50f - rad(gy) + 4.6f, paint)
             }
-            label(".35", 0.35f, G_HARD, true)
-            label(".5", 0.5f, G_EXTREME, false)
-            label(".75", 0.75f, C.textMuted, false)
-            label("1g", 1f, C.textMuted, false)
-            fun pos(lat: Double, lon: Double) = Offset(50f + (lat.coerceIn(-1.0, 1.0) * r).toFloat(), 50f - (lon.coerceIn(-1.0, 1.0) * r).toFloat())
+            // Inner labels get crowded when zoomed out to 1.5 g and beyond, so only the big rings are named then.
+            if (full < 1.4f) { label(".35", 0.35f, G_HARD, true); label(".5", 0.5f, G_EXTREME, false) }
+            if (full > 0.8f && full < 1.4f) label(".75", 0.75f, C.textMuted, false)
+            for (g in floatArrayOf(1f, 1.5f, 2f, 3f)) if (g < full * 0.98f && (g >= 1.5f || full < 2.5f)) label(if (g == 1f) "1g" else "${UnitPrefs.fmt(g.toDouble(), 1).removeSuffix(".0")}g", g, C.textMuted, false)
+            // Edge value, bottom right, so it's clear what the circle shows right now.
+            paint.color = C.textDim.toArgb(); paint.textAlign = android.graphics.Paint.Align.RIGHT; paint.textSize = 6f
+            drawContext.canvas.nativeCanvas.drawText("edge ${UnitPrefs.fmt(zoom.level.toDouble(), 1)} g", 99f, 99f, paint)
+            fun pos(lat: Double, lon: Double): Offset {
+                val m = full.toDouble()
+                return Offset(50f + (lat.coerceIn(-m, m) / m * r).toFloat(), 50f - (lon.coerceIn(-m, m) / m * r).toFloat())
+            }
             // Trail: older points fade out.
             for (i in 1 until trail.size) {
                 val a = trail[i - 1]; val b = trail[i]
@@ -336,6 +366,8 @@ fun FrictionCircle(latG: Double?, longG: Double?, size: Dp = 120.dp, now: Long =
         }
     }
 }
+
+private const val ZOOM_HOLD_MS = 6_000L
 
 @Composable
 fun SteeringWheel(deg: Double?, size: Dp = 120.dp) {

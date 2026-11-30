@@ -145,7 +145,7 @@ private fun Dashboard(app: VLinkApp) {
                     when (tab) {
                         Tab.DYNAMICS -> DynamicsLandscape(s, u)
                         Tab.TIRES -> TiresLandscape(s, u, now)
-                        else -> DriveLandscape(s, u)
+                        else -> DriveLandscape(s, u, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
                     }
                 }
             }
@@ -167,7 +167,7 @@ private fun Dashboard(app: VLinkApp) {
             else FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
                 Box(Modifier.fillMaxWidth()) {
                     when (tab) {
-                        Tab.DRIVE -> DriveScreen(s, u, now)
+                        Tab.DRIVE -> DriveScreen(s, u, now, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
                         Tab.DYNAMICS -> DynamicsScreen(s, u)
                         Tab.TIRES -> TiresScreen(s, u, now)
                         Tab.VEHICLE -> VehicleScreen(s, u, trail, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })

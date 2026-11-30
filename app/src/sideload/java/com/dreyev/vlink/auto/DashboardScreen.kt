@@ -122,7 +122,7 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
             CarPage.MAP -> R.drawable.ic_car_map
         }
         val icon = CarIcon.Builder(IconCompat.createWithResource(carContext, res))
-            .setTint(if (p == page) CYAN else CarColor.createCustom(0xFFB4BEC8.toInt(), 0xFFB4BEC8.toInt()))
+            .setTint(if (p == page) CYAN else CarColor.createCustom(0xFFDDE3E9.toInt(), 0xFFDDE3E9.toInt()))
             .build()
         return Action.Builder()
             .setIcon(icon)

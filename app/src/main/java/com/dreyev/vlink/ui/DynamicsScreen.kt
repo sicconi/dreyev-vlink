@@ -27,9 +27,9 @@ import com.dreyev.vlink.obd.VehicleState
 @Composable
 fun DynamicsScreen(s: VehicleState, u: UnitPrefs) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        BigGForceCard(s, 196.dp, Modifier.fillMaxWidth())
+        BigGForceCard(s, 270.dp, Modifier.fillMaxWidth(), stacked = true)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            BigSteeringCard(s, 112.dp, Modifier.weight(1f))
+            BigSteeringCard(s, 96.dp, Modifier.weight(1f))
             BrakePedalCard(s, Modifier.weight(1f))
         }
         PedalGaugesCard(s, u, 124.dp, Modifier.fillMaxWidth())
@@ -57,14 +57,22 @@ private fun BigValue(label: String, value: String, modifier: Modifier = Modifier
 }
 
 @Composable
-fun BigGForceCard(s: VehicleState, circle: Dp, modifier: Modifier = Modifier, compact: Boolean = false) {
+fun BigGForceCard(s: VehicleState, circle: Dp, modifier: Modifier = Modifier, compact: Boolean = false, stacked: Boolean = false) {
     val lon = s.longitudinal(); val lat = s.lateral(); val v = s.vertical()
     DashCard(modifier) {
         CardHeader("G-force") {
             val src = lon?.source
             Badge(if (src == Source.MFR) "CAR ESC" else if (src == Source.PHONE) "PHONE" else "ESC › PHONE", src?.let { C.source(it) } ?: C.textFaint, false)
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (stacked) {
+            // Portrait: the circle as wide as the card, the three values in a row underneath.
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { FrictionCircle(lat?.value, lon?.value, circle) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BigValue("Lat", UnitPrefs.signedG(lat?.value), Modifier.weight(1f), color = gColor(lat?.value), size = 26)
+                BigValue("Long", UnitPrefs.signedG(lon?.value), Modifier.weight(1f), color = gColor(lon?.value), size = 26)
+                BigValue("Vert", v?.value?.let { UnitPrefs.fmt(it, 2) + " g" } ?: "N/A", Modifier.weight(1f), color = C.textDim, size = 26)
+            }
+        } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             FrictionCircle(lat?.value, lon?.value, circle)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 BigValue("Lateral", UnitPrefs.signedG(lat?.value), color = gColor(lat?.value))

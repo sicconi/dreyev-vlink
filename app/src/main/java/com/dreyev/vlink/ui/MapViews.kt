@@ -159,19 +159,16 @@ fun MapScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>, 
             }
         }
         // Top left: large speed, distance, power and GPS quality, readable while driving.
-        // Stacked in portrait; side by side in landscape, where height is short.
+        // Always stacked down the left edge, so the middle of the map (the trace) stays clear.
+        // Landscape is short, so the chips are a little tighter there.
         val g = s.gps?.value
-        val chips: @Composable () -> Unit = {
-            MapChip("Speed", (s.speedKmh?.value ?: g?.speedKmh)?.let { u.fmtSpeed(it) + " " + u.speedUnit } ?: "N/A")
-            MapChip("Dist.", u.fmtDistance(PhoneLocation.lengthM(trail) / 1000.0) + " " + u.distanceUnit)
-            if (s.isEv) MapChip("Power", s.hvPowerKw?.value?.let { String.format(java.util.Locale.US, "%.0f kW", it) } ?: "N/A", powerColor(s.hvPowerKw?.value))
-            MapChip("GPS", g?.let { "±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "No fix", if (g == null) C.textDim else C.phone, small = true)
-        }
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            if (maxWidth > maxHeight) {
-                Row(Modifier.align(Alignment.TopStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { chips() }
-            } else {
-                Column(Modifier.align(Alignment.TopStart).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { chips() }
+            val tight = maxWidth > maxHeight
+            Column(Modifier.align(Alignment.TopStart).padding(if (tight) 8.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (tight) 6.dp else 8.dp)) {
+                MapChip("Speed", (s.speedKmh?.value ?: g?.speedKmh)?.let { u.fmtSpeed(it) + " " + u.speedUnit } ?: "N/A", tight = tight)
+                MapChip("Dist.", u.fmtDistance(PhoneLocation.lengthM(trail) / 1000.0) + " " + u.distanceUnit, tight = tight)
+                if (s.isEv) MapChip("Power", s.hvPowerKw?.value?.let { String.format(java.util.Locale.US, "%.0f kW", it) } ?: "N/A", powerColor(s.hvPowerKw?.value), tight = tight)
+                MapChip("GPS", g?.let { "±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "No fix", if (g == null) C.textDim else C.phone, small = true, tight = tight)
             }
         }
         Column(Modifier.align(Alignment.BottomEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
@@ -214,10 +211,11 @@ private fun RoundMapButton(label: String, description: String, onClick: () -> Un
 }
 
 @Composable
-private fun MapChip(label: String, value: String, color: androidx.compose.ui.graphics.Color = C.text, small: Boolean = false) {
-    Column(Modifier.clip(RoundedCornerShape(14.dp)).background(C.card.copy(alpha = 0.92f)).border(1.dp, C.border, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 6.dp)) {
-        Text(label.uppercase(), color = C.textFaint, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, lineHeight = 18.sp)
-        Text(value, color = color, fontSize = if (small) 22.sp else 30.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1, lineHeight = if (small) 26.sp else 34.sp)
+private fun MapChip(label: String, value: String, color: androidx.compose.ui.graphics.Color = C.text, small: Boolean = false, tight: Boolean = false) {
+    Column(Modifier.clip(RoundedCornerShape(14.dp)).background(C.card.copy(alpha = 0.92f)).border(1.dp, C.border, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = if (tight) 3.dp else 6.dp)) {
+        Text(label.uppercase(), color = C.textFaint, fontSize = if (tight) 13.sp else 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, lineHeight = if (tight) 15.sp else 18.sp)
+        val big = if (tight) 26 else 30; val sm = if (tight) 18 else 22
+        Text(value, color = color, fontSize = (if (small) sm else big).sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1, lineHeight = (if (small) sm + 4 else big + 4).sp)
     }
 }
 

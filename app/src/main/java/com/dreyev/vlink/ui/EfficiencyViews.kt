@@ -54,7 +54,7 @@ fun efficiencyColor(e: Efficiency, v: Double?): Color {
 
 /** Same as [efficiencyColor] with the dark palette, for the Android Auto canvas (no Compose theme there). */
 fun efficiencyColorArgb(e: Efficiency, v: Double?): Int {
-    if (v == null) return 0xFF8C99A6.toInt()
+    if (v == null) return 0xFFB5BFC9.toInt()
     val green = 0xFF3DDC97.toInt(); val red = 0xFFFF6B4A.toInt(); val amber = G_HARD.toArgb()
     return if (e.electric) when { v >= 6.44 -> green; v >= 4.02 -> amber; else -> red }
     else {
@@ -125,7 +125,10 @@ private fun EffStat(label: String, value: String, modifier: Modifier = Modifier,
 
 /** Compact efficiency card for the Drive page: instant (big, colored), trip and long-term. */
 @Composable
-fun EfficiencyStrip(s: VehicleState, u: UnitPrefs, modifier: Modifier = Modifier) {
+fun EfficiencyStrip(
+    s: VehicleState, u: UnitPrefs, modifier: Modifier = Modifier,
+    onResetTrip: (() -> Unit)? = null, onResetLongTerm: (() -> Unit)? = null,
+) {
     val e = s.efficiency
     val electric = e?.electric ?: s.isEv
     DashCard(modifier, radius = 14.dp, padding = 10.dp) {
@@ -140,15 +143,37 @@ fun EfficiencyStrip(s: VehicleState, u: UnitPrefs, modifier: Modifier = Modifier
             EffStat("Long-term", u.fmtEfficiency(e?.lifetime, electric), Modifier.weight(1f), C.textDim)
         }
         EfficiencyBar(e, height = 8.dp)
+        if (onResetTrip != null && onResetLongTerm != null) ResetButtons(onResetTrip, onResetLongTerm, compact = true)
     }
 }
 
-/** Full card for Vehicle & GPS, with the reset buttons (kept off the Drive page on purpose). */
+/** "Reset trip" right away; "Reset long-term" asks first, since it can't be undone. */
+@Composable
+private fun ResetButtons(onResetTrip: () -> Unit, onResetLongTerm: () -> Unit, compact: Boolean = false) {
+    var confirm by remember { mutableStateOf(false) }
+    val h = if (compact) 36.dp else 44.dp
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onResetTrip, Modifier.weight(1f).height(h), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
+            Text("Reset trip", color = C.text, fontSize = 13.sp, maxLines = 1)
+        }
+        OutlinedButton({ confirm = true }, Modifier.weight(1f).height(h), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
+            Text("Reset long-term", color = C.text, fontSize = 13.sp, maxLines = 1)
+        }
+    }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Reset long-term average?") },
+        text = { Text("This clears the efficiency average kept across all your trips. It can't be undone.") },
+        confirmButton = { TextButton({ confirm = false; onResetLongTerm() }) { Text("Reset") } },
+        dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
+    )
+}
+
+/** Full card for Vehicle & GPS, with distances and the reset buttons. */
 @Composable
 fun EfficiencyCard(s: VehicleState, u: UnitPrefs, onResetTrip: () -> Unit, onResetLongTerm: () -> Unit) {
     val e = s.efficiency
     val electric = e?.electric ?: s.isEv
-    var confirm by remember { mutableStateOf(false) }
     DashCard(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             EffTitle(u.efficiencyUnit(electric))
@@ -166,16 +191,6 @@ fun EfficiencyCard(s: VehicleState, u: UnitPrefs, onResetTrip: () -> Unit, onRes
                 "A new trip starts after the car is off for 10 minutes.",
             color = C.textFaint, fontSize = 12.sp,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onResetTrip, Modifier.weight(1f)) { Text("Reset trip", color = C.text, fontSize = 13.sp) }
-            OutlinedButton({ confirm = true }, Modifier.weight(1f)) { Text("Reset long-term", color = C.text, fontSize = 13.sp) }
-        }
+        ResetButtons(onResetTrip, onResetLongTerm)
     }
-    if (confirm) AlertDialog(
-        onDismissRequest = { confirm = false },
-        title = { Text("Reset long-term average?") },
-        text = { Text("This clears the efficiency average kept across all your trips. It can't be undone.") },
-        confirmButton = { TextButton({ confirm = false; onResetLongTerm() }) { Text("Reset") } },
-        dismissButton = { TextButton({ confirm = false }) { Text("Cancel") } },
-    )
 }

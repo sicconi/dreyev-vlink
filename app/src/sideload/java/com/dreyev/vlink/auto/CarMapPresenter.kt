@@ -124,7 +124,7 @@ class CarMapPresenter(private val context: Context) {
         var state: VehicleState? = null
         var units: UnitPrefs = UnitPrefs()
         private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xEE141A21.toInt() }
-        private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9AA6B2.toInt(); textSize = 20f; typeface = Typeface.DEFAULT_BOLD }
+        private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFD0D7DE.toInt(); textSize = 20f; typeface = Typeface.DEFAULT_BOLD }
         private val value = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 40f; typeface = Typeface.DEFAULT_BOLD }
 
         override fun onDraw(c: Canvas) {
@@ -135,7 +135,7 @@ class CarMapPresenter(private val context: Context) {
             chip(c, x0, y0, units.speedUnit.uppercase(), speed, Color.WHITE)
             if (s.isEv) {
                 val kw = s.hvPowerKw?.value
-                val col = when { kw == null -> 0xFF8C99A6.toInt(); kw < -0.5 -> 0xFF3DDC97.toInt(); else -> 0xFF4CC9F0.toInt() }
+                val col = when { kw == null -> 0xFFB5BFC9.toInt(); kw < -0.5 -> 0xFF3DDC97.toInt(); else -> 0xFF4CC9F0.toInt() }
                 chip(c, x0 + 190f, y0, "kW", kw?.let { String.format(Locale.US, "%.0f", it) } ?: "N/A", col)
             }
         }
