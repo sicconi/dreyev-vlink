@@ -169,18 +169,19 @@ class CarDashRenderer {
         for ((corner, p) in pos) {
             val t = s.tires[corner]
             val kpa = t?.pressureKpa?.value
-            val low = kpa != null && kpa < 220.0
-            fill.color = if (low) K.mfr else 0xFF4A5663.toInt()
+            val band = com.dreyev.vlink.ui.tireBand(kpa)
+            val alert = band == com.dreyev.vlink.ui.TireBand.LOW || band == com.dreyev.vlink.ui.TireBand.HIGH
+            fill.color = if (kpa == null) 0xFF4A5663.toInt() else com.dreyev.vlink.ui.tireColorArgb(band)
             val tx = if (corner == Corner.FL || corner == Corner.RL) 290f else 408f
             val ty = if (corner == Corner.FL || corner == Corner.FR) 150f else 400f
             c.drawRoundRect(RectF(tx, ty, tx + 12f, ty + 70f), 4f, 4f, fill)
 
             val (x, y) = p
-            card(c, x, y, 250f, 210f, if (low) K.mfr else K.border)
+            card(c, x, y, 250f, 210f, if (alert) com.dreyev.vlink.ui.tireColorArgb(band) else K.border)
             label(c, corner.label.uppercase(), x + 16f, y + 30f)
             badge(c, "TPMS·" + (t?.pressureKpa?.source?.name ?: "MFR"), x + 234f, y + 16f, if (t?.pressureKpa == null) K.faint else K.mfr, right = true)
-            text(c, u.fmtTire(kpa), x + 16f, y + 92f, 52f, if (kpa == null) K.faint else if (low) 0xFFF5B94A.toInt() else K.text, bold)
-            text(c, u.tirePressureUnit + if (low) "  LOW" else "", x + 16f + measure(u.fmtTire(kpa), 52f, bold) + 8f, y + 92f, 18f, if (low) K.mfr else K.muted, bold)
+            text(c, u.fmtTire(kpa), x + 16f, y + 92f, 52f, com.dreyev.vlink.ui.tireColorArgb(band), bold)
+            text(c, u.tirePressureUnit + if (alert) "  " + band.name else "", x + 16f + measure(u.fmtTire(kpa), 52f, bold) + 8f, y + 92f, 18f, if (alert) com.dreyev.vlink.ui.tireColorArgb(band) else K.muted, bold)
             text(c, u.fmtTemp(t?.tempC?.value) + " tire temp", x + 16f, y + 128f, 19f, if (t?.tempC == null) K.faint else K.dim)
             val age = t?.pressureKpa?.let { ((now - it.timeMs) / 1000).let { a -> if (a < 3) "live" else if (a < 60) "${a}s ago" else "${a / 60} min ago" } }
             text(c, "Updated " + (age ?: "—"), x + 16f, y + 156f, 15f, K.faint)
