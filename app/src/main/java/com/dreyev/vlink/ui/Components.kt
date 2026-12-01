@@ -280,8 +280,8 @@ fun BeltStatus(buckled: Boolean?, passenger: Boolean, source: Reading<*>?) {
 }
 
 /** Friction circle: lateral (x) vs longitudinal (y) g, ring = 1 g, dashed = 0.5 g. */
-/** Rolling 3-second history of the G-force dot, so the friction circle can draw a trail. */
-class GTrail(private val windowMs: Long = 3_000) {
+/** Rolling 5-second history of the G-force dot, so the friction circle can draw a trail. */
+class GTrail(private val windowMs: Long = 5_000) {
     private val pts = ArrayDeque<Triple<Double, Double, Long>>()
     fun add(lat: Double?, lon: Double?, t: Long): List<Triple<Double, Double, Long>> {
         if (lat != null && lon != null && (pts.isEmpty() || t - pts.last().third >= 40)) pts.addLast(Triple(lat, lon, t))
@@ -306,7 +306,7 @@ internal fun gScaleFor(g: Double): Float = G_SCALES.firstOrNull { it >= g * 1.05
 /**
  * Friction circle that zooms itself: normally the edge is 0.6 g, so the 0.35 g (yellow, hard) and
  * 0.5 g (orange, extreme) rings fill the circle. A stronger reading zooms out to 1, 1.5, 2 or 3 g
- * at once and stays there for 6 seconds after the last one. Fading trail of the last 3 seconds.
+ * at once and stays there for 6 seconds after the last one. Fading trail of the last 5 seconds.
  */
 @Composable
 fun FrictionCircle(latG: Double?, longG: Double?, size: Dp = 120.dp, now: Long = System.currentTimeMillis()) {

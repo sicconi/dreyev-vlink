@@ -22,6 +22,7 @@ import com.dreyev.vlink.BuildConfig
 import com.dreyev.vlink.R
 import com.dreyev.vlink.data.AppLog
 import com.dreyev.vlink.VLinkApp
+import com.dreyev.vlink.ui.Tab
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -40,6 +41,9 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
     private var height = 0
     private var dpi = 160
     private val mapPresenter = CarMapPresenter(carContext)
+    /** Main path: the phone's own landscape screens drawn on the car surface. */
+    private val dash = CarComposePresenter(carContext, app)
+    private var dashFailed = false
     private var mapFailed = false
     private var tick = 0
     private var visible: Rect? = null
@@ -49,17 +53,20 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
         override fun onSurfaceAvailable(container: SurfaceContainer) {
             AppLog.event("car: surface ${container.width}x${container.height} @${container.dpi}dpi, valid=${container.surface?.isValid}")
             surface = container.surface; width = container.width; height = container.height; dpi = container.dpi
-            mapFailed = false
+            mapFailed = false; dashFailed = false
             render()
         }
         override fun onVisibleAreaChanged(visibleArea: Rect) {
             visible = Rect(visibleArea)
             // The map's padding is fixed when it attaches, so re-attach for the new area.
             if (mapPresenter.isShowing) mapPresenter.release()
+            if (dash.isShowing) dash.release()
             render()
         }
         override fun onStableAreaChanged(stableArea: Rect) { if (visible == null) render() }
-        override fun onSurfaceDestroyed(container: SurfaceContainer) { AppLog.event("car: surface destroyed"); mapPresenter.release(); surface = null }
+        override fun onSurfaceDestroyed(container: SurfaceContainer) { AppLog.event("car: surface destroyed"); mapPresenter.release(); dash.release(); surface = null }
+        // Taps on the car screen (hosts that report them) go to the dashboard: header tabs, Satellite, resets.
+        override fun onClick(x: Float, y: Float) { if (dash.isShowing) { dash.click(x, y); invalidate() } }
     }
 
     init {
@@ -75,7 +82,7 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
                     while (isActive) { render(); delay(100) }
                 }
             }
-            override fun onStop(owner: LifecycleOwner) { loop?.cancel(); loop = null; mapPresenter.release() }
+            override fun onStop(owner: LifecycleOwner) { loop?.cancel(); loop = null; mapPresenter.release(); dash.release() }
         })
     }
 
@@ -93,6 +100,14 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
         val sf = surface ?: return
         if (!sf.isValid || width == 0) return
         val area = visible?.takeIf { it.width() > 0 && it.height() > 0 } ?: Rect(0, 0, width, height)
+        // The Compose dashboard redraws itself; once it is up there is nothing to do per frame.
+        if (!dashFailed) {
+            if (dash.isShowing) return
+            if (mapPresenter.isShowing) mapPresenter.release()
+            if (dash.show(sf, width, height, dpi, area)) { AppLog.event("car: phone landscape dashboard on ${area.width()}x${area.height()}"); return }
+            dashFailed = true
+            AppLog.event("car: dashboard presenter failed, drawing the simple pages")
+        }
         val trailNow = app.location.trail.toList() // both run on the main thread
         if (page == CarPage.MAP && BuildConfig.HAS_MAPS_KEY && !mapFailed) {
             if (!mapPresenter.isShowing && !mapPresenter.show(sf, width, height, dpi, area)) mapFailed = true
@@ -112,22 +127,19 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
         }
     }
 
-    // The navigation action strip allows only one text button, so pages use icons; the
-    // current page is tinted cyan and also named in the dashboard header.
-    private fun pageAction(p: CarPage): Action {
-        val res = when (p) {
-            CarPage.DRIVE -> R.drawable.ic_car_drive
-            CarPage.TIRES -> R.drawable.ic_car_tires
-            CarPage.VEHICLE -> R.drawable.ic_car_vehicle
-            CarPage.MAP -> R.drawable.ic_car_map
-        }
+    // The navigation action strip holds at most four buttons, so the fourth one alternates
+    // between Vehicle and Map. The current page is tinted cyan; the header tabs show all five.
+    private fun pageAction(res: Int, selected: Boolean, onClick: () -> Unit): Action {
         val icon = CarIcon.Builder(IconCompat.createWithResource(carContext, res))
-            .setTint(if (p == page) CYAN else CarColor.createCustom(0xFFDDE3E9.toInt(), 0xFFDDE3E9.toInt()))
+            .setTint(if (selected) CYAN else CarColor.createCustom(0xFFDDE3E9.toInt(), 0xFFDDE3E9.toInt()))
             .build()
-        return Action.Builder()
-            .setIcon(icon)
-            .setOnClickListener { page = p; tick = 0; render(); invalidate() }
-            .build()
+        return Action.Builder().setIcon(icon).setOnClickListener { onClick(); render(); invalidate() }.build()
+    }
+
+    private fun goTo(t: Tab) {
+        dash.tab = t
+        page = when (t) { Tab.TIRES -> CarPage.TIRES; Tab.VEHICLE -> CarPage.VEHICLE; Tab.MAP -> CarPage.MAP; else -> CarPage.DRIVE }
+        tick = 0
     }
 
     private companion object {
@@ -135,8 +147,15 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
     }
 
     override fun onGetTemplate(): Template {
-        AppLog.event("car: template requested (page ${page.title})")
-        val strip = ActionStrip.Builder().apply { CarPage.entries.forEach { addAction(pageAction(it)) } }.build()
+        AppLog.event("car: template requested (page ${dash.tab.title})")
+        val t = dash.tab
+        val fourth = if (t == Tab.VEHICLE) Tab.MAP else Tab.VEHICLE
+        val strip = ActionStrip.Builder()
+            .addAction(pageAction(R.drawable.ic_car_drive, t == Tab.DRIVE) { goTo(Tab.DRIVE) })
+            .addAction(pageAction(R.drawable.ic_car_dynamics, t == Tab.DYNAMICS) { goTo(Tab.DYNAMICS) })
+            .addAction(pageAction(R.drawable.ic_car_tires, t == Tab.TIRES) { goTo(Tab.TIRES) })
+            .addAction(pageAction(if (fourth == Tab.MAP) R.drawable.ic_car_map else R.drawable.ic_car_vehicle, t == Tab.VEHICLE || t == Tab.MAP) { goTo(fourth) })
+            .build()
         return NavigationTemplate.Builder()
             .setActionStrip(strip)
             .setBackgroundColor(CarColor.createCustom(0xFF0B0E12.toInt(), 0xFF0B0E12.toInt()))

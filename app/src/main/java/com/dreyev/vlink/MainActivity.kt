@@ -60,6 +60,7 @@ import com.dreyev.vlink.ui.VLinkTheme
 import com.dreyev.vlink.ui.VehicleScreen
 import com.dreyev.vlink.ui.VehicleLandscape
 import com.dreyev.vlink.ui.LinkIcon
+import com.dreyev.vlink.ui.LandscapeDashboard
 import com.dreyev.vlink.ui.linkSubtitle
 import com.dreyev.vlink.ui.linkTitle
 import kotlinx.coroutines.delay
@@ -130,30 +131,11 @@ private fun Dashboard(app: VLinkApp) {
     val trail = app.location.trail.toList()
 
     if (landscape) {
-        // Landscape has the same five pages as portrait.
-        val tabs = Tab.entries
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                LogoChip()
-                // Icon instead of the status text, which wrapped ("Reconnecting…") and squeezed the page.
-                LinkIcon(s) { showSettings = true }
-                Spacer(Modifier.weight(1f))
-                LandscapeStatus(s)
-                TopTabs(tabs, tab) { tab = it }
-                SettingsButton { showSettings = true }
-            }
-            if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, trail, settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }) { app.location.clearTrail() } }
-            else FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
-                Box(Modifier.fillMaxWidth()) {
-                    when (tab) {
-                        Tab.DYNAMICS -> DynamicsLandscape(s, u)
-                        Tab.TIRES -> TiresLandscape(s, u, now)
-                        Tab.VEHICLE -> VehicleLandscape(s, u, trail, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
-                        else -> DriveLandscape(s, u, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
-                    }
-                }
-            }
-        }
+        LandscapeDashboard(
+            s, u, tab, { tab = it }, trail, now,
+            settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }, { app.location.clearTrail() },
+            { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, { showSettings = true },
+        )
     } else {
         Column(Modifier.fillMaxSize()) {
             when (tab) {

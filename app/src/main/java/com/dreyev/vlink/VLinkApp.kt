@@ -62,6 +62,13 @@ class VLinkApp : Application() {
         scanner = DeviceScanner(this)
         location = PhoneLocation(this, store)
         motion = PhoneMotion(this, store)
+        motion.speedKmh = {
+            // Fresh speed only (last 5 s): OBD first, then GPS. Lets the G sensor relearn "up" when stopped.
+            val s = store.state.value
+            val now = System.currentTimeMillis()
+            s.speedKmh?.takeIf { now - it.timeMs < 5_000 }?.value
+                ?: s.gps?.value?.takeIf { now - (s.gps?.timeMs ?: 0) < 5_000 }?.speedKmh
+        }
         trips = com.dreyev.vlink.data.TripRecorder(this, store, scope)
         efficiency = com.dreyev.vlink.data.EfficiencyMonitor(this, store, scope)
         finder = com.dreyev.vlink.diag.SignalFinder(this)

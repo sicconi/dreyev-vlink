@@ -183,4 +183,25 @@ class ScreenshotTest {
         val s = TestStates.simulated()
         paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { TiresLandscape(s, UnitPrefs(), System.currentTimeMillis()) } } } } }
     }
+
+    /** Android Auto: the shared landscape dashboard on a 1240 × 600 @240 dpi car screen, scaled like the car presenter. */
+    private fun car(tab: Tab) {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(screenWidth = 1240, screenHeight = 600, xdpi = 240, ydpi = 240,
+            density = com.android.resources.Density.HIGH, orientation = ScreenOrientation.LANDSCAPE))
+        val s = TestStates.ev(TestStates.simulated())
+        paparazzi.snapshot {
+            VLinkTheme {
+                Box(Modifier.fillMaxSize().background(C.bg)) {
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(minOf(1.5f, 1240 / 900f, 600 / 412f), 1f)) {
+                        com.dreyev.vlink.ui.LandscapeDashboard(s, UnitPrefs(), tab, {}, TestStates.trail, System.currentTimeMillis(), false, {}, {}, {}, {}, null)
+                    }
+                }
+            }
+        }
+    }
+    @Test fun carDrive() = car(Tab.DRIVE)
+    @Test fun carDynamics() = car(Tab.DYNAMICS)
+    @Test fun carTires() = car(Tab.TIRES)
+    @Test fun carVehicle() = car(Tab.VEHICLE)
+    @Test fun carMap() = car(Tab.MAP)
 }
