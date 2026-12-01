@@ -127,6 +127,16 @@ fun SignalFinderScreen(app: VLinkApp, onBack: () -> Unit) {
                     }
                 }
             }
+            DashCard(Modifier.fillMaxWidth()) {
+                SectionLabel("4 · Seat belt hunt")
+                Text(
+                    "Parked, car on (READY), driver belt buckled, passenger seat empty. Step 1 opens the diagnostic session on the cluster, " +
+                        "body and airbag modules and looks for data there (about 4 minutes, don't touch anything). " +
+                        "Step 2 starts by itself: then use the belt buttons above, holding each state about 20 seconds, and tap Stop when done.",
+                    color = C.textFaint, fontSize = 11.sp,
+                )
+                ActionButton(if (st.running) "Running…" else "Start belt hunt", C.mfr) { app.finder.start(SignalFinder.Mode.BELT_HUNT) }
+            }
             Text(
                 "Every log is also copied to Downloads/dreyev-vlink on your phone when a run ends (tap Stop to end a watch). Trip recordings are copied there too.",
                 color = C.textFaint, fontSize = 11.sp, modifier = Modifier.padding(bottom = 24.dp),

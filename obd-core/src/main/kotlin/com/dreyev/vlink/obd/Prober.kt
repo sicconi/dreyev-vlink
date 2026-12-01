@@ -109,6 +109,63 @@ class Prober(
         return found
     }
 
+    /**
+     * Ask [ecu] for its extended diagnostic session (UDS 10 03). Many body ECUs (cluster, body
+     * module, airbag) only answer live-data reads there: in the default session they reply
+     * "conditions not correct" or "not supported". Read-only; the ECU drops back to normal on its
+     * own a few seconds after the last tester-present.
+     */
+    suspend fun enterExtended(ecu: String, phase: String = "session"): Boolean {
+        val r = probe(phase, ecu, "1003")
+        return r.ok
+    }
+
+    /**
+     * [scan], but each ECU is put in its extended session first and kept there with
+     * tester-present every few reads (and re-entered if it drops out).
+     */
+    suspend fun deepScan(
+        ecus: List<String>,
+        dids: (String) -> List<String>,
+        onProgress: (String, Int, Int) -> Unit = { _, _, _ -> },
+    ): List<ProbeRow> {
+        val found = ArrayList<ProbeRow>()
+        val total = ecus.sumOf { dids(it).size }.coerceAtLeast(1)
+        var done = 0
+        for (ecu in ecus) {
+            if (!currentCoroutineContext().isActive) return found
+            onProgress("ECU $ecu: opening extended session", done, total)
+            val inSession = enterExtended(ecu)
+            val list = dids(ecu)
+            list.forEachIndexed { j, did ->
+                if (!currentCoroutineContext().isActive) return found
+                if (inSession && j % 10 == 9) probe("keepalive", ecu, "3E00")
+                if (j % 8 == 0) onProgress("ECU $ecu (${if (inSession) "extended" else "default"} session): DID $did (${j + 1}/${list.size})", done, total)
+                var row = probe("deep", ecu, "22$did")
+                if (row.status.startsWith("NEG 7F") && inSession) { enterExtended(ecu); row = probe("deep", ecu, "22$did") }
+                if (row.ok) found += row
+                done++
+            }
+        }
+        onProgress("Done", total, total)
+        return found
+    }
+
+    /** [watch] that keeps [sessionEcus] in their extended session while it reads. */
+    suspend fun watchInSession(targets: List<Target>, sessionEcus: List<String>, marker: () -> String, onRow: (ProbeRow) -> Unit = {}) {
+        sessionEcus.forEach { enterExtended(it) }
+        var n = 0
+        while (currentCoroutineContext().isActive) {
+            for (t in targets) {
+                if (!currentCoroutineContext().isActive) return
+                if (n++ % 8 == 7) sessionEcus.forEach { probe("keepalive", it, "3E00", marker()) }
+                val row = probe("watch", t.header, t.request, marker())
+                if (row.status.startsWith("NEG 7F") || row.status.startsWith("NEG 22")) enterExtended(t.header)
+                onRow(row)
+            }
+        }
+    }
+
     /** True if [ecu] answers anything at all (tester present, or a positive/negative 0x22 reply). */
     suspend fun isPresent(ecu: String): Boolean {
         val tp = probe("ping", ecu, "3E00")
@@ -163,6 +220,13 @@ class Prober(
             }
             return (common + extra).distinct()
         }
+
+        /** Where a seat belt buckle can show up: cluster, body module, smart-key/BCM, airbag. */
+        val BELT_ECUS = listOf("7C6", "770", "7A0", "7D2")
+
+        /** Live-data DID families, first 64 of each, tried in the extended session. */
+        fun beltDids(@Suppress("UNUSED_PARAMETER") ecu: String): List<String> =
+            listOf("01", "02", "B0", "B1", "BC", "C0", "C1").flatMap { range(it, 0x00, 0x3F) }
 
         /** ECUs worth watching for driver actions (body and chassis, not battery cell data). */
         val WATCH_ECUS = setOf("770", "7A0", "7C6", "730", "7D1", "7D4", "7D2", "7E2", "7A2", "7A5", "7A6", "7C4", "7C7", "7D0", "7D3")

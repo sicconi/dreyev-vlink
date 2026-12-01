@@ -57,7 +57,7 @@ class SignalFinder(private val app: VLinkApp) {
     private var job: Job? = null
     private var out: PrintWriter? = null
 
-    enum class Mode { CHECK_PROFILE, SCAN, WATCH }
+    enum class Mode { CHECK_PROFILE, SCAN, WATCH, BELT_HUNT }
 
     fun start(mode: Mode) {
         if (job?.isActive == true) return
@@ -65,7 +65,7 @@ class SignalFinder(private val app: VLinkApp) {
             _state.update { it.copy(error = "Pick your VLink adapter in Settings first.") }
             return
         }
-        _state.update { it.copy(running = true, error = null, step = "Connecting to the adapter…", progress = 0f, changes = if (mode == Mode.WATCH) emptyList() else it.changes) }
+        _state.update { it.copy(running = true, error = null, step = "Connecting to the adapter…", progress = 0f, changes = if (mode == Mode.WATCH || mode == Mode.BELT_HUNT) emptyList() else it.changes) }
         // Resolve the profile while the dashboard still knows the car (VIN, EV): pausing clears it.
         val profile = app.currentProfile()
         job = app.scope.launch {
@@ -94,6 +94,7 @@ class SignalFinder(private val app: VLinkApp) {
                     Mode.CHECK_PROFILE -> checkProfile(prober, profile)
                     Mode.SCAN -> scan(prober)
                     Mode.WATCH -> watch(prober)
+                    Mode.BELT_HUNT -> beltHunt(prober)
                 }
                 _state.update { it.copy(step = "Done", progress = 1f) }
             } catch (e: CancellationException) {
@@ -155,9 +156,48 @@ class SignalFinder(private val app: VLinkApp) {
         }
     }
 
+    /**
+     * Seat belt hunt: the readable default-session DIDs don't carry the belts, so open the
+     * extended diagnostic session on the cluster, body, BCM and airbag modules, find every DID
+     * that answers there, then watch those (still in session) while the user toggles the belts.
+     */
+    private suspend fun beltHunt(p: Prober) {
+        val found = p.deepScan(Prober.BELT_ECUS, Prober::beltDids) { step, i, n ->
+            _state.update { it.copy(step = "Step 1 of 2 · $step", progress = i.toFloat() / n) }
+        }
+        _state.update { it.copy(found = found) }
+        // Skip what the last watch already ruled out, and big multi-frame blocks (slow to read).
+        val known = KNOWN_BODY_TARGETS.map { it.key }.toSet()
+        val targets = found.map { Prober.Target(it.header, it.request) }.distinct()
+            .filter { it.key !in known }
+            .sortedBy { t -> found.first { it.header == t.header && it.request == t.request }.bytes.size }
+            .take(40)
+        log("# belt hunt: ${found.size} readable in extended session, watching ${targets.size}: " + targets.joinToString(" ") { it.key })
+        if (targets.isEmpty()) {
+            _state.update { it.copy(error = "No new data IDs answered in the extended session. Send the logs anyway.") }
+            return
+        }
+        val last = HashMap<String, IntArray>()
+        var n = 0
+        p.watchInSession(targets, targets.map { it.header }.distinct(), { marker.value }) { row ->
+            if (row.phase != "watch") return@watchInSession
+            n++
+            if (row.ok) {
+                val now = row.bytes
+                val prev = last.put("${row.header} ${row.request}", now)
+                if (prev != null) {
+                    val diffs = (0 until minOf(prev.size, now.size)).filter { prev[it] != now[it] }
+                        .map { ByteChange(row.timeMs, "${row.header} ${row.request}", it, prev[it], now[it], row.marker) }
+                    if (diffs.isNotEmpty()) _state.update { s -> s.copy(changes = (diffs + s.changes).take(200)) }
+                }
+            }
+            _state.update { it.copy(step = "Step 2 of 2 · watching ${targets.size} IDs · $n reads. Toggle the belts now.", watchCount = n, progress = 1f) }
+        }
+    }
+
     private fun openLog(mode: Mode) {
         val dir = File(app.getExternalFilesDir(null) ?: app.filesDir, "signal-finder").apply { mkdirs() }
-        val kind = when (mode) { Mode.CHECK_PROFILE -> "check"; Mode.SCAN -> "scan"; Mode.WATCH -> "watch" }
+        val kind = when (mode) { Mode.CHECK_PROFILE -> "check"; Mode.SCAN -> "scan"; Mode.WATCH -> "watch"; Mode.BELT_HUNT -> "belts" }
         val f = File(dir, "vlink-$kind-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".csv")
         out = PrintWriter(f.bufferedWriter()).also { it.println(Prober.ProbeRow.CSV_HEADER) }
         _state.update { it.copy(file = f, savedPath = null) }
