@@ -46,6 +46,10 @@ import com.google.maps.android.compose.CameraMoveStartedReason
 import com.google.maps.android.compose.CameraPositionState
 import com.google.maps.android.compose.MapType
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.platform.LocalContext
 import com.google.maps.android.compose.Circle
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
@@ -96,8 +100,27 @@ fun TraceMap(
     }
     val dark = C.isDark
     val style = remember(dark, satellite) { if (dark && !satellite) MapStyleOptions(DARK_MAP_STYLE) else null }
+    // A map that never finishes loading is almost always Google refusing the key for this
+    // install's package + signing fingerprint. After a while, say so on screen with the details.
+    var loaded by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) {
+        delay(12_000)
+        if (!loaded) {
+            val text = withContext(Dispatchers.IO) {
+                val errs = com.dreyev.vlink.data.MapDiagnostics.mapsErrors()
+                "Map did not load.\n" + com.dreyev.vlink.data.MapDiagnostics.summary(ctx) +
+                    (if (errs.isEmpty()) "\nNo Maps error in the log." else "\n" + errs.joinToString("\n"))
+            }
+            com.dreyev.vlink.data.AppLog.event("maps: $text")
+            problem = text
+        }
+    }
+    Box(modifier) {
     GoogleMap(
-        modifier = modifier,
+        modifier = Modifier.fillMaxSize(),
+        onMapLoaded = { loaded = true; problem = null },
         cameraPositionState = camera,
         properties = MapProperties(mapStyleOptions = style, isBuildingEnabled = false, isTrafficEnabled = false, mapType = if (satellite) MapType.HYBRID else MapType.NORMAL),
         uiSettings = MapUiSettings(
@@ -112,6 +135,15 @@ fun TraceMap(
         if (last != null) {
             Circle(center = last, radius = 6.0, fillColor = C.obd, strokeColor = C.card, strokeWidth = 4f)
         }
+    }
+    problem?.let { msg ->
+        Text(
+            msg,
+            Modifier.align(Alignment.BottomCenter).padding(12.dp).clip(RoundedCornerShape(10.dp))
+                .background(C.card).padding(12.dp),
+            color = C.text, fontSize = 13.sp,
+        )
+    }
     }
     // Any pan, pinch or twist by the driver stops following, so the map stays where they put it.
     LaunchedEffect(camera.isMoving) {

@@ -55,6 +55,7 @@ class VLinkApp : Application() {
         super.onCreate()
         com.dreyev.vlink.data.AppLog.install(this)
         com.dreyev.vlink.data.AppLog.event("app start, version ${BuildConfig.VERSION_NAME}")
+        com.dreyev.vlink.data.AppLog.event("install: " + com.dreyev.vlink.data.MapDiagnostics.summary(this))
         settingsRepo = SettingsRepository(this)
         settings = settingsRepo.settings.stateIn(scope, SharingStarted.Eagerly, AppSettings())
         profiles = ProfileRepository(this)
