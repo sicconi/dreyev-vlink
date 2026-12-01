@@ -54,7 +54,9 @@ class EfficiencyTracker(private var lifetimeBase: EfficiencyTotals = EfficiencyT
         // Ignore gaps (adapter dropped, app paused): don't invent distance or energy across them.
         if (dt in 0.0..3.0) {
             val km = speedKmh * dt / 3600.0
-            val energy = rate * dt / 3600.0
+            // Negative power while standing still is charging, not regen: it must not count as
+            // energy "saved" (an hour on a DC charger made the trip and long-term averages N/A).
+            val energy = if (speedKmh < 1.0 && rate < 0.0) 0.0 else rate * dt / 3600.0
             tripKm += km; tripEnergy += energy
             window.addLast(Triple(t, km, energy))
         }

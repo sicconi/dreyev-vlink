@@ -354,14 +354,16 @@ fun FrictionCircle(latG: Double?, longG: Double?, size: Dp = 120.dp, now: Long =
             // Trail: older points fade out.
             for (i in 1 until trail.size) {
                 val a = trail[i - 1]; val b = trail[i]
-                val age = ((now - b.third) / 3_000f).coerceIn(0f, 1f)
-                drawLine(C.phone.copy(alpha = 0.7f * (1f - age)), pos(a.first, a.second), pos(b.first, b.second), 1.6f, StrokeCap.Round)
+                val age = ((now - b.third) / 5_000f).coerceIn(0f, 1f)
+                drawLine(C.phone.copy(alpha = 0.85f * (1f - age * 0.85f)), pos(a.first, a.second), pos(b.first, b.second), 1.8f, StrokeCap.Round)
             }
             if (latG != null && longG != null) {
                 val p = pos(latG, longG)
                 val mag = kotlin.math.hypot(latG, longG)
                 val dot = when { mag >= 0.5 -> G_EXTREME; mag >= 0.35 -> G_HARD; else -> C.phone }
-                drawCircle(dot, 5f, p)
+                // Small dot with a dark rim, so the trail stays visible around it.
+                drawCircle(C.cardInner, 3.6f, p)
+                drawCircle(dot, 2.6f, p)
             }
         }
     }

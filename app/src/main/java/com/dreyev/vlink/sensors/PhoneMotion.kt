@@ -115,9 +115,9 @@ class PhoneMotion(context: Context, private val store: VehicleStore) : SensorEve
         val right = norm(cross(fwd, up))
         val g = SensorManager.GRAVITY_EARTH
         val v = doubleArrayOf(dot(lin, fwd) / g, dot(lin, right) / g, (dot(lin, up) + g) / g)
-        // Two cascaded low-pass stages (~0.25 s each) take out road buzz and motor vibration, so the
-        // friction-circle trail reads as a clean line while a turn still shows in well under a second.
-        val a = dt / (0.25 + dt)
+        // Two cascaded low-pass stages (0.1 s each, about 0.2 s total lag) take out road buzz and
+        // motor vibration. 0.25 s stages felt "rubber-banded" in the car.
+        val a = dt / (0.1 + dt)
         for (i in 0..2) {
             smooth1[i] += a * (v[i] - smooth1[i])
             smooth2[i] += a * (smooth1[i] - smooth2[i])

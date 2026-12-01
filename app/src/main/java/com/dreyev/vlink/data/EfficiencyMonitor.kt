@@ -14,7 +14,8 @@ import kotlinx.coroutines.launch
 /**
  * Samples speed and battery power (or fuel rate) four times a second and publishes instant,
  * trip and long-term efficiency into the vehicle state. Long-term totals survive restarts.
- * A new trip starts by itself after the car has been off (no samples) for 10 minutes.
+ * A new trip starts by itself after the car has been off (no samples) or standing still for
+ * 10 minutes, or after a charging stop of a minute or more.
  */
 class EfficiencyMonitor(context: Context, private val store: VehicleStore, scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("efficiency", Context.MODE_PRIVATE)
@@ -22,6 +23,9 @@ class EfficiencyMonitor(context: Context, private val store: VehicleStore, scope
     private val fuel = EfficiencyTracker(load("fuel"))
     private var lastActive = 0L
     private var lastSave = 0L
+    private var stillSince = 0L
+    private var chargingSince = 0L
+    private var newTripPending = false
 
     init {
         scope.launch {
@@ -41,8 +45,20 @@ class EfficiencyMonitor(context: Context, private val store: VehicleStore, scope
         val speed = s.speedKmh?.takeIf { now - it.timeMs < 5_000 }?.value
             ?: s.gps?.value?.speedKmh ?: return
         val tracker = if (electric) ev else fuel
-        if (lastActive != 0L && now - lastActive > NEW_TRIP_AFTER_MS) tracker.resetTrip()
+        if (lastActive != 0L && now - lastActive > NEW_TRIP_AFTER_MS) newTripPending = true
         lastActive = now
+        val still = speed < 1.0
+        if (!still) {
+            stillSince = 0L
+            if (newTripPending) { tracker.resetTrip(); newTripPending = false; AppLog.event("efficiency: new trip") }
+        } else {
+            if (stillSince == 0L) stillSince = now
+            val charging = electric && rate < -1.0
+            if (charging && chargingSince == 0L) chargingSince = now
+            if (!charging) chargingSince = 0L
+            // The trip ends at a charging stop or a long stop; it restarts when the car moves again.
+            if ((chargingSince != 0L && now - chargingSince > CHARGE_ENDS_TRIP_MS) || now - stillSince > NEW_TRIP_AFTER_MS) newTripPending = true
+        }
         val e = tracker.add(now, speed, rate, electric, estimated = !electric && rateReading.source == Source.EST)
         store.update { it.copy(efficiency = e) }
         if (now - lastSave > 15_000) { save(); lastSave = now }
@@ -75,9 +91,11 @@ class EfficiencyMonitor(context: Context, private val store: VehicleStore, scope
         }) } ?: s }
     }
 
-    private fun load(kind: String) = EfficiencyTotals(
-        prefs.getFloat("${kind}_km", 0f).toDouble(), prefs.getFloat("${kind}_energy", 0f).toDouble(),
-    )
+    private fun load(kind: String): EfficiencyTotals {
+        val t = EfficiencyTotals(prefs.getFloat("${kind}_km", 0f).toDouble(), prefs.getFloat("${kind}_energy", 0f).toDouble())
+        // Totals from before the charging fix can hold negative energy (charging counted as regen): start over.
+        return if (t.energy <= 0.0 && t.km > 0.0) EfficiencyTotals().also { AppLog.event("efficiency: $kind long-term totals were damaged by charging, reset") } else t
+    }
 
-    private companion object { const val NEW_TRIP_AFTER_MS = 10 * 60_000L }
+    private companion object { const val NEW_TRIP_AFTER_MS = 10 * 60_000L; const val CHARGE_ENDS_TRIP_MS = 60_000L }
 }
