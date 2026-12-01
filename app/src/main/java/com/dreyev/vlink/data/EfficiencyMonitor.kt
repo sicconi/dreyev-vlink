@@ -14,8 +14,8 @@ import kotlinx.coroutines.launch
 /**
  * Samples speed and battery power (or fuel rate) four times a second and publishes instant,
  * trip and long-term efficiency into the vehicle state. Long-term totals survive restarts.
- * A new trip starts by itself after the car has been off (no samples) or standing still for
- * 10 minutes, or after a charging stop of a minute or more.
+ * The trip ends when the car is switched off (READY gone for 5 s), at a charging stop of a minute
+ * or more, or after 10 minutes standing still or without data; the next one starts when the car moves.
  */
 class EfficiencyMonitor(context: Context, private val store: VehicleStore, scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("efficiency", Context.MODE_PRIVATE)
@@ -26,6 +26,7 @@ class EfficiencyMonitor(context: Context, private val store: VehicleStore, scope
     private var stillSince = 0L
     private var chargingSince = 0L
     private var newTripPending = false
+    private var offSince = 0L
 
     init {
         scope.launch {
@@ -39,6 +40,9 @@ class EfficiencyMonitor(context: Context, private val store: VehicleStore, scope
     private fun tick(now: Long) {
         val s = store.state.value
         if (s.link.state != LinkState.CONNECTED) return
+        // Car switched off (READY gone for a few seconds): this trip is over; the next starts when it moves.
+        val off = s.engine?.takeIf { now - it.timeMs < 10_000 }?.value == com.dreyev.vlink.obd.EngineState.OFF
+        if (off) { if (offSince == 0L) offSince = now; if (now - offSince > OFF_ENDS_TRIP_MS) newTripPending = true } else offSince = 0L
         val electric = s.isEv
         val rateReading = if (electric) s.hvPowerKw else s.fuelRateLph
         val rate = rateReading?.takeIf { now - it.timeMs < 5_000 }?.value ?: return
@@ -97,5 +101,5 @@ class EfficiencyMonitor(context: Context, private val store: VehicleStore, scope
         return if (t.energy <= 0.0 && t.km > 0.0) EfficiencyTotals().also { AppLog.event("efficiency: $kind long-term totals were damaged by charging, reset") } else t
     }
 
-    private companion object { const val NEW_TRIP_AFTER_MS = 10 * 60_000L; const val CHARGE_ENDS_TRIP_MS = 60_000L }
+    private companion object { const val NEW_TRIP_AFTER_MS = 10 * 60_000L; const val CHARGE_ENDS_TRIP_MS = 60_000L; const val OFF_ENDS_TRIP_MS = 5_000L }
 }

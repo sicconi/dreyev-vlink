@@ -140,6 +140,9 @@ data class VehicleState(
         val frontRpm = motorRpmFront?.takeIf { it.isFresh(now, 3_000) }?.value
         if (frontRpm != null && kotlin.math.abs(frontRpm) < 30) return Reading(0.0, Source.EST, "front idle", rear.timeMs)
         val total = hvPowerKw?.takeIf { it.isFresh(now, 3_000) } ?: return null
+        // Plugged in and parked: the battery power is the charger, not the motors.
+        val speed = speedKmh?.value ?: gps?.value?.speedKmh
+        if (total.value < -0.5 && speed != null && speed < 1.0) return null
         return Reading(total.value - rear.value, Source.EST, "battery − rear", maxOf(total.timeMs, rear.timeMs))
     }
 

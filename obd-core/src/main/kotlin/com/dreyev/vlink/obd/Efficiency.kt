@@ -16,6 +16,8 @@ data class Efficiency(
     val lifetimeKm: Double,
     /** Fuel use worked out from air flow rather than reported by the car. */
     val estimated: Boolean,
+    /** Parked with energy flowing into the battery: plugged in. Never counted in the averages. */
+    val charging: Boolean = false,
 )
 
 /** Running totals kept across app restarts. */
@@ -79,6 +81,7 @@ class EfficiencyTracker(private var lifetimeBase: EfficiencyTotals = EfficiencyT
             lifetime = ratio(life.km, life.energy),
             lifetimeKm = life.km,
             estimated = estimated,
+            charging = electric && speedKmh < 1.0 && rate < -0.5,
         )
     }
 

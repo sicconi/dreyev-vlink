@@ -149,6 +149,7 @@ class CarDashRenderer {
         put("Now", K.muted, gap = 5f)
         val (now, col) = when {
             e == null -> "N/A" to K.faint
+            e.charging -> "CHARGING" to com.dreyev.vlink.ui.C.green.toArgb()
             e.recovering -> (if (electric) "REGEN" else "COAST") to com.dreyev.vlink.ui.EFF_REGEN.toArgb()
             e.instant == null -> "—" to K.dim
             else -> u.fmtEfficiency(e.instant, electric) to com.dreyev.vlink.ui.efficiencyColorArgb(e, e.instant)
@@ -362,7 +363,7 @@ class CarDashRenderer {
             stroke.color = Color.WHITE; stroke.strokeWidth = 5f
             c.drawLine(cx + (r * 0.72f * cos(a)).toFloat(), cy + (r * 0.72f * sin(a)).toFloat(), cx + (r * 0.92f * cos(a)).toFloat(), cy + (r * 0.92f * sin(a)).toFloat(), stroke)
         }
-        val state = when { total == null -> "N/A"; total < -0.5 -> "REGEN"; total > 0.5 -> "TRACTION"; else -> "COASTING" }
+        val state = when { total == null -> "N/A"; com.dreyev.vlink.ui.isCharging(s) -> "CHARGING"; total < -0.5 -> "REGEN"; total > 0.5 -> "TRACTION"; else -> "COASTING" }
         text(c, total?.let { "%.0f".format(Locale.US, it) } ?: "N/A", cx, cy + r * 0.1f, r * 0.36f, if (total == null) K.faint else K.text, bold, Paint.Align.CENTER)
         text(c, "kW", cx, cy + r * 0.27f, r * 0.11f, K.muted, regular, Paint.Align.CENTER)
         text(c, state, cx, cy + r * 0.44f, r * 0.1f, powerColor(total), bold, Paint.Align.CENTER)

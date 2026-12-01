@@ -49,8 +49,16 @@ fun powerColor(kw: Double?): Color = when {
     else -> C.textMuted
 }
 
-fun powerState(kw: Double?): String = when {
+/** Negative power while parked is the charger filling the battery, not regen. */
+fun isCharging(s: VehicleState): Boolean {
+    val kw = s.hvPowerKw?.value ?: return false
+    val speed = s.speedKmh?.value ?: s.gps?.value?.speedKmh ?: return false
+    return kw < -0.5 && speed < 1.0
+}
+
+fun powerState(kw: Double?, charging: Boolean = false): String = when {
     kw == null -> "N/A"
+    charging -> "CHARGING"
     kw < -0.5 -> "REGEN"
     kw > 0.5 -> "TRACTION"
     else -> "COASTING"
@@ -88,8 +96,9 @@ fun PowerGauge(s: VehicleState, size: Dp, now: Long = System.currentTimeMillis()
     val rear = s.rearMotorKw?.takeIf { it.isFresh(now, 3_000) }
     val front = s.frontMotorKwEst(now)
     val color = powerColor(total)
+    val charging = isCharging(s)
     val h = size * 0.88f
-    Column(Modifier.width(size).semantics { contentDescription = "Power ${total?.let { "%.0f kW".format(it) } ?: "not available"}, ${powerState(total)}" }, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(size).semantics { contentDescription = "Power ${total?.let { "%.0f kW".format(it) } ?: "not available"}, ${powerState(total, charging)}" }, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(size, h)) {
             Canvas(Modifier.size(size, h)) {
                 val k = this.size.width / 100f
@@ -103,7 +112,7 @@ fun PowerGauge(s: VehicleState, size: Dp, now: Long = System.currentTimeMillis()
                     fontSize = if (total == null) main * 0.7f else main, lineHeight = main, maxLines = 1,
                 )
                 Text("kW", color = C.textMuted, fontSize = maxOf(9f, size.value * 0.068f).sp, fontWeight = FontWeight.Medium)
-                Text(powerState(total), color = color, fontSize = maxOf(9f, size.value * 0.055f).sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, modifier = Modifier.padding(top = 2.dp))
+                Text(powerState(total, charging), color = color, fontSize = maxOf(9f, size.value * 0.055f).sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, modifier = Modifier.padding(top = 2.dp))
             }
             Text("${POWER_MIN.toInt()}", Modifier.align(Alignment.BottomStart).padding(start = size * 0.17f), color = C.scaleText, fontSize = 11.sp)
             Text("+${POWER_MAX.toInt()}", Modifier.align(Alignment.BottomEnd).padding(end = size * 0.15f), color = C.scaleText, fontSize = 11.sp)

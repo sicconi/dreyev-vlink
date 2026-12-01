@@ -69,6 +69,7 @@ private fun barMax(e: Efficiency): Double =
 
 private fun instantText(e: Efficiency?, u: UnitPrefs): Pair<String, Color> = when {
     e == null -> "N/A" to C.textFaint
+    e.charging -> "CHARGING" to C.green
     e.recovering -> (if (e.electric) "REGEN" else "COAST") to EFF_REGEN
     e.instant == null -> "—" to C.textDim
     else -> u.fmtEfficiency(e.instant, e.electric) to efficiencyColor(e, e.instant)
@@ -123,7 +124,7 @@ private fun EffStat(label: String, value: String, modifier: Modifier = Modifier,
         val word = value.any { it.isLetter() } && value != "N/A"
         Text(
             value, color = if (value == "N/A") C.textFaint else color,
-            fontSize = if (big) (if (word) 26.sp else 34.sp) else 24.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont,
+            fontSize = if (big) (if (word) (if (value.length > 6) 19.sp else 26.sp) else 34.sp) else 24.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont,
             maxLines = 1, softWrap = false, lineHeight = if (big) 38.sp else 28.sp,
         )
     }
