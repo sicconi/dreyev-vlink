@@ -273,6 +273,10 @@ class ObdPoller(
     private fun applyMfr(p: MfrPid, v: Double, t: Long) {
         val tag = p.header ?: ""
         fun num() = Reading(v, Source.MFR, tag, t)
+        // TPMS sends 0 (pressure) and a raw 0 (temperature, -50 °C after the offset) for a sensor it
+        // hasn't heard from: show "no signal", not a flat tire.
+        fun tirePressure() = if (v < 1.0) null else num()
+        fun tireTemp() = if (v <= -49.5) null else num()
         fun bool() = Reading(v != 0.0, Source.MFR, tag, t)
         when (p.signal) {
             MfrSignal.BRAKE_PEDAL -> store.update { it.copy(brakePedalOn = bool()) }
@@ -316,14 +320,14 @@ class ObdPoller(
             MfrSignal.WHEEL_SPEED_FR -> store.updateTire(Corner.FR) { it.copy(wheelSpeedKmh = num()) }
             MfrSignal.WHEEL_SPEED_RL -> store.updateTire(Corner.RL) { it.copy(wheelSpeedKmh = num()) }
             MfrSignal.WHEEL_SPEED_RR -> store.updateTire(Corner.RR) { it.copy(wheelSpeedKmh = num()) }
-            MfrSignal.TIRE_PRESSURE_FL -> store.updateTire(Corner.FL) { it.copy(pressureKpa = num()) }
-            MfrSignal.TIRE_PRESSURE_FR -> store.updateTire(Corner.FR) { it.copy(pressureKpa = num()) }
-            MfrSignal.TIRE_PRESSURE_RL -> store.updateTire(Corner.RL) { it.copy(pressureKpa = num()) }
-            MfrSignal.TIRE_PRESSURE_RR -> store.updateTire(Corner.RR) { it.copy(pressureKpa = num()) }
-            MfrSignal.TIRE_TEMP_FL -> store.updateTire(Corner.FL) { it.copy(tempC = num()) }
-            MfrSignal.TIRE_TEMP_FR -> store.updateTire(Corner.FR) { it.copy(tempC = num()) }
-            MfrSignal.TIRE_TEMP_RL -> store.updateTire(Corner.RL) { it.copy(tempC = num()) }
-            MfrSignal.TIRE_TEMP_RR -> store.updateTire(Corner.RR) { it.copy(tempC = num()) }
+            MfrSignal.TIRE_PRESSURE_FL -> store.updateTire(Corner.FL) { it.copy(pressureKpa = tirePressure(), sensorSilent = v < 1.0) }
+            MfrSignal.TIRE_PRESSURE_FR -> store.updateTire(Corner.FR) { it.copy(pressureKpa = tirePressure(), sensorSilent = v < 1.0) }
+            MfrSignal.TIRE_PRESSURE_RL -> store.updateTire(Corner.RL) { it.copy(pressureKpa = tirePressure(), sensorSilent = v < 1.0) }
+            MfrSignal.TIRE_PRESSURE_RR -> store.updateTire(Corner.RR) { it.copy(pressureKpa = tirePressure(), sensorSilent = v < 1.0) }
+            MfrSignal.TIRE_TEMP_FL -> store.updateTire(Corner.FL) { it.copy(tempC = tireTemp()) }
+            MfrSignal.TIRE_TEMP_FR -> store.updateTire(Corner.FR) { it.copy(tempC = tireTemp()) }
+            MfrSignal.TIRE_TEMP_RL -> store.updateTire(Corner.RL) { it.copy(tempC = tireTemp()) }
+            MfrSignal.TIRE_TEMP_RR -> store.updateTire(Corner.RR) { it.copy(tempC = tireTemp()) }
             MfrSignal.TURN_LEFT -> {
                 if (v != 0.0) lastLeftOn = t
                 store.update { it.copy(turnLeft = Reading(t - lastLeftOn < TURN_HOLD_MS, Source.MFR, tag, t)) }

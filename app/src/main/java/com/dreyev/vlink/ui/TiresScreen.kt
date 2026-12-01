@@ -111,7 +111,8 @@ fun TireCard(c: Corner, t: TireState?, u: UnitPrefs, now: Long, compact: Boolean
             Text(if (compact) "${u.tirePressureUnit} · ${u.fmtTemp(t?.tempC?.value)}" else u.tirePressureUnit, color = C.textMuted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 3.dp))
         }
         if (!compact) Text("${u.fmtTemp(t?.tempC?.value)} tire temp", color = if (t?.tempC == null) C.textFaint else C.textDim, fontSize = 14.sp)
-        ageText(t?.pressureKpa, now)?.let { Text("Updated $it", color = C.textFaint, fontSize = 12.sp) }
+        if (t?.sensorSilent == true) Text("No signal from this sensor", color = C.mfr, fontSize = 12.sp, maxLines = 1)
+        else ageText(t?.pressureKpa, now)?.let { Text("Updated $it", color = C.textFaint, fontSize = 12.sp) }
         Box(Modifier.fillMaxWidth().height(1.dp).background(C.border))
         RowKV("Wheel", t?.wheelSpeedKmh?.value?.let { u.fmtSpeed(it, 1) + " " + u.speedUnit } ?: "N/A", t?.wheelSpeedKmh, Source.MFR)
         RowKV("Caliper", u.fmtForce(t?.caliperForceKn?.value), t?.caliperForceKn, Source.EST)

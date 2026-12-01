@@ -32,6 +32,8 @@ data class TireState(
     val tempC: Reading<Double>? = null,
     val wheelSpeedKmh: Reading<Double>? = null,
     val caliperForceKn: Reading<Double>? = null,
+    /** The car answered, but its TPMS has no reading from this wheel's sensor (it sent 0). */
+    val sensorSilent: Boolean = false,
 )
 
 data class Accel3(val longG: Double, val latG: Double, val vertG: Double)
