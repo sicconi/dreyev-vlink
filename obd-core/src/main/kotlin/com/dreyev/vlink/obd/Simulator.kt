@@ -17,6 +17,8 @@ class SimulatedElm327(
     private val latencyMs: Long = 25,
     /** Answer like an electric car: no engine RPM, fuel type PID 51 = electric. */
     private val electric: Boolean = false,
+    /** Tests: the car stays switched off (no ECU answers) until this clock time. */
+    private val carOnAt: Long = 0L,
 ) : ObdTransport() {
     override val name = "VLink simulator"
     override val kind = "Simulator"
@@ -78,6 +80,7 @@ class SimulatedElm327(
                 else -> "OK"
             }
         }
+        if (clock() < carOnAt) return "UNABLE TO CONNECT"
         val mode = cmd.take(2)
         val pid = cmd.drop(2)
         if (header == "7DF" && mode == "01") {

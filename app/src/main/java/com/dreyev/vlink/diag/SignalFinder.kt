@@ -191,10 +191,13 @@ class SignalFinder(private val app: VLinkApp) {
          * body control module (770), the brake module (7D1) and 7C4. Turn signals (770 BC07) and
          * brake pressure (7D1 0104) were found this way; seat belts are still being looked for.
          */
+        // 2026-11-30 belt watch on the Ioniq 5: nothing in 770, 7D1 or 7C4 followed the belts, so this
+        // round covers the modules not watched yet: 7A0 (integrated body unit, already the source of
+        // brake pedal and TPMS) and 7C6 (instrument cluster, which shows the belt warning), plus 770.
         val KNOWN_BODY_TARGETS = (
-            listOf("010B", "010C", "010D", "010E", "010F", "BC01", "BC03", "BC04", "BC05", "BC06", "BC07", "BC08", "BC09", "BC10").map { "770" to "22$it" } +
-                listOf("0100", "0104", "0105", "0106").map { "7D1" to "22$it" } +
-                listOf("0100", "0101", "0102", "0103").map { "7C4" to "22$it" }
+            ((0x01..0x10).map { "B0%02X".format(it) } + (0x01..0x0F).filter { it != 0x0A }.map { "C0%02X".format(it) }).map { "7A0" to "22$it" } +
+                listOf("B001", "B002", "B003").map { "7C6" to "22$it" } +
+                listOf("010B", "010C", "010D", "010E", "010F", "BC01", "BC03", "BC04", "BC05", "BC06", "BC07", "BC08", "BC09", "BC10").map { "770" to "22$it" }
             ).map { (h, r) -> Prober.Target(h, r) }
 
         /** Actions offered as markers on the watch screen. */

@@ -51,6 +51,20 @@ class ObdPoller(
         info.voltage?.let { v -> store.update { it.copy(batteryV = Reading(v, Source.OBD, "ATRV", clock())) } }
 
         supported = discoverSupported()
+        // Adapter plugged in but the car is off (or still asleep): nothing answers yet. Deciding
+        // now would lock in "combustion, no profile" for the whole session, so wait for the car.
+        var protocolName = info.protocol
+        if (supported.isEmpty()) {
+            log("car not answering yet (switched off?), waiting for it")
+            while (supported.isEmpty() && currentCoroutineContext().isActive) {
+                store.updateLink { it.copy(state = LinkState.CONNECTING, message = "Adapter ready · waiting for the car to switch on") }
+                elm.voltage()?.let { v -> store.update { it.copy(batteryV = Reading(v, Source.OBD, "ATRV", clock())) } }
+                delay(CAR_WAIT_MS)
+                supported = discoverSupported()
+            }
+            protocolName = elm.refreshProtocol()
+            log("car is on: $protocolName")
+        }
         log("supported PIDs: ${supported.sorted().joinToString { StandardPids.hex(it) }}")
 
         val vin = readVin()
@@ -64,7 +78,7 @@ class ObdPoller(
             try { elm.tuneUp(probe?.header, probe?.request) } catch (e: Exception) { log("speed check failed: ${e.message}"); null }
         } else "Standard mode (fast adapter mode is off)"
         store.updateLink {
-            it.copy(state = LinkState.CONNECTED, elmVersion = info.version, protocol = info.protocol, message = null, adapterNote = note)
+            it.copy(state = LinkState.CONNECTED, elmVersion = info.version, protocol = protocolName, message = null, adapterNote = note)
         }
 
         val items = buildSchedule()
@@ -358,7 +372,9 @@ class ObdPoller(
         }
     }
 
-    private companion object {
-        const val TURN_HOLD_MS = 900L
+    companion object {
+        private const val TURN_HOLD_MS = 900L
+        /** How often to look again for a car that is switched off. */
+        var CAR_WAIT_MS = 4_000L
     }
 }

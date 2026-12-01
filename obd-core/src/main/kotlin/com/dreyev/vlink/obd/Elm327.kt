@@ -105,6 +105,15 @@ class Elm327(
 
     suspend fun voltage(): Double? = parseVoltage(command("ATRV"))
 
+    /** Ask which protocol the adapter settled on (after the car woke up and the search succeeded). */
+    suspend fun refreshProtocol(): String = mutex.withLock {
+        val dpn = rawCommand("ATDPN", 2_000).trim().removePrefix("A")
+        protocol = protocolName(dpn)
+        isCan = dpn.firstOrNull()?.let { it in '6'..'9' || it in 'A'..'C' } ?: true
+        header = null
+        protocol
+    }
+
     /**
      * Find out which speed-ups this adapter (and car) handle, and switch on only those:
      *  1. aggressive adaptive timing (ATAT2);

@@ -56,6 +56,29 @@ class PollerTest {
         assertEquals(31.0, s.batteryTempC!!.value)
     }
 
+    /** Adapter connected before the car is switched on: must wait, then still find the EV and its profile. */
+    @Test fun waitsForCarSwitchedOnLater() = runBlocking {
+        ObdPoller.CAR_WAIT_MS = 300
+        val store = VehicleStore()
+        val onAt = System.currentTimeMillis() + 1_500
+        val sim = SimulatedElm327(latencyMs = 2, electric = true, carOnAt = onAt)
+        val demoEv = ManufacturerProfile.fromJson(SimulatedElm327.DEMO_EV_PROFILE_JSON)
+        var seen: CarIdentity? = null
+        val job = launch(Dispatchers.Default) {
+            ObdPoller(Elm327(sim), store, sim.name, sim.kind, true, { id -> seen = id; if (id.isEv) demoEv else ManufacturerProfile.NONE }).run()
+        }
+        withContext(Dispatchers.Default) { delay(800) }
+        assertEquals(LinkState.CONNECTING, store.state.value.link.state)
+        assertEquals(null, seen)
+        withContext(Dispatchers.Default) { delay(4_000) }
+        job.cancel()
+        assertEquals(true, seen?.isEv)
+        val s = store.state.value
+        assertEquals(LinkState.CONNECTED, s.link.state)
+        assertEquals("Demo EV (simulator)", s.profileName)
+        assertNotNull(s.socPct)
+    }
+
     @Test fun detectsPetrolCar() = runBlocking { assertEquals(false, identify(electric = false).isEv) }
 
     @Test fun detectsElectricCar() = runBlocking {
