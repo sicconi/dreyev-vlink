@@ -1,0 +1,437 @@
+package com.dreyev.vlink.obd
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sign
+import kotlin.math.sin
+
+/**
+ * One 20 Hz sample for the maneuver detector.
+ * Sign conventions: [yawDps] + = turning left (counter-clockwise seen from above);
+ * [latG] + = pushed toward the right side of the car (the car accelerating right);
+ * [steerDeg] + = wheel turned right.
+ */
+data class ManeuverSample(
+    val timeMs: Long,
+    val yawDps: Double,
+    val latG: Double,
+    val speedKmh: Double?,
+    val steerDeg: Double? = null,
+    /** When the steering value was read from the car, so repeats of an old value aren't counted as new. */
+    val steerTimeMs: Long? = null,
+    val turnLeft: Boolean = false,
+    val turnRight: Boolean = false,
+    val headingDeg: Double? = null,
+    /** The phone itself rotated (bumped, moved in the mount): the gyro saw the phone, not the car. */
+    val phoneMoving: Boolean = false,
+)
+
+enum class ManeuverType(val label: String, val severity: Int) {
+    LANE_CHANGE_SMOOTH("Smooth lane change (signaled)", 1),
+    LANE_CHANGE_UNSIGNALED("Unsignaled lane change (possible drift)", 2),
+    QUICK_LANE_CHANGE("Quick lane change", 3),
+    ABORTED_LANE_CHANGE("Aborted lane change", 4),
+    DRIFT_CORRECTED("Drift, then correction", 5),
+}
+
+/** A detected maneuver. Side: +1 = left, −1 = right. */
+data class ManeuverEvent(
+    val type: ManeuverType,
+    val side: Int,
+    val startMs: Long,
+    val endMs: Long,
+    val speedKmh: Double,
+    /** Net sideways move (m, + = left) and the largest excursion during the event. */
+    val netOffsetM: Double,
+    val peakOffsetM: Double,
+    val peakHeadingDeg: Double,
+    val peakLatG: Double,
+    val peakJerkGps: Double,
+    val signaled: Boolean,
+    /** Turn signal for the opposite side was on instead. */
+    val wrongSignal: Boolean,
+    /** Drift only: sideways creep before the correction (m), and how quiet the wheel was. */
+    val creepM: Double = 0.0,
+    val creepSteerRateDps: Double? = null,
+    val steerReversals: Int = 0,
+    /** Steering reversals per 10 s in the 15 s after the event, against the trip's usual rate. */
+    val busyAfterRatio: Double? = null,
+    /** Share of samples where lateral g and speed × yaw rate disagreed by more than 0.05 g. */
+    val mismatchPct: Double = 0.0,
+    /** Other candidates within 8 s that were folded into this one. */
+    val merged: Int = 0,
+) {
+    val durationS get() = (endMs - startMs) / 1000.0
+    val needsReview get() = type != ManeuverType.LANE_CHANGE_SMOOTH
+    val sideName get() = if (side > 0) "left" else "right"
+}
+
+/**
+ * Detects quick lane changes, aborted lane changes, drift-then-correction and (un)signaled
+ * calm lane changes from the phone's yaw rate, following the design doc:
+ *  1. road turn rate = centered 16 s average of the yaw rate; driver's part r_d = r − road
+ *     (the design doc said 6 s, but that eats most of a calm 5 s lane change);
+ *  2. heading error ψ = ∫ r_d dt, sideways offset y = ∫ v sin ψ dt (+ = left);
+ *  3. an event is a stretch where |ψ| rises above 0.5°, classified by the shape of y.
+ * Everything is evaluated [DELAY_MS] behind real time (the centered average needs the future),
+ * and each event is reported [SETTLE_MS] after it ends, once the busy-wheel phase is known.
+ */
+class ManeuverDetector(
+    private val onEvent: (ManeuverEvent) -> Unit = {},
+) {
+    /** The delayed, processed sample, for logging. */
+    data class Debug(val timeMs: Long, val roadDps: Double, val driverDps: Double, val psiDeg: Double, val yM: Double, val bad: Boolean)
+
+    private class P(
+        val s: ManeuverSample,
+        val road: Double,
+        val rd: Double,
+        val psi: Double,
+        val y: Double,
+        val bad: Boolean,
+        val latSmooth: Double,
+    )
+
+    private val raw = ArrayDeque<ManeuverSample>()
+    private val hist = ArrayDeque<P>()
+    private var psi = 0.0
+    private var y = 0.0
+    private var latSmooth = 0.0
+    private var lastT = 0L
+    private var segStart: Long? = null     // index in hist (absolute counter) where |ψ| went active
+    private var quietSince: Long? = null
+    private var waitQuiet = false          // after a too-long stretch: wait for ψ to settle first
+    private var counter = 0L               // absolute index of hist.last()
+    private val pending = mutableListOf<ManeuverEvent>()
+    private val candidates = mutableListOf<Pair<Long, Long>>()
+    private var lastEmittedEnd = Long.MIN_VALUE / 2
+
+    // Driver's usual steering reversal rate at speed (per 10 s), learned over the trip.
+    private var usualReversalsPer10s: Double? = null
+    private var reversalLearnSince = 0L
+
+    var lastDebug: Debug? = null; private set
+    /** Why a stretch of steering was not reported (for the app log while tuning). */
+    var trace: (String) -> Unit = {}
+    val events = mutableListOf<ManeuverEvent>()
+
+    fun add(s: ManeuverSample) {
+        raw.addLast(s)
+        while (raw.isNotEmpty() && s.timeMs - raw.first().timeMs > 2 * HALF_WINDOW_MS + 1_000) raw.removeFirst()
+        // Process the sample that now has HALF_WINDOW_MS of future behind it.
+        val target = raw.lastOrNull { it.timeMs <= s.timeMs - HALF_WINDOW_MS } ?: return
+        if (target.timeMs <= lastT) return
+        var sum = 0.0; var n = 0
+        for (r in raw) if (abs(r.timeMs - target.timeMs) <= HALF_WINDOW_MS) { sum += r.yawDps; n++ }
+        // Only trust the average once the window is (nearly) full on both sides.
+        if (raw.first().timeMs > target.timeMs - HALF_WINDOW_MS + 200) { lastT = target.timeMs; return }
+        process(target, sum / n)
+    }
+
+    private fun process(s: ManeuverSample, road: Double) {
+        val dt = if (lastT == 0L) 0.05 else ((s.timeMs - lastT) / 1000.0).coerceIn(0.001, 0.5)
+        lastT = s.timeMs
+        val v = (s.speedKmh ?: 0.0) / 3.6
+        val rd = s.yawDps - road
+        // Leaks keep baseline errors (a bend entered, warm-up) from holding the detector "busy".
+        // ψ here only finds stretches of activity; each stretch is measured again in classify().
+        psi += rd * dt - psi * dt / PSI_LEAK_S
+        y += v * sin(psi * PI / 180) * dt - y * dt / Y_LEAK_S
+        latSmooth += dt / (0.2 + dt) * (s.latG - latSmooth)
+        val predicted = -v * s.yawDps * PI / 180 / G
+        val bad = v > 5 && abs(latSmooth - predicted) > 0.05
+        hist.addLast(P(s, road, rd, psi, y, bad, latSmooth))
+        counter++
+        while (hist.isNotEmpty() && s.timeMs - hist.first().s.timeMs > HISTORY_MS) hist.removeFirst()
+        lastDebug = Debug(s.timeMs, road, rd, psi, y, bad)
+
+        learnReversals(s.timeMs, v)
+        segment(s.timeMs, v)
+        val due = candidates.filter { s.timeMs - it.second >= AFTER_WINDOW_MS }
+        candidates -= due.toSet()
+        due.forEach { (a, b) -> classify(a, b) }
+        flush(s.timeMs)
+    }
+
+    private fun idx(abs: Long): Int = (abs - (counter - hist.size + 1)).toInt()
+
+    private fun segment(now: Long, v: Double) {
+        val cur = hist.last()
+        val active = abs(cur.psi) > ACTIVE_DEG
+        val start = segStart
+        if (waitQuiet) { if (abs(cur.psi) < QUIET_DEG) waitQuiet = false; return }
+        if (start == null) {
+            if (active && v * 3.6 >= MIN_KMH - 5) {
+                // Walk back to where the heading began to move.
+                var i = hist.size - 1
+                while (i > 0 && abs(hist[i - 1].psi) > ONSET_DEG && sign(hist[i - 1].psi) == sign(cur.psi) &&
+                    cur.s.timeMs - hist[i - 1].s.timeMs < MAX_ONSET_MS) i--
+                segStart = counter - (hist.size - 1 - i)
+                quietSince = null
+            }
+            return
+        }
+        if (abs(cur.psi) < QUIET_DEG) {
+            val q = quietSince ?: now.also { quietSince = it }
+            if (now - q >= QUIET_HOLD_MS) {
+                val i0 = idx(start)
+                val endIdx = hist.indexOfLast { it.s.timeMs <= q }
+                segStart = null; quietSince = null
+                // Classified a few seconds later, once the road after the stretch is known.
+                if (i0 >= 0 && endIdx > i0) candidates += hist[i0].s.timeMs to hist[endIdx].s.timeMs
+                return
+            }
+        } else quietSince = null
+        // A "maneuver" longer than 15 s is a curve or a ramp, not a lane change.
+        val i0 = idx(start)
+        if (i0 < 0 || now - hist[i0].s.timeMs > MAX_EVENT_MS) { segStart = null; quietSince = null; waitQuiet = true }
+    }
+
+    /** A history point with heading and offset recomputed against a local road baseline. */
+    private class R(val p: P, val rd: Double, val psi: Double, val y: Double) { val t get() = p.s.timeMs }
+
+    /**
+     * The detection stream's centered average leaves small opposite "tails" around every maneuver,
+     * which add up to metres of fake offset. So each stretch is measured again against the road's
+     * turn rate just before and just after it, joined by a straight line.
+     */
+    private fun classify(tStart: Long, tEnd: Long) {
+        val before = hist.filter { it.s.timeMs in (tStart - AFTER_WINDOW_MS)..(tStart - 500) }.map { it.s.yawDps }
+        val after = hist.filter { it.s.timeMs in (tEnd + 500)..(tEnd + AFTER_WINDOW_MS) }.map { it.s.yawDps }
+        if (before.size < 10 || after.size < 10) return
+        val rb = before.average(); val ra = after.average()
+        // Entering or leaving a bend: a lane change leaves the road's turn rate where it was.
+        if (abs(ra - rb) > ROAD_CHANGE_DPS) { trace("skip $tStart: road turn rate went %.1f → %.1f °/s (bend)".format(rb, ra)); return }
+        val tb = tStart - AFTER_WINDOW_MS / 2; val ta = tEnd + AFTER_WINDOW_MS / 2
+        fun roadAt(t: Long) = when {
+            t <= tb -> rb
+            t >= ta -> ra
+            else -> rb + (ra - rb) * (t - tb) / (ta - tb).toDouble()
+        }
+        val pts = hist.filter { it.s.timeMs in (tStart - CREEP_MAX_MS - 500)..(tEnd + 500) }
+        if (pts.size < 2) return
+        val ref = ArrayList<R>(pts.size)
+        var ps = 0.0; var yy = 0.0; var last = pts.first().s.timeMs
+        for (p in pts) {
+            val dt = (p.s.timeMs - last) / 1000.0; last = p.s.timeMs
+            val v = (p.s.speedKmh ?: 0.0) / 3.6
+            val rd = p.s.yawDps - roadAt(p.s.timeMs)
+            ps += rd * dt
+            yy += v * sin(ps * PI / 180) * dt
+            ref += R(p, rd, ps, yy)
+        }
+        // Trim to where the refined heading really moved; measure from just before that.
+        val inWin = ref.indices.filter { ref[it].t in (tStart - 500)..(tEnd + 500) }
+        if (inWin.isEmpty()) return
+        val moving = inWin.filter { abs(ref[it].psi - ref[inWin.first()].psi) > QUIET_DEG }
+        if (moving.isEmpty()) return
+        val psiRef = ref[inWin.first()].psi
+        val a = maxOf(inWin.first(), moving.first() - 1); val b = minOf(inWin.last(), moving.last() + 1)
+        val span = ref.subList(a, b + 1)
+        val t0 = span.first().t
+        val t1 = span.last().t
+        if (span.any { it.p.s.phoneMoving }) { trace("skip $t0: phone moved"); return }
+        val speeds = span.mapNotNull { it.p.s.speedKmh }
+        if (speeds.isEmpty()) return
+        val speed = speeds.average()
+        if (speed < MIN_KMH) return
+        // Took a ramp or turned: the GPS heading changed for good.
+        val h0 = headingNear(t0 - 3_000)
+        val h1 = headingNear(t1 + 3_000)
+        if (h0 != null && h1 != null && abs(angleDiff(h1, h0)) > RAMP_DEG) { trace("skip $t0: heading changed (ramp/turn)"); return }
+
+        val y0 = span.first().y
+        val dy = span.last().y - y0
+        val peakP = span.maxBy { abs(it.y - y0) }
+        val peak = peakP.y - y0
+        val psiPeak = span.maxBy { abs(it.psi - psiRef) }.psi - psiRef
+        val peakLat = span.maxOf { abs(it.p.latSmooth) }
+        var jerk = 0.0
+        for (k in 1 until span.size) {
+            val dt = (span[k].t - span[k - 1].t) / 1000.0
+            if (dt > 0) jerk = maxOf(jerk, abs(span[k].p.latSmooth - span[k - 1].p.latSmooth) / dt)
+        }
+        val mismatch = span.count { it.p.bad } * 100.0 / span.size
+        val lobes = lobes(span.map { it.psi - psiRef })
+        val (reversals, _) = steering(span.map { it.p.s })
+
+        fun signals(side: Int): Pair<Boolean, Boolean> {
+            val window = hist.filter { it.s.timeMs in (t0 - SIGNAL_BEFORE_MS)..t1 }.map { it.s }
+            val left = window.any { it.turnLeft }
+            val right = window.any { it.turnRight }
+            val matching = if (side > 0) left else right
+            val other = if (side > 0) right else left
+            return matching to (other && !matching)
+        }
+
+        val absDy = abs(dy)
+        trace("stretch $t0..$t1: dy %.2f m, peak %.2f m, ψ %.1f°, %.2f g, jerk %.2f g/s, lobes $lobes".format(dy, peak, psiPeak, peakLat, jerk))
+        // 1. Lane change: one S to a new lane.
+        if (absDy in LANE_MIN_M..LANE_MAX_M) {
+            val side = sign(dy).toInt()
+            // Time to cover 10–90 % of the move: closer to the driver's sense of "how long it took".
+            val tA = span.firstOrNull { abs(it.y - y0) >= 0.1 * absDy }?.t ?: t0
+            val tB = span.firstOrNull { abs(it.y - y0) >= 0.9 * absDy }?.t ?: t1
+            val moveS = (tB - tA) / 1000.0 / 0.8
+            val quick = moveS < QUICK_S || peakLat > QUICK_G
+            val (signaled, wrong) = signals(side)
+            val type = when {
+                quick -> ManeuverType.QUICK_LANE_CHANGE
+                signaled -> ManeuverType.LANE_CHANGE_SMOOTH
+                else -> ManeuverType.LANE_CHANGE_UNSIGNALED
+            }
+            add(ManeuverEvent(type, side, t0, t1, speed, dy, peak, psiPeak, peakLat, jerk, signaled, wrong, steerReversals = reversals, mismatchPct = mismatch))
+            return
+        }
+
+        // 2. Drift then correction: slow creep before the event, then a snap back.
+        if (speed >= DRIFT_MIN_KMH) {
+            val snapDir = sign(psiPeak)                 // the correction heads this way
+            val tPeakRate = span.maxBy { abs(it.rd) }
+            // Time from the start of the correction to the largest heading change.
+            val snapS = (span.maxBy { abs(it.psi - psiRef) }.t - t0) / 1000.0
+            var creep = 0.0; var creepFrom = t0
+            for (tau in (CREEP_MIN_MS..CREEP_MAX_MS step 500)) {
+                val before = ref.lastOrNull { it.t <= t0 - tau }?.takeIf { t0 - tau - it.t < 500 } ?: continue
+                val c = (span.first().y - before.y) * -snapDir
+                if (c > creep) { creep = c; creepFrom = t0 - tau }
+            }
+            if (creep >= CREEP_MIN_M && snapS <= SNAP_MAX_S && abs(tPeakRate.rd) >= SNAP_MIN_DPS) {
+                val creepPts = ref.filter { it.t in creepFrom until t0 }
+                val (creepRev, creepRate) = steering(creepPts.map { it.p.s })
+                val creepLat = creepPts.maxOfOrNull { abs(it.p.latSmooth) } ?: 0.0
+                val quietWheel = creepRev <= 1 && (creepRate == null || creepRate < CREEP_STEER_DPS)
+                val sharper = peakLat >= maxOf(0.05, 1.5 * creepLat)
+                if (quietWheel && sharper) {
+                    val side = -snapDir.toInt()          // the side it drifted toward
+                    val (signaled, wrong) = signals(side)
+                    add(
+                        ManeuverEvent(
+                            ManeuverType.DRIFT_CORRECTED, side, creepFrom, t1, speed, dy, peak, psiPeak, peakLat, jerk, signaled, wrong,
+                            creepM = creep, creepSteerRateDps = creepRate, steerReversals = reversals, mismatchPct = mismatch,
+                        ),
+                    )
+                    return
+                }
+            }
+        }
+
+        // 3. Aborted lane change: out and back, with a hard counter-push.
+        val dur = (t1 - t0) / 1000.0
+        if (absDy < ABORT_RETURN_M && abs(peak) in ABORT_MIN_M..ABORT_MAX_M && dur < ABORT_MAX_S && lobes >= 2 && jerk >= ABORT_JERK) {
+            val side = sign(peak).toInt()
+            val (signaled, wrong) = signals(side)
+            add(ManeuverEvent(ManeuverType.ABORTED_LANE_CHANGE, side, t0, t1, speed, dy, peak, psiPeak, peakLat, jerk, signaled, wrong, steerReversals = reversals, mismatchPct = mismatch))
+        }
+    }
+
+    /** Heading-error lobes: stretches of |ψ| > 0.5° that alternate in sign. */
+    private fun lobes(psis: List<Double>): Int {
+        var n = 0; var last = 0.0
+        for (p in psis) if (abs(p) > ACTIVE_DEG && sign(p) != last) { n++; last = sign(p) }
+        return n
+    }
+
+    /** Reversals (direction changes larger than 2°) and the typical steering rate (deg/s) over [pts]. */
+    private fun steering(pts: List<ManeuverSample>): Pair<Int, Double?> {
+        val reads = pts.filter { it.steerDeg != null && it.steerTimeMs != null }.distinctBy { it.steerTimeMs }
+        if (reads.size < 2) return 0 to null
+        var reversals = 0
+        var dir = 0
+        var extreme = reads.first().steerDeg!!
+        val rates = mutableListOf<Double>()
+        for (k in 1 until reads.size) {
+            val a = reads[k - 1]; val b = reads[k]
+            val dt = (b.steerTimeMs!! - a.steerTimeMs!!) / 1000.0
+            if (dt > 0) rates += abs(b.steerDeg!! - a.steerDeg!!) / dt
+            val d = b.steerDeg!! - extreme
+            when {
+                dir >= 0 && d > 0 -> { extreme = b.steerDeg; if (dir == 0 && d > REVERSAL_DEG) dir = 1 }
+                dir <= 0 && d < 0 -> { extreme = b.steerDeg; if (dir == 0 && d < -REVERSAL_DEG) dir = -1 }
+                dir > 0 && d < -REVERSAL_DEG -> { reversals++; dir = -1; extreme = b.steerDeg }
+                dir < 0 && d > REVERSAL_DEG -> { reversals++; dir = 1; extreme = b.steerDeg }
+            }
+        }
+        return reversals to rates.sorted().getOrNull(rates.size / 2)
+    }
+
+    private fun learnReversals(now: Long, v: Double) {
+        if (v * 3.6 < MIN_KMH) { reversalLearnSince = 0; return }
+        if (reversalLearnSince == 0L) reversalLearnSince = now
+        if (now - reversalLearnSince < 30_000) return
+        reversalLearnSince = now
+        val pts = hist.filter { it.s.timeMs > now - 30_000 }.map { it.s }
+        val per10 = steering(pts).first / 3.0
+        usualReversalsPer10s = usualReversalsPer10s?.let { it * 0.8 + per10 * 0.2 } ?: per10
+    }
+
+    private fun add(e: ManeuverEvent) { pending += e }
+
+    /** End of a drive: report everything still waiting (busy-wheel phase may be cut short). */
+    fun finish() {
+        val end = hist.lastOrNull()?.s?.timeMs ?: return
+        candidates.toList().also { candidates.clear() }.forEach { (a, b) -> classify(a, b) }
+        flush(Long.MAX_VALUE / 4, end)
+    }
+
+    /** Report events once 15 s have passed after them; candidates within 8 s count as one. */
+    private fun flush(now: Long, @Suppress("UNUSED_PARAMETER") histEnd: Long = now) {
+        pending.sortBy { it.startMs }
+        while (pending.isNotEmpty() && now - pending.first().endMs >= SETTLE_MS) {
+            val group = mutableListOf(pending.removeAt(0))
+            while (pending.isNotEmpty() && pending.first().startMs - group.last().endMs < MERGE_MS) group += pending.removeAt(0)
+            val best = group.maxWith(compareBy<ManeuverEvent> { it.type.severity }.thenBy { it.peakLatG })
+            if (best.startMs - lastEmittedEnd < MERGE_MS && best.type.severity <= 1) continue
+            val after = hist.filter { it.s.timeMs in best.endMs..(best.endMs + SETTLE_MS) }.map { it.s }
+            val rev = steering(after).first / (SETTLE_MS / 10_000.0)
+            val usual = usualReversalsPer10s
+            val ratio = if (usual != null && usual > 0.1) rev / usual else null
+            val e = best.copy(busyAfterRatio = ratio, merged = group.size - 1)
+            lastEmittedEnd = e.endMs
+            events += e
+            onEvent(e)
+        }
+    }
+
+    private fun headingNear(t: Long): Double? = hist.lastOrNull { it.s.timeMs <= t && it.s.headingDeg != null }?.s?.headingDeg
+    private fun angleDiff(a: Double, b: Double): Double { var d = (a - b) % 360; if (d > 180) d -= 360; if (d < -180) d += 360; return d }
+
+    companion object {
+        const val HALF_WINDOW_MS = 8_000L
+        const val DELAY_MS = HALF_WINDOW_MS
+        const val SETTLE_MS = 15_000L
+        const val AFTER_WINDOW_MS = 4_000L
+        const val MERGE_MS = 8_000L
+        const val HISTORY_MS = 45_000L
+        const val MAX_EVENT_MS = 15_000L
+        const val MAX_ONSET_MS = 3_000L
+        const val PSI_LEAK_S = 6.0
+        const val Y_LEAK_S = 30.0
+        const val ACTIVE_DEG = 0.5
+        const val ONSET_DEG = 0.15
+        const val QUIET_DEG = 0.3
+        const val QUIET_HOLD_MS = 800L
+        const val MIN_KMH = 50.0
+        const val DRIFT_MIN_KMH = 60.0
+        const val RAMP_DEG = 8.0
+        const val ROAD_CHANGE_DPS = 0.4
+        const val LANE_MIN_M = 2.2
+        const val LANE_MAX_M = 5.0
+        const val QUICK_S = 3.0
+        const val QUICK_G = 0.20
+        const val SIGNAL_BEFORE_MS = 3_000L
+        const val ABORT_RETURN_M = 0.6
+        const val ABORT_MIN_M = 0.6
+        const val ABORT_MAX_M = 2.5
+        const val ABORT_MAX_S = 4.0
+        const val ABORT_JERK = 0.3
+        const val CREEP_MIN_MS = 2_000L
+        const val CREEP_MAX_MS = 10_000L
+        const val CREEP_MIN_M = 0.4
+        const val CREEP_STEER_DPS = 2.0
+        const val SNAP_MAX_S = 1.0
+        const val SNAP_MIN_DPS = 2.0
+        const val REVERSAL_DEG = 2.0
+        const val G = 9.80665
+    }
+}

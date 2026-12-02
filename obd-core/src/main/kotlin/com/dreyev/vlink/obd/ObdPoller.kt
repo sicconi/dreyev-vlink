@@ -20,8 +20,16 @@ class ObdPoller(
     private val clock: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = {},
     private val fastMode: () -> Boolean = { true },
+    private val highwayFocus: () -> Boolean = { true },
 ) {
-    private class Item(val key: String, var intervalMs: Long, val header: String? = null, val action: suspend () -> ObdResult) {
+    private class Item(
+        val key: String,
+        var intervalMs: Long,
+        val header: String? = null,
+        /** Keeps its rate at highway speed (steering, turn signals, speed); everything else slows down. */
+        val keepAtSpeed: Boolean = false,
+        val action: suspend () -> ObdResult,
+    ) {
         var lastRun = 0L
         var misses = 0
         val baseInterval = intervalMs
@@ -43,6 +51,7 @@ class ObdPoller(
     private var fastSteer: Pair<Double, Long>? = null
     private var mainSteer: Pair<Double, Long>? = null
     private var steerOffset: Double? = null
+    private var highway = false
 
     suspend fun run() {
         store.updateLink { it.copy(state = LinkState.INITIALIZING, deviceName = transportName, transport = transportKind, simulated = simulated, message = "Initializing adapter…") }
@@ -85,10 +94,20 @@ class ObdPoller(
         rateWindowStart = clock()
         while (currentCoroutineContext().isActive) {
             val now = clock()
+            // Highway focus: above 50 km/h (off again below 45) the slow items wait three times
+            // longer, so steering and turn signals are read more often for the maneuver detector.
+            val speed = store.state.value.speedKmh?.takeIf { now - it.timeMs < 3_000 }?.value
+            highway = when {
+                !highwayFocus() || speed == null -> false
+                speed > HIGHWAY_ON_KMH -> true
+                speed < HIGHWAY_OFF_KMH -> false
+                else -> highway
+            }
+            fun interval(i: Item) = if (highway && !i.keepAtSpeed) i.intervalMs * 3 else i.intervalMs
             // Most overdue first, but a due request on the header already set wins if it is
             // nearly as overdue: switching headers costs two extra adapter round trips.
-            val ready = items.filter { now - it.lastRun >= it.intervalMs }
-            fun urgency(i: Item) = (now - i.lastRun).toDouble() / i.intervalMs
+            val ready = items.filter { now - it.lastRun >= interval(it) }
+            fun urgency(i: Item) = (now - i.lastRun).toDouble() / interval(i)
             val top = ready.maxByOrNull(::urgency)
             if (top == null) { delay(5); continue }
             val sameHeader = ready.filter { it.header == elm.currentHeader }.maxByOrNull(::urgency)
@@ -113,7 +132,7 @@ class ObdPoller(
             if (statsWindowStart == 0L) statsWindowStart = now
             if (now - statsWindowStart >= 30_000) {
                 val secs = (now - statsWindowStart) / 1000.0
-                log("poll rates (avg ms between reads, wanted): " + items.filter { it.runs > 0 }.joinToString("; ") {
+                log("poll rates${if (highway) " (highway focus)" else ""} (avg ms between reads, wanted): " + items.filter { it.runs > 0 }.joinToString("; ") {
                     "${it.key} ${(secs * 1000 / it.runs).toInt()}/${it.intervalMs}"
                 })
                 elm.shortcuts().takeIf { it.isNotEmpty() }?.let { log("reply-count shortcuts: " + it.entries.joinToString { (k, v) -> "$k+$v" }) }
@@ -167,7 +186,7 @@ class ObdPoller(
 
     private fun std(pid: Int, intervalMs: Long, apply: (IntArray, Long) -> Unit): Item? {
         if (supported.isNotEmpty() && pid !in supported) return null
-        return Item("01" + StandardPids.hex(pid), intervalMs) {
+        return Item("01" + StandardPids.hex(pid), intervalMs, keepAtSpeed = pid == StandardPids.SPEED) {
             val r = elm.query("01" + StandardPids.hex(pid))
             if (r is ObdResult.Data && r.bytes.isNotEmpty()) {
                 try { apply(r.bytes, clock()) } catch (e: IndexOutOfBoundsException) { log("short reply for ${StandardPids.hex(pid)}") }
@@ -254,7 +273,8 @@ class ObdPoller(
             .groupBy { Triple(it.header, it.request, it.responsePrefix) }
         for ((key, pids) in groups) {
             val (header, request, prefix) = key
-            items += Item("MFR ${header ?: ""} $request", pids.minOf { it.intervalMs }, header) {
+            val keep = pids.any { it.signal in KEEP_AT_SPEED }
+            items += Item("MFR ${header ?: ""} $request", pids.minOf { it.intervalMs }, header, keep) {
                 val r = elm.query(request, header = header, prefix = prefix, timeoutMs = 2_000)
                 if (r is ObdResult.Data) {
                     val t = clock()
@@ -378,6 +398,11 @@ class ObdPoller(
 
     companion object {
         private const val TURN_HOLD_MS = 900L
+        const val HIGHWAY_ON_KMH = 50.0
+        const val HIGHWAY_OFF_KMH = 45.0
+        private val KEEP_AT_SPEED = setOf(
+            MfrSignal.STEERING_ANGLE, MfrSignal.STEERING_ANGLE_FAST, MfrSignal.TURN_LEFT, MfrSignal.TURN_RIGHT, MfrSignal.VEHICLE_SPEED,
+        )
         /** How often to look again for a car that is switched off. */
         var CAR_WAIT_MS = 4_000L
     }

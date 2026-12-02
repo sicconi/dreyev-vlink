@@ -36,6 +36,8 @@ enum class CalStep { IDLE, HOLD_STILL, BRAKE_GENTLY, DONE, FAILED }
 class PhoneMotion(context: Context, private val store: VehicleStore) : SensorEventListener {
     private val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    val hasGyro get() = gyro != null
 
     private val gravity = floatArrayOf(0f, 9.81f, 0f)
     private val lin = FloatArray(3)
@@ -56,6 +58,36 @@ class PhoneMotion(context: Context, private val store: VehicleStore) : SensorEve
         // roundabout, a constant climb in speed) faded back to 0 g after a few seconds.
         val rate = SensorManager.SENSOR_DELAY_GAME
         if (accel != null) sm.registerListener(this, accel, rate)
+        // Gyroscope for the maneuver detector: the car's turn rate around the mount's "up".
+        if (gyro != null) sm.registerListener(this, gyro, rate)
+    }
+
+    @Volatile private var yawSmooth = 0.0
+    @Volatile private var otherPeak = 0.0
+    @Volatile private var lastUp: FloatArray? = null
+
+    /** Car turn rate in °/s, + = turning left (0.1 s smoothing). */
+    val yawDps get() = yawSmooth
+    /** Lateral acceleration in g, + = toward the car's right (same filter as the G display). */
+    val latG get() = filt[1]
+    val longG get() = filt[0]
+    val vertG get() = filt[2]
+
+    /** Largest phone rotation (°/s) around the other two axes since the last call: a bumped or moved phone. */
+    fun takeOtherAxisPeak(): Double { val v = otherPeak; otherPeak = 0.0; return v }
+
+    private var lastGyroT = 0L
+    private fun onGyro(e: SensorEvent) {
+        val up = calibration?.up ?: lastUp ?: return
+        val dt = if (lastGyroT == 0L) 0.02 else ((e.timestamp - lastGyroT) / 1e9).coerceIn(0.001, 0.2)
+        lastGyroT = e.timestamp
+        val w = e.values
+        // Counter-clockwise about "up" (seen from above) is a left turn.
+        val yaw = (w[0] * up[0] + w[1] * up[1] + w[2] * up[2]).toDouble()
+        val ox = w[0] - yaw * up[0]; val oy = w[1] - yaw * up[1]; val oz = w[2] - yaw * up[2]
+        val other = sqrt(ox * ox + oy * oy + oz * oz) * 180 / Math.PI
+        if (other > otherPeak) otherPeak = other
+        yawSmooth += dt / (0.1 + dt) * (yaw * 180 / Math.PI - yawSmooth)
     }
 
     fun stop() = sm.unregisterListener(this)
@@ -82,6 +114,7 @@ class PhoneMotion(context: Context, private val store: VehicleStore) : SensorEve
     var speedKmh: () -> Double? = { null }
 
     override fun onSensorChanged(e: SensorEvent) {
+        if (e.sensor.type == Sensor.TYPE_GYROSCOPE) { onGyro(e); return }
         if (e.sensor.type != Sensor.TYPE_ACCELEROMETER) return
         val raw = e.values
         val dt = if (lastT == 0L) 0.02 else ((e.timestamp - lastT) / 1e9).coerceIn(0.001, 0.2)
@@ -101,6 +134,7 @@ class PhoneMotion(context: Context, private val store: VehicleStore) : SensorEve
             norm(floatArrayOf(est[0] + k * (rawUp[0] - est[0]), est[1] + k * (rawUp[1] - est[1]), est[2] + k * (rawUp[2] - est[2])))
         }
         val up = calibration?.up ?: upEst!!
+        lastUp = up
         val g = SensorManager.GRAVITY_EARTH
         // Acceleration of the car = measured force minus gravity along the mount's fixed "up".
         for (i in 0..2) lin[i] = raw[i] - g * up[i]

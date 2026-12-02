@@ -28,7 +28,7 @@ import com.dreyev.vlink.obd.VehicleState
  * with large numbers so they read at a glance.
  */
 @Composable
-fun DynamicsScreen(s: VehicleState, u: UnitPrefs) {
+fun DynamicsScreen(s: VehicleState, u: UnitPrefs, maneuverLog: ManeuverLogState? = null) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         BigGForceCard(s, 270.dp, Modifier.fillMaxWidth(), stacked = true)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -36,6 +36,21 @@ fun DynamicsScreen(s: VehicleState, u: UnitPrefs) {
             BrakePedalCard(s, Modifier.weight(1f))
         }
         PedalGaugesCard(s, u, 124.dp, Modifier.fillMaxWidth())
+        maneuverLog?.let { ManeuverLogRow(it) }
+    }
+}
+
+/** Phase 1 maneuver logging: is a drive log running, and the passenger's "something happened" button. */
+data class ManeuverLogState(val active: Boolean, val marks: Int, val onMark: () -> Unit)
+
+@Composable
+private fun ManeuverLogRow(m: ManeuverLogState) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            if (m.active) "Maneuver log recording" + (if (m.marks > 0) " · ${m.marks} marked" else "") else "Maneuver log starts when you drive faster",
+            color = if (m.active) C.textDim else C.textFaint, fontSize = 13.sp, modifier = Modifier.weight(1f),
+        )
+        if (m.active) ActionButton("Passenger: mark moment", C.lowAmber, m.onMark)
     }
 }
 

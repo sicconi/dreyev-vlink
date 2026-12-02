@@ -80,10 +80,7 @@ class Ioniq5ProfileTest {
             "73823814E80000001FC", "73824362B052E0D9113",
         )
         assertEquals(-1.9, value(MfrSignal.STEERING_ANGLE, b), 1e-6)
-        assertEquals(32.28125, value(MfrSignal.WHEEL_SPEED_FL, b), 1e-6)
-        assertEquals(32.03125, value(MfrSignal.WHEEL_SPEED_FR, b), 1e-6)
-        assertEquals(32.1875, value(MfrSignal.WHEEL_SPEED_RL, b), 1e-6)
-        assertEquals(32.28125, value(MfrSignal.WHEEL_SPEED_RR, b), 1e-6)
+        // Wheel speeds in this reply only exist on 2021 cars; the profile reads them from 7D1 now.
         assertEquals(-0.04838 / 9.80665, value(MfrSignal.ACCEL_LAT, b), 1e-5)
         assertEquals(0.03461 / 9.80665, value(MfrSignal.ACCEL_LONG, b), 1e-5)
     }

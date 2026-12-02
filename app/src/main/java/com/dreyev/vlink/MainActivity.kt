@@ -46,6 +46,7 @@ import com.dreyev.vlink.ui.LandscapeStatus
 import com.dreyev.vlink.ui.LogoChip
 import com.dreyev.vlink.ui.FitToHeight
 import com.dreyev.vlink.ui.DynamicsScreen
+import com.dreyev.vlink.ui.ManeuverLogState
 import com.dreyev.vlink.ui.DynamicsLandscape
 import com.dreyev.vlink.ui.MapScreen
 import com.dreyev.vlink.ui.RecordButton
@@ -154,7 +155,11 @@ private fun Dashboard(app: VLinkApp) {
                 Box(Modifier.fillMaxWidth()) {
                     when (tab) {
                         Tab.DRIVE -> DriveScreen(s, u, now, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
-                        Tab.DYNAMICS -> DynamicsScreen(s, u)
+                        Tab.DYNAMICS -> {
+                            val logging by app.maneuvers.active.collectAsState()
+                            val marks by app.maneuvers.marks.collectAsState()
+                            DynamicsScreen(s, u, ManeuverLogState(logging, marks) { app.maneuvers.mark() })
+                        }
                         Tab.TIRES -> TiresScreen(s, u, now)
                         Tab.VEHICLE -> VehicleScreen(s, u, trail, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
                         Tab.MAP -> Unit

@@ -46,6 +46,7 @@ class VLinkApp : Application() {
     lateinit var location: PhoneLocation; private set
     lateinit var motion: PhoneMotion; private set
     lateinit var trips: com.dreyev.vlink.data.TripRecorder; private set
+    lateinit var maneuvers: com.dreyev.vlink.data.ManeuverLogger; private set
     lateinit var finder: com.dreyev.vlink.diag.SignalFinder; private set
     private lateinit var connection: ObdConnection
     private var simulated = false
@@ -70,6 +71,7 @@ class VLinkApp : Application() {
                 ?: s.gps?.value?.takeIf { now - (s.gps?.timeMs ?: 0) < 5_000 }?.speedKmh
         }
         trips = com.dreyev.vlink.data.TripRecorder(this, store, scope)
+        maneuvers = com.dreyev.vlink.data.ManeuverLogger(this, store, motion, scope)
         efficiency = com.dreyev.vlink.data.EfficiencyMonitor(this, store, scope)
         finder = com.dreyev.vlink.diag.SignalFinder(this)
         motion.onCalibrated = { c -> scope.launch { settingsRepo.setMountCalibration(c.encode()) } }
@@ -89,6 +91,7 @@ class VLinkApp : Application() {
     fun startPhoneSensors() {
         location.start()
         motion.start()
+        maneuvers.start()
     }
 
     /** A new transport for [device], or null if Bluetooth can't find it. */
@@ -119,6 +122,7 @@ class VLinkApp : Application() {
         com.dreyev.vlink.data.AppLog.event("close app")
         efficiency.save()
         trips.stop()
+        maneuvers.stop()
         connection.stop()
         simulated = false
         location.stop()
