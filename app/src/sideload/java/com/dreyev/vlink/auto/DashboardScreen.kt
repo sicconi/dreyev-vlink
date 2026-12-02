@@ -60,7 +60,6 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
             visible = Rect(visibleArea)
             // The map's padding is fixed when it attaches, so re-attach for the new area.
             if (mapPresenter.isShowing) mapPresenter.release()
-            if (dash.isShowing) dash.release()
             render()
         }
         override fun onStableAreaChanged(stableArea: Rect) { if (visible == null) render() }
@@ -104,7 +103,9 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
         if (!dashFailed) {
             if (dash.isShowing) return
             if (mapPresenter.isShowing) mapPresenter.release()
-            if (dash.show(sf, width, height, dpi, area)) { AppLog.event("car: phone landscape dashboard on ${area.width()}x${area.height()}"); return }
+            // Use the whole screen: the single page button only covers the header's right end,
+            // which the dashboard leaves empty in the car.
+            if (dash.show(sf, width, height, dpi, Rect(0, 0, width, height))) { AppLog.event("car: phone landscape dashboard on ${area.width()}x${area.height()}"); return }
             dashFailed = true
             AppLog.event("car: dashboard presenter failed, drawing the simple pages")
         }
@@ -148,13 +149,12 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
 
     override fun onGetTemplate(): Template {
         AppLog.event("car: template requested (page ${dash.tab.title})")
-        val t = dash.tab
-        val fourth = if (t == Tab.VEHICLE) Tab.MAP else Tab.VEHICLE
+        // Android Auto requires at least one button on this template. One small "next page" button
+        // (the header tabs show all five pages and switch directly where the car reports taps).
+        val pages = Tab.entries
+        val next = pages[(pages.indexOf(dash.tab) + 1) % pages.size]
         val strip = ActionStrip.Builder()
-            .addAction(pageAction(R.drawable.ic_car_drive, t == Tab.DRIVE) { goTo(Tab.DRIVE) })
-            .addAction(pageAction(R.drawable.ic_car_dynamics, t == Tab.DYNAMICS) { goTo(Tab.DYNAMICS) })
-            .addAction(pageAction(R.drawable.ic_car_tires, t == Tab.TIRES) { goTo(Tab.TIRES) })
-            .addAction(pageAction(if (fourth == Tab.MAP) R.drawable.ic_car_map else R.drawable.ic_car_vehicle, t == Tab.VEHICLE || t == Tab.MAP) { goTo(fourth) })
+            .addAction(pageAction(R.drawable.ic_car_next, false) { goTo(next) })
             .build()
         return NavigationTemplate.Builder()
             .setActionStrip(strip)

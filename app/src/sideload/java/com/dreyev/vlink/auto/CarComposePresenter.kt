@@ -144,6 +144,7 @@ class CarComposePresenter(private val context: Context, private val app: VLinkAp
                             settings.mapSatellite, { v -> scope.launch { app.settingsRepo.setMapSatellite(v) } }, { app.location.clearTrail() },
                             { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, null,
                             Modifier.padding(bottom = 4.dp),
+                            headerEnd = 64.dp,
                         )
                     }
                 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,8 @@ fun LandscapeDashboard(
     onResetLongTerm: () -> Unit,
     onSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    /** Room kept free at the header's right end (the car's page button sits there). */
+    headerEnd: androidx.compose.ui.unit.Dp = 0.dp,
 ) {
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -45,6 +48,7 @@ fun LandscapeDashboard(
             LandscapeStatus(s)
             TopTabs(Tab.entries, tab, onTab)
             if (onSettings != null) SettingsButton(onSettings)
+            if (headerEnd > 0.dp) Spacer(Modifier.width(headerEnd))
         }
         if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, trail, mapSatellite, onMapSatellite, onClearTrail) }
         else FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
