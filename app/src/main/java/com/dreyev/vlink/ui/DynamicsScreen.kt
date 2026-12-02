@@ -44,18 +44,23 @@ fun DynamicsScreen(s: VehicleState, u: UnitPrefs, maneuverLog: ManeuverLogState?
 data class ManeuverLogState(val active: Boolean, val marks: Int, val onMark: () -> Unit)
 
 @Composable
-private fun ManeuverLogRow(m: ManeuverLogState) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-            if (m.active) "Maneuver log recording" + (if (m.marks > 0) " · ${m.marks} marked" else "") else "Maneuver log starts when you drive faster",
-            color = if (m.active) C.textDim else C.textFaint, fontSize = 13.sp, modifier = Modifier.weight(1f),
-        )
+private fun ManeuverLogRow(m: ManeuverLogState, stacked: Boolean = false) {
+    val label = if (m.active) "Maneuver log recording" + (if (m.marks > 0) " · ${m.marks} marked" else "") else "Maneuver log starts when you drive faster"
+    val color = if (m.active) C.textDim else C.textFaint
+    if (stacked) {
+        // Landscape: narrow column, so the button goes under the status line.
+        Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, color = color, fontSize = 13.sp)
+            if (m.active) ActionButton("Passenger: mark moment", C.lowAmber, m.onMark)
+        }
+    } else Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(label, color = color, fontSize = 13.sp, modifier = Modifier.weight(1f))
         if (m.active) ActionButton("Passenger: mark moment", C.lowAmber, m.onMark)
     }
 }
 
 @Composable
-fun DynamicsLandscape(s: VehicleState, u: UnitPrefs) {
+fun DynamicsLandscape(s: VehicleState, u: UnitPrefs, maneuverLog: ManeuverLogState? = null) {
     // All three columns share one height, so the G-force card reaches the bottom like the others,
     // with the circle on top and the values underneath (as in portrait).
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
@@ -63,6 +68,7 @@ fun DynamicsLandscape(s: VehicleState, u: UnitPrefs) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BigSteeringCard(s, 120.dp, Modifier.fillMaxWidth())
             BrakePedalCard(s, Modifier.fillMaxWidth())
+            maneuverLog?.let { ManeuverLogRow(it, stacked = true) }
         }
         PedalGaugesCard(s, u, 118.dp, Modifier.weight(1f).fillMaxHeight(), vertical = true)
     }

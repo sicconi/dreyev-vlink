@@ -132,10 +132,13 @@ private fun Dashboard(app: VLinkApp) {
     val trail = app.location.trail.toList()
 
     if (landscape) {
+        val logging by app.maneuvers.active.collectAsState()
+        val marks by app.maneuvers.marks.collectAsState()
         LandscapeDashboard(
             s, u, tab, { tab = it }, trail, now,
             settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }, { app.location.clearTrail() },
             { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, { showSettings = true },
+            maneuverLog = ManeuverLogState(logging, marks) { app.maneuvers.mark() },
         )
     } else {
         Column(Modifier.fillMaxSize()) {

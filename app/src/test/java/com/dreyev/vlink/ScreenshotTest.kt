@@ -93,6 +93,12 @@ class ScreenshotTest {
         val s = TestStates.simulated()
         paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { DynamicsLandscape(s, UnitPrefs()) } } } } }
     }
+    @Test fun dynamicsLandscapeLogging() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val s = TestStates.simulated()
+        val m = com.dreyev.vlink.ui.ManeuverLogState(active = true, marks = 2) {}
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { DynamicsLandscape(s, UnitPrefs(), m) } } } } }
+    }
     @Test fun vehicleIoniq5() = portrait(Tab.VEHICLE, ev = true)
     /** Full landscape screen with the header, while the adapter is lost (demo at a desk). */
     @Test fun landscapeReconnecting() {

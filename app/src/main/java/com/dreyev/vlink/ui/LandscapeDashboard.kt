@@ -38,6 +38,8 @@ fun LandscapeDashboard(
     modifier: Modifier = Modifier,
     /** Room kept free at the header's right end (the car's page button sits there). */
     headerEnd: androidx.compose.ui.unit.Dp = 0.dp,
+    /** Phone only: maneuver log status and the passenger's mark button (never on the car screen). */
+    maneuverLog: ManeuverLogState? = null,
 ) {
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -54,7 +56,7 @@ fun LandscapeDashboard(
         else FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
             Box(Modifier.fillMaxWidth()) {
                 when (tab) {
-                    Tab.DYNAMICS -> DynamicsLandscape(s, u)
+                    Tab.DYNAMICS -> DynamicsLandscape(s, u, maneuverLog)
                     Tab.TIRES -> TiresLandscape(s, u, now)
                     Tab.VEHICLE -> VehicleLandscape(s, u, trail, onResetTrip, onResetLongTerm)
                     else -> DriveLandscape(s, u, onResetTrip, onResetLongTerm)
