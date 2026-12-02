@@ -130,12 +130,22 @@ fun SignalFinderScreen(app: VLinkApp, onBack: () -> Unit) {
             DashCard(Modifier.fillMaxWidth()) {
                 SectionLabel("4 · Seat belt hunt")
                 Text(
-                    "Parked, car on (READY), driver belt buckled, passenger seat empty. Step 1 opens the diagnostic session on the cluster, " +
-                        "body and airbag modules and looks for data there (about 4 minutes, don't touch anything). " +
-                        "Step 2 starts by itself: then use the belt buttons above, holding each state about 20 seconds, and tap Stop when done.",
+                    "Parked, car on (READY). Tap Start, then tap the button below that matches what you do, every time you do it: " +
+                        "the log only knows a belt changed if its button is tapped. Hold each state about 20 seconds, do each belt twice, then tap Stop.",
                     color = C.textFaint, fontSize = 11.sp,
                 )
-                ActionButton(if (st.running) "Running…" else "Start belt hunt", C.mfr) { app.finder.start(SignalFinder.Mode.BELT_HUNT) }
+                ActionButton(if (st.running) "Watching…" else "Start belt hunt", C.mfr) { app.finder.start(SignalFinder.Mode.BELT_HUNT) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("driver belt buckled", "driver belt unbuckled", "passenger belt buckled", "passenger belt unbuckled").forEach { m ->
+                        val sel = m == marker
+                        Box(
+                            Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).background(if (sel) C.selected else C.cardInner)
+                                .border(1.dp, if (sel) C.mfr else C.border, RoundedCornerShape(22.dp))
+                                .clickable(role = Role.Button) { app.finder.marker.value = m }.padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { Text(m, color = if (sel) C.text else C.textDim, fontSize = 14.sp) }
+                    }
+                }
             }
             Text(
                 "Every log is also copied to Downloads/dreyev-vlink on your phone when a run ends (tap Stop to end a watch). Trip recordings are copied there too.",

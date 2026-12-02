@@ -162,21 +162,12 @@ class SignalFinder(private val app: VLinkApp) {
      * that answers there, then watch those (still in session) while the user toggles the belts.
      */
     private suspend fun beltHunt(p: Prober) {
-        val found = p.deepScan(Prober.BELT_ECUS, Prober::beltDids) { step, i, n ->
-            _state.update { it.copy(step = "Step 1 of 2 · $step", progress = i.toFloat() / n) }
-        }
-        _state.update { it.copy(found = found) }
-        // Skip what the last watch already ruled out, and big multi-frame blocks (slow to read).
-        val known = KNOWN_BODY_TARGETS.map { it.key }.toSet()
-        val targets = found.map { Prober.Target(it.header, it.request) }.distinct()
-            .filter { it.key !in known }
-            .sortedBy { t -> found.first { it.header == t.header && it.request == t.request }.bytes.size }
-            .take(40)
-        log("# belt hunt: ${found.size} readable in extended session, watching ${targets.size}: " + targets.joinToString(" ") { it.key })
-        if (targets.isEmpty()) {
-            _state.update { it.copy(error = "No new data IDs answered in the extended session. Send the logs anyway.") }
-            return
-        }
+        // The 1 Dec run already searched the extended session (102 IDs answered). Nothing in the 40
+        // it watched followed the belts, so this round watches only what is left, in session, so each
+        // ID is read every few seconds.
+        val targets = BELT_CANDIDATES
+        _state.update { it.copy(step = "Opening diagnostic session…", progress = 0f) }
+        log("# belt hunt round 2: watching ${targets.size}: " + targets.joinToString(" ") { it.key })
         val last = HashMap<String, IntArray>()
         var n = 0
         p.watchInSession(targets, targets.map { it.header }.distinct(), { marker.value }) { row ->
@@ -241,6 +232,13 @@ class SignalFinder(private val app: VLinkApp) {
             ).map { (h, r) -> Prober.Target(h, r) }
 
         /** Actions offered as markers on the watch screen. */
+        /** Belt candidates left after the 1 Dec extended-session search (body 770, BCM 7A0, cluster 7C6). */
+        val BELT_CANDIDATES: List<Prober.Target> =
+            (listOf("010B", "010C", "010D", "010E", "010F", "0111", "0112", "0113", "0114", "0115", "0201", "BC01", "BC03", "BC04", "BC05", "BC06", "BC08", "BC09", "BC10")
+                .map { Prober.Target("770", "22$it") } +
+                listOf("C015", "C016", "C017", "C018", "B001", "B003", "B00C", "B00D", "B00E", "B00F", "B010").map { Prober.Target("7A0", "22$it") } +
+                listOf("B001", "B002", "B003").map { Prober.Target("7C6", "22$it") })
+
         val MARKERS = listOf(
             "baseline (nothing pressed)",
             "left signal on", "right signal on", "hazards on",
