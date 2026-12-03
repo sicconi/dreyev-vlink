@@ -40,6 +40,8 @@ fun LandscapeDashboard(
     headerEnd: androidx.compose.ui.unit.Dp = 0.dp,
     /** Phone only: maneuver log status and the passenger's mark button (never on the car screen). */
     maneuverLog: ManeuverLogState? = null,
+    /** Lane change / correction just detected: shown as a chip over the Drive and Dynamics pages. */
+    liveEvent: com.dreyev.vlink.obd.ManeuverEvent? = null,
 ) {
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -52,16 +54,20 @@ fun LandscapeDashboard(
             if (onSettings != null) SettingsButton(onSettings)
             if (headerEnd > 0.dp) Spacer(Modifier.width(headerEnd))
         }
-        if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, trail, mapSatellite, onMapSatellite, onClearTrail) }
-        else FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
-            Box(Modifier.fillMaxWidth()) {
-                when (tab) {
-                    Tab.DYNAMICS -> DynamicsLandscape(s, u, maneuverLog)
-                    Tab.TIRES -> TiresLandscape(s, u, now)
-                    Tab.VEHICLE -> VehicleLandscape(s, u, trail, onResetTrip, onResetLongTerm)
-                    else -> DriveLandscape(s, u, onResetTrip, onResetLongTerm)
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            if (tab == Tab.MAP) MapScreen(s, u, trail, mapSatellite, onMapSatellite, onClearTrail)
+            else FitToHeight(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxWidth()) {
+                    when (tab) {
+                        Tab.DYNAMICS -> DynamicsLandscape(s, u, maneuverLog)
+                        Tab.TIRES -> TiresLandscape(s, u, now)
+                        Tab.VEHICLE -> VehicleLandscape(s, u, trail, onResetTrip, onResetLongTerm)
+                        else -> DriveLandscape(s, u, onResetTrip, onResetLongTerm)
+                    }
                 }
             }
+            // Over every page, so the driver sees it whichever page is up.
+            liveEvent?.let { ManeuverChip(it, Modifier.align(Alignment.TopCenter).padding(top = 2.dp)) }
         }
     }
 }

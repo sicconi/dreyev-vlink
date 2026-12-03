@@ -25,8 +25,9 @@ class ManeuverDetectorTest {
         noise: Double = 0.15,
         bias: Double = 0.0,
         phoneMovingAt: (Double) -> Boolean = { false },
+        tuning: ManeuverTuning = ManeuverTuning(),
     ): List<ManeuverEvent> {
-        val d = ManeuverDetector().apply { trace = { println(it) } }
+        val d = ManeuverDetector().apply { trace = { println(it) }; this.tuning = tuning }
         val phoneMoving = phoneMovingAt
         val dt = 0.05
         val rnd = java.util.Random(7)
@@ -133,5 +134,19 @@ class ManeuverDetectorTest {
     @Test fun phoneMovedInTheMountIsIgnored() {
         val ev = drive(40.0, { ramp(it, 15.0, 2.0, 3.5) }, phoneMovingAt = { it in 15.5..16.0 })
         assertEquals(emptyList(), ev)
+    }
+
+    @Test fun objectionsTightenAndAcceptanceEasesBack() {
+        val path = { t: Double -> ramp(t, 15.0, 5.0, -3.5) }
+        var tuning = ManeuverTuning()
+        assertEquals(ManeuverType.LANE_CHANGE_UNSIGNALED, drive(40.0, path, tuning = tuning).single().type)
+        val fit = drive(40.0, path).single().fitT
+        // Once the threshold passes this event's fit strength it is no longer reported.
+        assertEquals(emptyList(), drive(40.0, path, tuning = tuning.copy(unsignaledT = kotlin.math.abs(fit) + 1)))
+        repeat(3) { tuning = tuning.objected(ManeuverType.LANE_CHANGE_UNSIGNALED) }
+        assertEquals(ManeuverTuning().unsignaledT + 3, tuning.unsignaledT)
+        repeat(200) { tuning = tuning.accepted(ManeuverType.LANE_CHANGE_UNSIGNALED) }
+        assertEquals(ManeuverTuning().unsignaledT, tuning.unsignaledT)
+        assertEquals(tuning, ManeuverTuning.decode(tuning.encode()))
     }
 }

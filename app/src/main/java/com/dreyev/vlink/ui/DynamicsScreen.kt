@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,27 +38,39 @@ fun DynamicsScreen(s: VehicleState, u: UnitPrefs, maneuverLog: ManeuverLogState?
             BrakePedalCard(s, Modifier.weight(1f))
         }
         PedalGaugesCard(s, u, 124.dp, Modifier.fillMaxWidth())
-        maneuverLog?.let { ManeuverLogRow(it) }
+        maneuverLog?.let { ManeuverLogRow(it, u) }
     }
 }
 
 /** Phase 1 maneuver logging: is a drive log running, and the passenger's "something happened" button. */
-data class ManeuverLogState(val active: Boolean, val marks: Int, val onMark: () -> Unit)
+data class ManeuverLogState(
+    val active: Boolean,
+    val marks: Int,
+    val onMark: () -> Unit,
+    val review: List<com.dreyev.vlink.data.ManeuverLogger.Reviewed> = emptyList(),
+    val onObject: (Long) -> Unit = {},
+    val onUndo: (Long) -> Unit = {},
+)
 
 @Composable
-private fun ManeuverLogRow(m: ManeuverLogState, stacked: Boolean = false) {
+private fun ManeuverLogRow(m: ManeuverLogState, u: UnitPrefs, stacked: Boolean = false) {
+    var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     val label = if (m.active) "Maneuver log recording" + (if (m.marks > 0) " · ${m.marks} marked" else "") else "Maneuver log starts when you drive faster"
     val color = if (m.active) C.textDim else C.textFaint
-    if (stacked) {
-        // Landscape: narrow column, so the button goes under the status line.
-        Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(label, color = color, fontSize = 13.sp)
+    val kept = m.review.filter { !it.objected }.map { it.event }
+    val reviewLabel = if (m.review.isEmpty()) "Trip review" else "Review ${m.review.size} · score ${com.dreyev.vlink.obd.ManeuverTuning.smoothness(kept)}"
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = color, fontSize = 13.sp)
+        // Landscape column is narrow: stack the two buttons.
+        if (stacked) {
+            ActionButton(reviewLabel, C.obd) { open = true }
+            if (m.active) ActionButton("Passenger: mark moment", C.lowAmber, m.onMark)
+        } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ActionButton(reviewLabel, C.obd) { open = true }
             if (m.active) ActionButton("Passenger: mark moment", C.lowAmber, m.onMark)
         }
-    } else Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(label, color = color, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        if (m.active) ActionButton("Passenger: mark moment", C.lowAmber, m.onMark)
     }
+    if (open) ManeuverReviewDialog(m.review, u, m.onObject, m.onUndo) { open = false }
 }
 
 @Composable
@@ -68,7 +82,7 @@ fun DynamicsLandscape(s: VehicleState, u: UnitPrefs, maneuverLog: ManeuverLogSta
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BigSteeringCard(s, 120.dp, Modifier.fillMaxWidth())
             BrakePedalCard(s, Modifier.fillMaxWidth())
-            maneuverLog?.let { ManeuverLogRow(it, stacked = true) }
+            maneuverLog?.let { ManeuverLogRow(it, u, stacked = true) }
         }
         PedalGaugesCard(s, u, 118.dp, Modifier.weight(1f).fillMaxHeight(), vertical = true)
     }

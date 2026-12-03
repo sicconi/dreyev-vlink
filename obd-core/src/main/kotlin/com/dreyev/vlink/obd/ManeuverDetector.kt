@@ -113,6 +113,8 @@ class ManeuverDetector(
     private var reversalLearnSince = 0L
 
     var lastDebug: Debug? = null; private set
+    /** Thresholds the driver's objections have tightened (see [ManeuverTuning]). */
+    var tuning = ManeuverTuning()
     /** Why a stretch of steering was not reported (for the app log while tuning). */
     var trace: (String) -> Unit = {}
     val events = mutableListOf<ManeuverEvent>()
@@ -308,7 +310,7 @@ class ManeuverDetector(
                 val c = yBetween(ref, i, a) * -snapDir
                 if (c > creep) { creep = c; creepFrom = t0 - tau }
             }
-            if (creep >= CREEP_MIN_M && snapS <= SNAP_MAX_S && abs(tPeakRate.rd) >= SNAP_MIN_DPS) {
+            if (creep >= tuning.driftCreepM && snapS <= SNAP_MAX_S && abs(tPeakRate.rd) >= SNAP_MIN_DPS) {
                 val creepPts = ref.filter { it.t in creepFrom until t0 }
                 val (creepRev, creepRate) = steering(creepPts.map { it.p.s })
                 val creepLat = creepPts.maxOfOrNull { abs(it.latG) } ?: 0.0
@@ -336,8 +338,8 @@ class ManeuverDetector(
      */
     private fun onFit(f: LaneChangeFitter.Fit) {
         val strongEnough = when (f.kind) {
-            LaneChangeFitter.Kind.LANE -> abs(f.sizeM) in FIT_LANE_MIN_M..FIT_LANE_MAX_M && abs(f.t) >= FIT_T_MIN
-            LaneChangeFitter.Kind.ABORT -> abs(f.sizeM) in ABORT_MIN_M..ABORT_MAX_M && abs(f.t) >= FIT_T_ABORT
+            LaneChangeFitter.Kind.LANE -> abs(f.sizeM) in FIT_LANE_MIN_M..FIT_LANE_MAX_M && abs(f.t) >= minOf(tuning.laneT, tuning.unsignaledT, tuning.quickT)
+            LaneChangeFitter.Kind.ABORT -> abs(f.sizeM) in ABORT_MIN_M..ABORT_MAX_M && abs(f.t) >= tuning.abortT
             LaneChangeFitter.Kind.CURVE -> false
         }
         val c = cluster
@@ -372,11 +374,12 @@ class ManeuverDetector(
                 f.durationS <= QUICK_FIT_S || f.peakLatG > QUICK_G -> ManeuverType.QUICK_LANE_CHANGE
                 signaled -> ManeuverType.LANE_CHANGE_SMOOTH
                 // Unsignaled needs a cleaner fit: a bend can leave a weak S-shaped residue.
-                abs(f.t) >= FIT_T_UNSIGNALED && speed >= UNSIGNALED_MIN_KMH -> ManeuverType.LANE_CHANGE_UNSIGNALED
+                abs(f.t) >= tuning.unsignaledT && speed >= UNSIGNALED_MIN_KMH -> ManeuverType.LANE_CHANGE_UNSIGNALED
                 else -> { trace("weak unsignaled candidate at ${f.startMs} not reported"); return }
             }
         }
-        if (type == ManeuverType.QUICK_LANE_CHANGE && !signaled && abs(f.t) < FIT_T_UNSIGNALED) {
+        if (type == ManeuverType.LANE_CHANGE_SMOOTH && abs(f.t) < tuning.laneT) return
+        if (type == ManeuverType.QUICK_LANE_CHANGE && abs(f.t) < (if (signaled) tuning.laneT else tuning.quickT)) {
             trace("weak quick candidate at ${f.startMs} not reported"); return
         }
         add(
@@ -443,7 +446,8 @@ class ManeuverDetector(
     /** Report events once 15 s have passed after them; candidates within 8 s count as one. */
     private fun flush(now: Long, @Suppress("UNUSED_PARAMETER") histEnd: Long = now) {
         pending.sortBy { it.startMs }
-        while (pending.isNotEmpty() && now - pending.first().endMs >= SETTLE_MS) {
+        // Drift waits 15 s for the busy-wheel phase; the rest are reported right away (live chip).
+        while (pending.isNotEmpty() && now - pending.first().endMs >= (if (pending.first().type == ManeuverType.DRIFT_CORRECTED) SETTLE_MS else 0L)) {
             val group = mutableListOf(pending.removeAt(0))
             while (pending.isNotEmpty() && pending.first().startMs - group.last().endMs < MERGE_MS) group += pending.removeAt(0)
             val best = group.maxWith(compareBy<ManeuverEvent> { it.type.severity }.thenBy { it.peakLatG })
@@ -510,5 +514,59 @@ class ManeuverDetector(
         const val SNAP_MIN_DPS = 2.0
         const val REVERSAL_DEG = 2.0
         const val G = 9.80665
+    }
+}
+
+/**
+ * Detection thresholds that adapt to the driver's feedback: every event counts as right unless
+ * the driver objects; an objection makes that kind of event stricter, and a drive with
+ * unobjected events of a kind slowly eases it back toward the default.
+ */
+data class ManeuverTuning(
+    val laneT: Double = ManeuverDetector.FIT_T_MIN,
+    val unsignaledT: Double = ManeuverDetector.FIT_T_UNSIGNALED,
+    val quickT: Double = ManeuverDetector.FIT_T_UNSIGNALED,
+    val abortT: Double = ManeuverDetector.FIT_T_ABORT,
+    val driftCreepM: Double = ManeuverDetector.CREEP_MIN_M,
+) {
+    fun objected(type: ManeuverType): ManeuverTuning = when (type) {
+        ManeuverType.LANE_CHANGE_SMOOTH -> copy(laneT = minOf(laneT + 0.5, ManeuverDetector.FIT_T_MIN + 4))
+        ManeuverType.LANE_CHANGE_UNSIGNALED -> copy(unsignaledT = minOf(unsignaledT + 1.0, ManeuverDetector.FIT_T_UNSIGNALED + 6))
+        ManeuverType.QUICK_LANE_CHANGE -> copy(quickT = minOf(quickT + 1.0, ManeuverDetector.FIT_T_UNSIGNALED + 6))
+        ManeuverType.ABORTED_LANE_CHANGE -> copy(abortT = minOf(abortT + 1.0, ManeuverDetector.FIT_T_ABORT + 6))
+        ManeuverType.DRIFT_CORRECTED -> copy(driftCreepM = minOf(driftCreepM + 0.1, 1.0))
+    }
+
+    /** A kind that was flagged and not objected to during a drive: ease back a little. */
+    fun accepted(type: ManeuverType): ManeuverTuning = when (type) {
+        ManeuverType.LANE_CHANGE_SMOOTH -> copy(laneT = maxOf(laneT - 0.1, ManeuverDetector.FIT_T_MIN))
+        ManeuverType.LANE_CHANGE_UNSIGNALED -> copy(unsignaledT = maxOf(unsignaledT - 0.2, ManeuverDetector.FIT_T_UNSIGNALED))
+        ManeuverType.QUICK_LANE_CHANGE -> copy(quickT = maxOf(quickT - 0.2, ManeuverDetector.FIT_T_UNSIGNALED))
+        ManeuverType.ABORTED_LANE_CHANGE -> copy(abortT = maxOf(abortT - 0.2, ManeuverDetector.FIT_T_ABORT))
+        ManeuverType.DRIFT_CORRECTED -> copy(driftCreepM = maxOf(driftCreepM - 0.02, ManeuverDetector.CREEP_MIN_M))
+    }
+
+    fun encode() = listOf(laneT, unsignaledT, quickT, abortT, driftCreepM).joinToString(",")
+
+    companion object {
+        fun decode(s: String?): ManeuverTuning? {
+            val v = s?.trim()?.split(",")?.mapNotNull { it.toDoubleOrNull() } ?: return null
+            return if (v.size == 5) ManeuverTuning(v[0], v[1], v[2], v[3], v[4]) else null
+        }
+
+        /** Smoothness 0–100: calm signaled lane changes raise it, flagged events lower it. */
+        fun smoothness(events: List<ManeuverEvent>): Int {
+            val good = 1 + events.count { it.type == ManeuverType.LANE_CHANGE_SMOOTH }
+            val bad = events.sumOf {
+                when (it.type) {
+                    ManeuverType.LANE_CHANGE_SMOOTH -> 0.0
+                    ManeuverType.LANE_CHANGE_UNSIGNALED -> 1.0
+                    ManeuverType.QUICK_LANE_CHANGE -> 1.5
+                    ManeuverType.ABORTED_LANE_CHANGE -> 2.5
+                    ManeuverType.DRIFT_CORRECTED -> 4.0
+                }
+            }
+            return (100.0 * good / (good + bad)).toInt()
+        }
     }
 }

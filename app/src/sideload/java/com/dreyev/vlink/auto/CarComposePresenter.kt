@@ -123,6 +123,7 @@ class CarComposePresenter(private val context: Context, private val app: VLinkAp
     private fun CarContent(visible: Rect, width: Int, height: Int) {
         val s by app.store.state.collectAsState()
         val settings by app.settings.collectAsState()
+        val live by app.maneuvers.live.collectAsState()
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
         LaunchedEffect(Unit) { while (true) { delay(1_000); now = System.currentTimeMillis() } }
         val scope = rememberCoroutineScope()
@@ -147,6 +148,7 @@ class CarComposePresenter(private val context: Context, private val app: VLinkAp
                             { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, onSettings,
                             Modifier.padding(bottom = 4.dp),
                             headerEnd = 64.dp,
+                            liveEvent = live,
                         )
                     }
                 }

@@ -143,11 +143,14 @@ private fun Dashboard(app: VLinkApp) {
     if (landscape) {
         val logging by app.maneuvers.active.collectAsState()
         val marks by app.maneuvers.marks.collectAsState()
+        val review by app.maneuvers.review.collectAsState()
+        val live by app.maneuvers.live.collectAsState()
         LandscapeDashboard(
             s, u, tab, { tab = it }, trail, now,
             settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }, { app.location.clearTrail() },
             { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, { showSettings = true },
-            maneuverLog = ManeuverLogState(logging, marks) { app.maneuvers.mark() },
+            maneuverLog = ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection),
+            liveEvent = live,
         )
     } else {
         Column(Modifier.fillMaxSize()) {
@@ -162,21 +165,26 @@ private fun Dashboard(app: VLinkApp) {
                 ) { RecordButton(recording != null) { app.trips.toggle() } }
                 Tab.MAP -> ScreenHeader("Map", s.gps?.value?.let { "GPS ±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "Waiting for GPS fix", dot, { showSettings = true }) { EnginePill(s) }
             }
-            if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, trail, settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }) { app.location.clearTrail() } }
-            else FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
+            val livePortrait by app.maneuvers.live.collectAsState()
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+            if (tab == Tab.MAP) Box(Modifier.fillMaxSize()) { MapScreen(s, u, trail, settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }) { app.location.clearTrail() } }
+            else FitToHeight(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxWidth()) {
                     when (tab) {
                         Tab.DRIVE -> DriveScreen(s, u, now, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
                         Tab.DYNAMICS -> {
                             val logging by app.maneuvers.active.collectAsState()
                             val marks by app.maneuvers.marks.collectAsState()
-                            DynamicsScreen(s, u, ManeuverLogState(logging, marks) { app.maneuvers.mark() })
+                            val review by app.maneuvers.review.collectAsState()
+                            DynamicsScreen(s, u, ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection))
                         }
                         Tab.TIRES -> TiresScreen(s, u, now)
                         Tab.VEHICLE -> VehicleScreen(s, u, trail, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
                         Tab.MAP -> Unit
                     }
                 }
+            }
+            livePortrait?.let { com.dreyev.vlink.ui.ManeuverChip(it, Modifier.align(Alignment.TopCenter).padding(top = 2.dp)) }
             }
             BottomTabs(Tab.entries, tab) { tab = it }
         }

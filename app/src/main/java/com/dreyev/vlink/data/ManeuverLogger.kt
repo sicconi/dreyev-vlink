@@ -49,6 +49,78 @@ class ManeuverLogger(
     /** Marks placed in the current drive. */
     val marks: StateFlow<Int> = _marks
 
+    /** An event of the current (or last) drive, and whether the driver objected to it. */
+    data class Reviewed(val id: Long, val event: ManeuverEvent, val objected: Boolean = false)
+    private val _review = MutableStateFlow<List<Reviewed>>(emptyList())
+    /** Events of the current drive, or of the last one until the next drive starts. */
+    val review: StateFlow<List<Reviewed>> = _review
+    private val _live = MutableStateFlow<ManeuverEvent?>(null)
+    /** The event to show as a chip right now (for [CHIP_MS] after it is detected). */
+    val live: StateFlow<ManeuverEvent?> = _live
+    private var liveJob: Job? = null
+
+    private val tuningFile get() = File(context.filesDir, "maneuver-tuning.txt")
+    private val feedbackFile get() = File(context.getExternalFilesDir(null) ?: context.filesDir, "maneuver-feedback.csv")
+    @Volatile var tuning: com.dreyev.vlink.obd.ManeuverTuning =
+        com.dreyev.vlink.obd.ManeuverTuning.decode(runCatching { tuningFile.readText() }.getOrNull()) ?: com.dreyev.vlink.obd.ManeuverTuning()
+        private set
+    private var currentDetector: ManeuverDetector? = null
+
+    /** Driver says this one is wrong: drop it from the score and make that kind of event stricter. */
+    fun objectTo(id: Long) = setObjected(id, true)
+    fun undoObjection(id: Long) = setObjected(id, false)
+
+    private fun setObjected(id: Long, on: Boolean) {
+        val item = _review.value.firstOrNull { it.id == id } ?: return
+        if (item.objected == on) return
+        _review.value = _review.value.map { if (it.id == id) it.copy(objected = on) else it }
+        val e = item.event
+        // Undo steps back by what one objection adds.
+        tuning = if (on) tuning.objected(e.type) else diffBack(tuning, tuning.objected(e.type))
+        saveTuning()
+        scope.launch(Dispatchers.IO) {
+            try {
+                val f = feedbackFile
+                val head = !f.exists()
+                f.appendText(
+                    (if (head) "time_ms,action,type,side,start_ms,speed_kmh,net_offset_m,peak_lat_g,signaled,fit_t,creep_m,tuning\n" else "") +
+                        listOf(
+                            System.currentTimeMillis(), if (on) "OBJECT" else "UNDO", e.type.name, e.sideName, e.startMs,
+                            "%.0f".format(Locale.US, e.speedKmh), "%.2f".format(Locale.US, e.netOffsetM), "%.3f".format(Locale.US, e.peakLatG),
+                            if (e.signaled) 1 else 0, "%.1f".format(Locale.US, e.fitT), "%.2f".format(Locale.US, e.creepM), "\"${tuning.encode()}\"",
+                        ).joinToString(",") + "\n",
+                )
+                Downloads.save(context, f)
+            } catch (x: Exception) { AppLog.event("maneuver: feedback not saved: ${x.message}") }
+        }
+        AppLog.event("maneuver: driver ${if (on) "objected to" else "took back objection on"} ${e.type.label} at ${e.startMs}; thresholds now ${tuning.encode()}")
+    }
+
+    /** Undoing an objection: lower the threshold by what one objection raises it (never below defaults). */
+    private fun diffBack(cur: com.dreyev.vlink.obd.ManeuverTuning, up: com.dreyev.vlink.obd.ManeuverTuning) = com.dreyev.vlink.obd.ManeuverTuning().let { d ->
+        com.dreyev.vlink.obd.ManeuverTuning(
+            maxOf(d.laneT, cur.laneT - (up.laneT - cur.laneT)),
+            maxOf(d.unsignaledT, cur.unsignaledT - (up.unsignaledT - cur.unsignaledT)),
+            maxOf(d.quickT, cur.quickT - (up.quickT - cur.quickT)),
+            maxOf(d.abortT, cur.abortT - (up.abortT - cur.abortT)),
+            maxOf(d.driftCreepM, cur.driftCreepM - (up.driftCreepM - cur.driftCreepM)),
+        )
+    }
+
+    /** Kinds flagged in the last drive without an objection ease their thresholds back a little. */
+    private fun settleLastDrive() {
+        val last = _review.value
+        if (last.isEmpty()) return
+        val objected = last.filter { it.objected }.map { it.event.type }.toSet()
+        last.filter { !it.objected && it.event.type !in objected }.map { it.event.type }.distinct().forEach { tuning = tuning.accepted(it) }
+        saveTuning()
+    }
+
+    private fun saveTuning() {
+        runCatching { tuningFile.writeText(tuning.encode()) }
+        currentDetector?.tuning = tuning
+    }
+
     fun start() {
         if (job?.isActive == true) return
         job = scope.launch(Dispatchers.IO) { loop() }
@@ -149,6 +221,10 @@ class ManeuverLogger(
         lateinit var drive: Drive
         val detector = ManeuverDetector { e -> write(drive, e) }
         detector.trace = { AppLog.event("maneuver: $it") }
+        detector.tuning = tuning
+        currentDetector = detector
+        settleLastDrive()
+        _review.value = emptyList()
         drive = Drive(samples, events, w, ev, detector)
         _active.value = true
         _marks.value = 0
@@ -158,6 +234,10 @@ class ManeuverLogger(
 
     private fun write(d: Drive, e: ManeuverEvent) {
         _lastEvent.value = e
+        _review.value = _review.value + Reviewed(e.startMs, e)
+        _live.value = e
+        liveJob?.cancel()
+        liveJob = scope.launch { kotlinx.coroutines.delay(CHIP_MS); if (_live.value === e) _live.value = null }
         val where = gpsAt(e.startMs)
         fun f(v: Double?, digits: Int = 2) = v?.let { "%.${digits}f".format(Locale.US, it) } ?: ""
         d.ev.write(
@@ -193,6 +273,7 @@ class ManeuverLogger(
         try { d.w.close() } catch (_: Exception) {}
         try { d.ev.close() } catch (_: Exception) {}
         _active.value = false
+        currentDetector = null
         val n = d.detector.events.size
         AppLog.event("maneuver log closed ($why): $n events" + d.detector.events.groupingBy { it.type.name }.eachCount().let { if (it.isEmpty()) "" else " $it" })
         Downloads.save(context, d.samples)
@@ -206,5 +287,6 @@ class ManeuverLogger(
         const val START_KMH = 40.0
         const val SLOW_KMH = 15.0
         const val PHONE_MOVED_DPS = 25.0
+        const val CHIP_MS = 6_000L
     }
 }
