@@ -169,7 +169,7 @@ private fun Dashboard(app: VLinkApp) {
             Box(Modifier.fillMaxWidth().weight(1f)) {
             if (tab == Tab.MAP) Box(Modifier.fillMaxSize()) { MapScreen(s, u, trail, settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }) { app.location.clearTrail() } }
             else FitToHeight(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxSize()) {
                     when (tab) {
                         Tab.DRIVE -> DriveScreen(s, u, now, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
                         Tab.DYNAMICS -> {

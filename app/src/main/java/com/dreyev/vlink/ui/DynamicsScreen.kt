@@ -4,6 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -75,16 +80,42 @@ private fun ManeuverLogRow(m: ManeuverLogState, u: UnitPrefs, stacked: Boolean =
 
 @Composable
 fun DynamicsLandscape(s: VehicleState, u: UnitPrefs, maneuverLog: ManeuverLogState? = null) {
-    // All three columns share one height, so the G-force card reaches the bottom like the others,
-    // with the circle on top and the values underneath (as in portrait).
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-        BigGForceCard(s, 290.dp, Modifier.weight(1.3f).fillMaxHeight(), stacked = true)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            BigSteeringCard(s, 120.dp, Modifier.fillMaxWidth())
-            BrakePedalCard(s, Modifier.fillMaxWidth())
-            maneuverLog?.let { ManeuverLogRow(it, u, stacked = true) }
+    // Every column fills the page height. The maneuver buttons sit in a slim column at the right
+    // edge, so the G-force circle and the pedal gauges keep their full size.
+    Row(Modifier.fillMaxSize().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        BigGForceCard(s, 290.dp, Modifier.weight(1.3f).fillMaxHeight(), stacked = true, fill = true)
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            BigSteeringCard(s, 120.dp, Modifier.fillMaxWidth().weight(1f), fill = true)
+            BrakePedalCard(s, Modifier.fillMaxWidth().weight(1f), fill = true)
         }
-        PedalGaugesCard(s, u, 118.dp, Modifier.weight(1f).fillMaxHeight(), vertical = true)
+        PedalGaugesCard(s, u, 136.dp, Modifier.weight(1f).fillMaxHeight(), vertical = true)
+        maneuverLog?.let { ManeuverSideButtons(it, u, Modifier.width(88.dp).fillMaxHeight()) }
+    }
+}
+
+/** Landscape: "Review" and "Mark" stacked at the right edge of the Dynamics page. */
+@Composable
+private fun ManeuverSideButtons(m: ManeuverLogState, u: UnitPrefs, modifier: Modifier) {
+    var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    val kept = m.review.filter { !it.objected }.map { it.event }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SideButton("Review", if (m.review.isEmpty()) null else "${m.review.size} · ${com.dreyev.vlink.obd.ManeuverTuning.smoothness(kept)}", C.obd, true, Modifier.weight(1f)) { open = true }
+        SideButton("Mark", if (m.active) (if (m.marks > 0) "${m.marks} marked" else null) else "not logging", C.lowAmber, m.active, Modifier.weight(1f), m.onMark)
+    }
+    if (open) ManeuverReviewDialog(m.review, u, m.onObject, m.onUndo) { open = false }
+}
+
+@Composable
+private fun SideButton(label: String, sub: String?, color: Color, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val c = if (enabled) color else C.textFaint
+    Column(
+        modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+            .border(1.5.dp, c, androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(6.dp),
+        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(label, color = c, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        sub?.let { Text(it, color = C.textDim, fontSize = 13.sp, maxLines = 1, textAlign = TextAlign.Center) }
     }
 }
 
@@ -97,7 +128,7 @@ private fun BigValue(label: String, value: String, modifier: Modifier = Modifier
 }
 
 @Composable
-fun BigGForceCard(s: VehicleState, circle: Dp, modifier: Modifier = Modifier, compact: Boolean = false, stacked: Boolean = false) {
+fun BigGForceCard(s: VehicleState, circle: Dp, modifier: Modifier = Modifier, compact: Boolean = false, stacked: Boolean = false, fill: Boolean = false) {
     val lon = s.longitudinal(); val lat = s.lateral(); val v = s.vertical()
     DashCard(modifier) {
         CardHeader("G-force") {
@@ -106,7 +137,9 @@ fun BigGForceCard(s: VehicleState, circle: Dp, modifier: Modifier = Modifier, co
         }
         if (stacked) {
             // Portrait: the circle as wide as the card, the three values in a row underneath.
+            if (fill) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { FrictionCircle(lat?.value, lon?.value, circle) }
+            if (fill) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BigValue("Lat", UnitPrefs.signedG(lat?.value), Modifier.weight(1f), color = gColor(lat?.value), size = 26)
                 BigValue("Long", UnitPrefs.signedG(lon?.value), Modifier.weight(1f), color = gColor(lon?.value), size = 26)
@@ -129,24 +162,28 @@ private fun gColor(g: Double?): Color {
 }
 
 @Composable
-fun BigSteeringCard(s: VehicleState, wheel: Dp, modifier: Modifier = Modifier) {
+/** [fill]: the card is stretched to a set height; center its content. */
+fun BigSteeringCard(s: VehicleState, wheel: Dp, modifier: Modifier = Modifier, fill: Boolean = false) {
     DashCard(modifier) {
         CardHeader("Steering") { SourceBadge(s.steeringDeg, Source.MFR) }
+        if (fill) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SteeringWheel(s.steeringDeg?.value, wheel) }
         Text(
             UnitPrefs.steering(s.steeringDeg?.value), Modifier.fillMaxWidth(), color = if (s.steeringDeg == null) C.textFaint else C.text,
             fontSize = 22.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, textAlign = TextAlign.Center, maxLines = 1,
         )
+        if (fill) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
     }
 }
 
 @Composable
-fun BrakePedalCard(s: VehicleState, modifier: Modifier = Modifier) {
+fun BrakePedalCard(s: VehicleState, modifier: Modifier = Modifier, fill: Boolean = false) {
     val on = s.brakePedalOn?.value
     DashCard(
         modifier, borderColor = if (on == true) C.red else C.border, background = if (on == true) C.redBg else C.card,
     ) {
         CardHeader("Brake pedal") { SourceBadge(s.brakePedalOn, Source.MFR) }
+        if (fill) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
         Text(
             when (on) { true -> "ON"; false -> "OFF"; null -> "N/A" }, Modifier.fillMaxWidth().padding(vertical = 10.dp),
             color = when (on) { true -> C.redSoft; false -> C.textDim; null -> C.textFaint },
@@ -156,6 +193,7 @@ fun BrakePedalCard(s: VehicleState, modifier: Modifier = Modifier) {
             "Front caliper " + (s.caliperFrontKn?.value?.let { UnitPrefs.fmt(it, 1) + " kN" } ?: "N/A"),
             color = C.textDim, fontSize = 13.sp, maxLines = 1,
         )
+        if (fill) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
     }
 }
 
@@ -170,7 +208,7 @@ fun PedalGaugesCard(s: VehicleState, u: UnitPrefs, size: Dp, modifier: Modifier 
                 max = u.brakePressureMax, ticks = 8, color = C.red,
             )
         }
-        if (vertical) Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) { gas(); brake() }
+        if (vertical) Column(Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) { gas(); brake() }
         else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { gas(); brake() }
     }
 }

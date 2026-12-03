@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -66,18 +68,19 @@ fun VehicleLandscape(
     s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>,
     onResetTrip: () -> Unit = {}, onResetLongTerm: () -> Unit = {},
 ) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-        Column(Modifier.weight(0.8f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // Each column fills the page height: its last card stretches to the bottom.
+    Row(Modifier.fillMaxSize().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(0.8f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             VinCard(s, Modifier.fillMaxWidth(), compact = true)
-            OdometerCard(s, u, Modifier.fillMaxWidth(), digitW = 20.dp)
+            OdometerCard(s, u, Modifier.fillMaxWidth().weight(1f), digitW = 20.dp)
         }
-        Column(Modifier.weight(1.25f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1.25f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BatteriesCard(s, u, compact = true)
-            GpsCard(s, u, trail, compact = true)
+            GpsCard(s, u, trail, compact = true, modifier = Modifier.weight(1f))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             EfficiencyCard(s, u, onResetTrip, onResetLongTerm, compact = true)
-            StateRow(s, u, compact = true)
+            StateRow(s, u, Modifier.weight(1f), compact = true)
         }
     }
 }
@@ -117,13 +120,14 @@ private fun OdometerCard(s: VehicleState, u: UnitPrefs, modifier: Modifier, digi
 /** Outside temperature next to the drive state (READY on EVs, engine on ICE). */
 @Composable
 private fun StateRow(s: VehicleState, u: UnitPrefs, modifier: Modifier = Modifier, compact: Boolean = false) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        DashCard(Modifier.weight(1f)) {
+    // Both cards share the row's height (set by the taller one, or by the column in landscape).
+    Row(if (compact) modifier else modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        DashCard(Modifier.weight(1f).fillMaxHeight()) {
             // Narrow landscape column: titles only, the source tags don't fit next to them.
             CardHeader("Outside") { if (!compact) SourceBadge(s.ambientC, Source.OBD, "46") }
             Text(u.fmtTemp(s.ambientC?.value), color = if (s.ambientC == null) C.textFaint else C.text, fontFamily = NumberFont, fontSize = if (compact) 26.sp else 34.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
-        if (s.isEv) DashCard(Modifier.weight(1f)) {
+        if (s.isEv) DashCard(Modifier.weight(1f).fillMaxHeight()) {
             CardHeader(if (compact) "State" else "Drive state") { if (!compact) SourceBadge(s.engine, Source.MFR, "READY") }
             val st = s.engine?.value
             Text(
@@ -138,7 +142,7 @@ private fun StateRow(s: VehicleState, u: UnitPrefs, modifier: Modifier = Modifie
                 ).joinToString(" · ").ifEmpty { "Battery N/A" },
                 color = C.textFaint, fontSize = 13.sp,
             )
-        } else DashCard(Modifier.weight(1f)) {
+        } else DashCard(Modifier.weight(1f).fillMaxHeight()) {
             CardHeader("Engine") { if (!compact) SourceBadge(s.engine, Source.OBD, "0C · 1F") }
             val st = s.engine?.value
             Text(
@@ -177,9 +181,9 @@ private fun BatteriesCard(s: VehicleState, u: UnitPrefs, compact: Boolean = fals
 }
 
 @Composable
-fun GpsCard(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>, compact: Boolean = false) {
+fun GpsCard(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>, compact: Boolean = false, modifier: Modifier = Modifier) {
     val g = s.gps?.value
-    DashCard(Modifier.fillMaxWidth()) {
+    DashCard(modifier.fillMaxWidth()) {
         CardHeader("GPS") {
             val detail = listOfNotNull("PHONE GNSS", g?.satellites?.let { "$it sats" }, g?.accuracyM?.let { "±${it.toInt()} m" }).joinToString(" · ")
             Badge(if (g == null) "PHONE · no fix" else detail, if (g == null) C.textFaint else C.phone, false)

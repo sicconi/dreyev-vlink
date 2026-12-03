@@ -158,13 +158,13 @@ fun EfficiencyStrip(
 @Composable
 private fun ResetButtons(onResetTrip: () -> Unit, onResetLongTerm: () -> Unit, compact: Boolean = false) {
     var confirm by remember { mutableStateOf(false) }
-    val h = if (compact) 36.dp else 44.dp
+    val h = if (compact) 40.dp else 48.dp
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onResetTrip, Modifier.weight(1f).height(h), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
-            Text("Reset trip", color = C.text, fontSize = 13.sp, maxLines = 1)
+            Text("Reset trip", color = C.text, fontSize = if (compact) 14.sp else 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         OutlinedButton({ confirm = true }, Modifier.weight(1f).height(h), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp)) {
-            Text("Reset long-term", color = C.text, fontSize = 13.sp, maxLines = 1)
+            Text("Reset long-term", color = C.text, fontSize = if (compact) 14.sp else 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
     if (confirm) AlertDialog(
@@ -198,6 +198,6 @@ fun EfficiencyCard(s: VehicleState, u: UnitPrefs, onResetTrip: () -> Unit, onRes
                 if (compact) "" else " A new trip starts after the car is off for 10 minutes.",
             color = C.textFaint, fontSize = 12.sp,
         )
-        ResetButtons(onResetTrip, onResetLongTerm)
+        ResetButtons(onResetTrip, onResetLongTerm, compact = compact)
     }
 }

@@ -57,7 +57,7 @@ fun LandscapeDashboard(
         Box(Modifier.fillMaxWidth().weight(1f)) {
             if (tab == Tab.MAP) MapScreen(s, u, trail, mapSatellite, onMapSatellite, onClearTrail)
             else FitToHeight(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.fillMaxSize()) {
                     when (tab) {
                         Tab.DYNAMICS -> DynamicsLandscape(s, u, maneuverLog)
                         Tab.TIRES -> TiresLandscape(s, u, now)

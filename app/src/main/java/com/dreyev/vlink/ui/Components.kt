@@ -487,19 +487,34 @@ fun ageText(r: Reading<*>?, now: Long): String? {
 }
 
 /**
- * Shows [content] at full size when it fits; otherwise shrinks it evenly (from the top center)
- * just enough to fit the available height, so a page never needs scrolling while driving.
+ * Fills the whole area with [content] so a page never needs scrolling while driving.
+ * When the page is taller than the area it is laid out wider and then shrunk evenly, so it still
+ * spans the full width instead of leaving bands at the sides. The page is always given the full
+ * (scaled) height too, so cards that fill their height reach the bottom of the screen.
  */
 @Composable
 fun FitToHeight(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     androidx.compose.ui.layout.Layout(content, modifier) { measurables, constraints ->
-        val p = measurables.first().measure(constraints.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
-        val maxH = constraints.maxHeight
-        val scale = if (p.height > maxH) maxH.toFloat() / p.height else 1f
-        layout(constraints.maxWidth, maxH) {
-            p.placeWithLayer((constraints.maxWidth - p.width) / 2, 0) {
+        val m = measurables.first()
+        val w0 = constraints.maxWidth
+        val h0 = constraints.maxHeight
+        // Laid out at width w and shrunk by w0 / w, the page fits when its height × w0 / w ≤ h0.
+        fun fits(w: Int) = m.minIntrinsicHeight(w).toLong() * w0 <= h0.toLong() * w
+        var w = w0
+        if (!fits(w0)) {
+            var lo = w0
+            var hi = w0 * 2
+            while (!fits(hi) && hi < w0 * 4) { lo = hi; hi *= 2 }
+            repeat(10) { val mid = (lo + hi) / 2; if (fits(mid)) hi = mid else lo = mid }
+            w = hi
+        }
+        val scale = w0.toFloat() / w
+        val h = (h0 / scale).toInt()
+        val p = m.measure(androidx.compose.ui.unit.Constraints(minWidth = w, maxWidth = w, minHeight = h, maxHeight = h))
+        layout(w0, h0) {
+            p.placeWithLayer(0, 0) {
                 scaleX = scale; scaleY = scale
-                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
             }
         }
     }

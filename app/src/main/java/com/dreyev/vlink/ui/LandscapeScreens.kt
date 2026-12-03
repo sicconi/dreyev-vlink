@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -42,7 +43,7 @@ fun DriveLandscape(s: VehicleState, u: UnitPrefs, onResetTrip: (() -> Unit)? = n
     // Full width: pedal bars, speed and power large, then the battery group (SOC with one-line
     // tiles, efficiency underneath) taking the rest of the width.
     // G-force, steering and brakes have their own Dynamics page; tires and odometer theirs.
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.height(230.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             PedalBar("GAS", s.pedalPct?.value?.div(100), s.pedalPct?.value?.let { "${it.toInt()}%" }, C.obd, s.pedalPct, Source.OBD)
             val b = brakePct(s, u)
@@ -102,21 +103,22 @@ private fun StripValue(v: String, mono: Boolean = false) {
 
 @Composable
 fun TiresLandscape(s: VehicleState, u: UnitPrefs, now: Long) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(Modifier.width(410.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TireCard(Corner.FL, s.tires[Corner.FL], u, now, compact = true)
-                TireCard(Corner.RL, s.tires[Corner.RL], u, now, compact = true)
+    // Both halves fill the page height, so the tire cards line up with the cards on the right.
+    Row(Modifier.fillMaxSize().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.weight(1f).fillMaxHeight(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TireCard(Corner.FL, s.tires[Corner.FL], u, now, compact = true, modifier = Modifier.fillMaxWidth().weight(1f))
+                TireCard(Corner.RL, s.tires[Corner.RL], u, now, compact = true, modifier = Modifier.fillMaxWidth().weight(1f))
             }
-            CarTopView(s, Modifier.width(44.dp), 250.dp)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TireCard(Corner.FR, s.tires[Corner.FR], u, now, compact = true)
-                TireCard(Corner.RR, s.tires[Corner.RR], u, now, compact = true)
+            CarTopView(s, Modifier.width(48.dp), 260.dp)
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TireCard(Corner.FR, s.tires[Corner.FR], u, now, compact = true, modifier = Modifier.fillMaxWidth().weight(1f))
+                TireCard(Corner.RR, s.tires[Corner.RR], u, now, compact = true, modifier = Modifier.fillMaxWidth().weight(1f))
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             BrakeCard(s, u, gaugeSize = 104.dp)
-            AccelCard(s)
+            AccelCard(s, Modifier.weight(1f))
         }
     }
 }

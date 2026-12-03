@@ -88,11 +88,12 @@ fun TiresScreen(s: VehicleState, u: UnitPrefs, now: Long) {
 }
 
 @Composable
-fun TireCard(c: Corner, t: TireState?, u: UnitPrefs, now: Long, compact: Boolean = false) {
+/** [compact]: landscape card, stretched to fill its share of the page height. */
+fun TireCard(c: Corner, t: TireState?, u: UnitPrefs, now: Long, compact: Boolean = false, modifier: Modifier = Modifier) {
     val kpa = t?.pressureKpa?.value
     val band = tireBand(kpa)
     val alert = band == TireBand.LOW || band == TireBand.HIGH
-    DashCard(borderColor = if (alert) tireColor(band) else C.border, radius = 16.dp, padding = if (compact) 9.dp else 11.dp) {
+    DashCard(modifier, borderColor = if (alert) tireColor(band) else C.border, radius = 16.dp, padding = if (compact) 10.dp else 11.dp) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             SectionLabel(c.label, Modifier.weight(1f))
             // LOW / HIGH tag sits in the header, where it has room (next to the big number it got squeezed).
@@ -106,25 +107,27 @@ fun TireCard(c: Corner, t: TireState?, u: UnitPrefs, now: Long, compact: Boolean
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 u.fmtTire(kpa), color = tireColor(band),
-                fontFamily = NumberFont, fontSize = if (kpa == null) 26.sp else if (compact) 28.sp else 40.sp, fontWeight = FontWeight.SemiBold, lineHeight = if (compact) 30.sp else 44.sp,
+                fontFamily = NumberFont, fontSize = if (kpa == null) 26.sp else if (compact) 32.sp else 40.sp, fontWeight = FontWeight.SemiBold, lineHeight = if (compact) 34.sp else 44.sp,
             )
-            Text(if (compact) "${u.tirePressureUnit} · ${u.fmtTemp(t?.tempC?.value)}" else u.tirePressureUnit, color = C.textMuted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 3.dp))
+            Text(if (compact) "${u.tirePressureUnit} · ${u.fmtTemp(t?.tempC?.value)}" else u.tirePressureUnit, color = C.textDim, fontSize = if (compact) 16.sp else 13.sp, modifier = Modifier.padding(bottom = 3.dp))
         }
         if (!compact) Text("${u.fmtTemp(t?.tempC?.value)} tire temp", color = if (t?.tempC == null) C.textFaint else C.textDim, fontSize = 14.sp)
         if (t?.sensorSilent == true) Text("No signal from this sensor", color = C.mfr, fontSize = 12.sp, maxLines = 1)
-        else ageText(t?.pressureKpa, now)?.let { Text("Updated $it", color = C.textFaint, fontSize = 12.sp) }
+        else ageText(t?.pressureKpa, now)?.let { Text("Updated $it", color = C.textFaint, fontSize = if (compact) 14.sp else 12.sp) }
+        if (compact) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
         Box(Modifier.fillMaxWidth().height(1.dp).background(C.border))
-        RowKV("Wheel", t?.wheelSpeedKmh?.value?.let { u.fmtSpeed(it, 1) + " " + u.speedUnit } ?: "N/A", t?.wheelSpeedKmh, Source.MFR)
-        RowKV("Caliper", u.fmtForce(t?.caliperForceKn?.value), t?.caliperForceKn, Source.EST)
+        val kv = if (compact) 15 else 13
+        RowKV("Wheel", t?.wheelSpeedKmh?.value?.let { u.fmtSpeed(it, 1) + " " + u.speedUnit } ?: "N/A", t?.wheelSpeedKmh, Source.MFR, kv)
+        RowKV("Caliper", u.fmtForce(t?.caliperForceKn?.value), t?.caliperForceKn, Source.EST, kv)
     }
 }
 
 @Composable
-fun RowKV(k: String, v: String, r: Reading<*>?, fallback: Source) {
+fun RowKV(k: String, v: String, r: Reading<*>?, fallback: Source, size: Int = 13) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(k, color = C.textMuted, fontSize = 13.sp, maxLines = 1)
-            Text(v, color = if (v == "N/A") C.textFaint else C.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+            Text(k, color = C.textMuted, fontSize = size.sp, maxLines = 1)
+            Text(v, color = if (v == "N/A") C.textFaint else C.text, fontSize = size.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
         }
         val src = r?.source ?: fallback
         if (src == Source.EST) Badge("EST", if (r == null) C.textFaint else C.est, true, small = true)
@@ -170,7 +173,7 @@ fun BrakeCard(s: VehicleState, u: UnitPrefs, modifier: Modifier = Modifier, gaug
                 }
                 CaliperBar("Front caliper force", s.caliperFrontKn?.value, u, 1f)
                 CaliperBar("Rear caliper force", s.caliperRearKn?.value, u, 0.75f)
-                Text("Caliper force is estimated: pressure × piston area per corner.", color = C.textFaint, fontSize = 12.sp, lineHeight = 13.sp)
+                Text("Caliper force is estimated: pressure × piston area per corner.", color = C.textFaint, fontSize = 13.sp, lineHeight = 15.sp)
             }
         }
     }
@@ -203,7 +206,7 @@ fun AccelCard(s: VehicleState, modifier: Modifier = Modifier) {
         AxisRow("From speed", fs)
         Text(
             "Car sensors when the make profile supports them, else phone. Vertical is phone only. “From speed” = change in OBD speed (EST).",
-            color = C.textFaint, fontSize = 12.sp, lineHeight = 13.sp,
+            color = C.textFaint, fontSize = 13.sp, lineHeight = 15.sp,
         )
     }
 }
