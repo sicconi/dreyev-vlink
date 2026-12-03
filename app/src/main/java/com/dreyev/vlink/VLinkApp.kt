@@ -75,6 +75,14 @@ class VLinkApp : Application() {
         efficiency = com.dreyev.vlink.data.EfficiencyMonitor(this, store, scope)
         finder = com.dreyev.vlink.diag.SignalFinder(this)
         motion.onCalibrated = { c -> scope.launch { settingsRepo.setMountCalibration(c.encode()) } }
+        // Keep a copy of today's app log in Downloads/dreyev-vlink, next to the trip and maneuver
+        // files, so everything can be found and sent from one folder.
+        scope.launch(Dispatchers.IO) {
+            while (true) {
+                kotlinx.coroutines.delay(LOG_COPY_MS)
+                copyAppLog()
+            }
+        }
         scope.launch {
             settings.collect { motion.calibration = MountCalibration.decode(it.mountCalibration) }
         }
@@ -86,6 +94,12 @@ class VLinkApp : Application() {
             fastMode = { settings.value.fastAdapter },
         )
     }
+
+    fun copyAppLog() {
+        com.dreyev.vlink.data.AppLog.latest(this)?.let { com.dreyev.vlink.data.Downloads.save(this, it, "text/plain") }
+    }
+
+    private companion object { const val LOG_COPY_MS = 120_000L }
 
     /** Start phone sensors (call once permissions are granted). */
     fun startPhoneSensors() {
@@ -120,6 +134,7 @@ class VLinkApp : Application() {
      */
     fun shutdown() {
         com.dreyev.vlink.data.AppLog.event("close app")
+        scope.launch(Dispatchers.IO) { copyAppLog() }
         efficiency.save()
         trips.stop()
         maneuvers.stop()

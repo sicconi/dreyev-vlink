@@ -60,6 +60,8 @@ data class ManeuverEvent(
     val mismatchPct: Double = 0.0,
     /** Other candidates within 8 s that were folded into this one. */
     val merged: Int = 0,
+    /** How clearly the lane-change shape stood out from the gyro noise (template fit t-value). */
+    val fitT: Double = 0.0,
 ) {
     val durationS get() = (endMs - startMs) / 1000.0
     val needsReview get() = type != ManeuverType.LANE_CHANGE_SMOOTH
@@ -115,7 +117,14 @@ class ManeuverDetector(
     var trace: (String) -> Unit = {}
     val events = mutableListOf<ManeuverEvent>()
 
+    private val fitter = LaneChangeFitter().apply { onFit = ::onFit }
+    private var cluster: LaneChangeFitter.Fit? = null
+    private val signalLog = ArrayDeque<Triple<Long, Boolean, Boolean>>()
+
     fun add(s: ManeuverSample) {
+        if (s.turnLeft || s.turnRight) signalLog.addLast(Triple(s.timeMs, s.turnLeft, s.turnRight))
+        while (signalLog.isNotEmpty() && s.timeMs - signalLog.first().first > 60_000) signalLog.removeFirst()
+        fitter.add(s)
         raw.addLast(s)
         while (raw.isNotEmpty() && s.timeMs - raw.first().timeMs > 2 * HALF_WINDOW_MS + 1_000) raw.removeFirst()
         // Process the sample that now has HALF_WINDOW_MS of future behind it.
@@ -188,7 +197,22 @@ class ManeuverDetector(
     }
 
     /** A history point with heading and offset recomputed against a local road baseline. */
-    private class R(val p: P, val rd: Double, val psi: Double, val y: Double) { val t get() = p.s.timeMs }
+    private class R(val p: P, val rd: Double, val psi: Double, val v: Double, val dt: Double) {
+        val t get() = p.s.timeMs
+        /** Sideways offset (m) measured from the start of the stretch, against the heading there. */
+        var y = 0.0
+        /** Lateral g from speed × turn rate: the gyro matched GPS heading changes within 1 % on the
+         *  Dec 2 drives, while the phone's accelerometer read ~25 % low in bends (road banking). */
+        val latG get() = -v * p.s.yawDps * PI / 180 / G
+    }
+
+    /** Sideways offset between two points of [ref], with the heading at [from] taken as straight ahead. */
+    private fun yBetween(ref: List<R>, from: Int, to: Int): Double {
+        val h0 = ref[from].psi
+        var y = 0.0
+        for (k in from + 1..to) y += ref[k].v * sin((ref[k].psi - h0) * PI / 180) * ref[k].dt
+        return y
+    }
 
     /**
      * The detection stream's centered average leaves small opposite "tails" around every maneuver,
@@ -211,14 +235,13 @@ class ManeuverDetector(
         val pts = hist.filter { it.s.timeMs in (tStart - CREEP_MAX_MS - 500)..(tEnd + 500) }
         if (pts.size < 2) return
         val ref = ArrayList<R>(pts.size)
-        var ps = 0.0; var yy = 0.0; var last = pts.first().s.timeMs
+        var ps = 0.0; var last = pts.first().s.timeMs
         for (p in pts) {
             val dt = (p.s.timeMs - last) / 1000.0; last = p.s.timeMs
             val v = (p.s.speedKmh ?: 0.0) / 3.6
             val rd = p.s.yawDps - roadAt(p.s.timeMs)
             ps += rd * dt
-            yy += v * sin(ps * PI / 180) * dt
-            ref += R(p, rd, ps, yy)
+            ref += R(p, rd, ps, v, dt)
         }
         // Trim to where the refined heading really moved; measure from just before that.
         val inWin = ref.indices.filter { ref[it].t in (tStart - 500)..(tEnd + 500) }
@@ -228,6 +251,9 @@ class ManeuverDetector(
         val psiRef = ref[inWin.first()].psi
         val a = maxOf(inWin.first(), moving.first() - 1); val b = minOf(inWin.last(), moving.last() + 1)
         val span = ref.subList(a, b + 1)
+        // Offsets measured against the heading just before the stretch (an earlier version
+        // integrated from 10 s back, so any heading error there became metres of fake offset).
+        run { var yy = 0.0; for (k in span.indices) { if (k > 0) yy += span[k].v * sin((span[k].psi - psiRef) * PI / 180) * span[k].dt; span[k].y = yy } }
         val t0 = span.first().t
         val t1 = span.last().t
         if (span.any { it.p.s.phoneMoving }) { trace("skip $t0: phone moved"); return }
@@ -245,11 +271,13 @@ class ManeuverDetector(
         val peakP = span.maxBy { abs(it.y - y0) }
         val peak = peakP.y - y0
         val psiPeak = span.maxBy { abs(it.psi - psiRef) }.psi - psiRef
-        val peakLat = span.maxOf { abs(it.p.latSmooth) }
+        val psiEnd = span.last().psi - psiRef
+        val peakLat = span.maxOf { abs(it.latG) }
+        // Jerk over 0.2 s steps, so gyro noise doesn't read as jerk.
         var jerk = 0.0
-        for (k in 1 until span.size) {
-            val dt = (span[k].t - span[k - 1].t) / 1000.0
-            if (dt > 0) jerk = maxOf(jerk, abs(span[k].p.latSmooth - span[k - 1].p.latSmooth) / dt)
+        for (k in 4 until span.size) {
+            val dt = (span[k].t - span[k - 4].t) / 1000.0
+            if (dt > 0) jerk = maxOf(jerk, abs(span[k].latG - span[k - 4].latG) / dt)
         }
         val mismatch = span.count { it.p.bad } * 100.0 / span.size
         val lobes = lobes(span.map { it.psi - psiRef })
@@ -265,25 +293,9 @@ class ManeuverDetector(
         }
 
         val absDy = abs(dy)
-        trace("stretch $t0..$t1: dy %.2f m, peak %.2f m, ψ %.1f°, %.2f g, jerk %.2f g/s, lobes $lobes".format(dy, peak, psiPeak, peakLat, jerk))
-        // 1. Lane change: one S to a new lane.
-        if (absDy in LANE_MIN_M..LANE_MAX_M) {
-            val side = sign(dy).toInt()
-            // Time to cover 10–90 % of the move: closer to the driver's sense of "how long it took".
-            val tA = span.firstOrNull { abs(it.y - y0) >= 0.1 * absDy }?.t ?: t0
-            val tB = span.firstOrNull { abs(it.y - y0) >= 0.9 * absDy }?.t ?: t1
-            val moveS = (tB - tA) / 1000.0 / 0.8
-            val quick = moveS < QUICK_S || peakLat > QUICK_G
-            val (signaled, wrong) = signals(side)
-            val type = when {
-                quick -> ManeuverType.QUICK_LANE_CHANGE
-                signaled -> ManeuverType.LANE_CHANGE_SMOOTH
-                else -> ManeuverType.LANE_CHANGE_UNSIGNALED
-            }
-            add(ManeuverEvent(type, side, t0, t1, speed, dy, peak, psiPeak, peakLat, jerk, signaled, wrong, steerReversals = reversals, mismatchPct = mismatch))
-            return
-        }
-
+        trace("stretch $t0..$t1: dy %.2f m, peak %.2f m, ψ %.1f° (end %.1f°), %.2f g, jerk %.2f g/s, lobes $lobes".format(dy, peak, psiPeak, psiEnd, peakLat, jerk))
+        // A lane change or a correction ends lined up with the road again.
+        if (abs(psiEnd) > END_HEADING_DEG) { trace("skip $t0: heading didn't come back (%.1f°)".format(psiEnd)); return }
         // 2. Drift then correction: slow creep before the event, then a snap back.
         if (speed >= DRIFT_MIN_KMH) {
             val snapDir = sign(psiPeak)                 // the correction heads this way
@@ -292,14 +304,14 @@ class ManeuverDetector(
             val snapS = (span.maxBy { abs(it.psi - psiRef) }.t - t0) / 1000.0
             var creep = 0.0; var creepFrom = t0
             for (tau in (CREEP_MIN_MS..CREEP_MAX_MS step 500)) {
-                val before = ref.lastOrNull { it.t <= t0 - tau }?.takeIf { t0 - tau - it.t < 500 } ?: continue
-                val c = (span.first().y - before.y) * -snapDir
+                val i = ref.indexOfLast { it.t <= t0 - tau }.takeIf { it >= 0 && t0 - tau - ref[it].t < 500 } ?: continue
+                val c = yBetween(ref, i, a) * -snapDir
                 if (c > creep) { creep = c; creepFrom = t0 - tau }
             }
             if (creep >= CREEP_MIN_M && snapS <= SNAP_MAX_S && abs(tPeakRate.rd) >= SNAP_MIN_DPS) {
                 val creepPts = ref.filter { it.t in creepFrom until t0 }
                 val (creepRev, creepRate) = steering(creepPts.map { it.p.s })
-                val creepLat = creepPts.maxOfOrNull { abs(it.p.latSmooth) } ?: 0.0
+                val creepLat = creepPts.maxOfOrNull { abs(it.latG) } ?: 0.0
                 val quietWheel = creepRev <= 1 && (creepRate == null || creepRate < CREEP_STEER_DPS)
                 val sharper = peakLat >= maxOf(0.05, 1.5 * creepLat)
                 if (quietWheel && sharper) {
@@ -316,13 +328,66 @@ class ManeuverDetector(
             }
         }
 
-        // 3. Aborted lane change: out and back, with a hard counter-push.
-        val dur = (t1 - t0) / 1000.0
-        if (absDy < ABORT_RETURN_M && abs(peak) in ABORT_MIN_M..ABORT_MAX_M && dur < ABORT_MAX_S && lobes >= 2 && jerk >= ABORT_JERK) {
-            val side = sign(peak).toInt()
-            val (signaled, wrong) = signals(side)
-            add(ManeuverEvent(ManeuverType.ABORTED_LANE_CHANGE, side, t0, t1, speed, dy, peak, psiPeak, peakLat, jerk, signaled, wrong, steerReversals = reversals, mismatchPct = mismatch))
+    }
+
+    /**
+     * Lane changes and aborted ones come from the template fitter. Overlapping fits are one
+     * maneuver: keep the strongest, and decide once nothing overlapping has come for a while.
+     */
+    private fun onFit(f: LaneChangeFitter.Fit) {
+        val strongEnough = when (f.kind) {
+            LaneChangeFitter.Kind.LANE -> abs(f.sizeM) in FIT_LANE_MIN_M..FIT_LANE_MAX_M && abs(f.t) >= FIT_T_MIN
+            LaneChangeFitter.Kind.ABORT -> abs(f.sizeM) in ABORT_MIN_M..ABORT_MAX_M && abs(f.t) >= FIT_T_ABORT
+            LaneChangeFitter.Kind.CURVE -> false
         }
+        val c = cluster
+        if (c != null && f.startMs > c.endMs + FIT_GAP_MS) { decide(c); cluster = null }
+        if (!strongEnough) return
+        val cur = cluster
+        if (cur == null || abs(f.t) > abs(cur.t)) cluster = f
+    }
+
+    private fun decide(f: LaneChangeFitter.Fit) {
+        val side = if (f.sizeM > 0) 1 else -1
+        val win = signalLog.filter { it.first in (f.startMs - SIGNAL_BEFORE_MS)..f.endMs }
+        val left = win.any { it.second }; val right = win.any { it.third }
+        val signaled = if (side > 0) left else right
+        val wrong = (if (side > 0) right else left) && !signaled
+        val speed = f.speedMs * 3.6
+        if (speed < MIN_KMH) return
+        val steerPts = fitter.bins.filter { it.timeMs in f.startMs..f.endMs }
+            .mapNotNull { b -> b.steerDeg?.let { ManeuverSample(b.timeMs, 0.0, 0.0, null, it, b.steerTimeMs) } }
+        val reversals = steering(steerPts).first
+        trace("fit ${f.kind} at ${f.startMs}: %.1f m in %.1f s, t %.1f, rms %.2f°/s, road change %.2f°/s vs peak %.2f°/s, %.0f km/h, signal %s".format(
+            f.sizeM, f.durationS, f.t, f.rmsDps, f.roadChangeDps, f.peakYawDps, speed, if (signaled) "yes" else if (wrong) "wrong side" else "no"))
+        // Entering or leaving a bend leaves an S-shaped residue too, but the road's own turn rate
+        // then changes across the window. On the Dec 2 drives signaled lane changes had a road
+        // change under ~1× the maneuver's peak yaw rate; most unsignaled look-alikes were 1.5–5×.
+        val bendLike = abs(f.roadChangeDps) > ROAD_CHANGE_RATIO * f.peakYawDps
+        if (bendLike && !signaled) { trace("bend-like candidate at ${f.startMs} not reported"); return }
+        val type = when (f.kind) {
+            LaneChangeFitter.Kind.ABORT -> ManeuverType.ABORTED_LANE_CHANGE
+            LaneChangeFitter.Kind.CURVE -> return
+            LaneChangeFitter.Kind.LANE -> when {
+                f.durationS <= QUICK_FIT_S || f.peakLatG > QUICK_G -> ManeuverType.QUICK_LANE_CHANGE
+                signaled -> ManeuverType.LANE_CHANGE_SMOOTH
+                // Unsignaled needs a cleaner fit: a bend can leave a weak S-shaped residue.
+                abs(f.t) >= FIT_T_UNSIGNALED && speed >= UNSIGNALED_MIN_KMH -> ManeuverType.LANE_CHANGE_UNSIGNALED
+                else -> { trace("weak unsignaled candidate at ${f.startMs} not reported"); return }
+            }
+        }
+        if (type == ManeuverType.QUICK_LANE_CHANGE && !signaled && abs(f.t) < FIT_T_UNSIGNALED) {
+            trace("weak quick candidate at ${f.startMs} not reported"); return
+        }
+        add(
+            ManeuverEvent(
+                type, side, f.startMs, f.endMs, speed,
+                netOffsetM = if (f.kind == LaneChangeFitter.Kind.LANE) f.sizeM else 0.0,
+                peakOffsetM = f.sizeM, peakHeadingDeg = f.peakHeadingDeg, peakLatG = f.peakLatG,
+                peakJerkGps = 0.0, signaled = signaled, wrongSignal = wrong, steerReversals = reversals,
+                fitT = f.t,
+            ),
+        )
     }
 
     /** Heading-error lobes: stretches of |ψ| > 0.5° that alternate in sign. */
@@ -369,6 +434,7 @@ class ManeuverDetector(
 
     /** End of a drive: report everything still waiting (busy-wheel phase may be cut short). */
     fun finish() {
+        cluster?.let { decide(it) }; cluster = null
         val end = hist.lastOrNull()?.s?.timeMs ?: return
         candidates.toList().also { candidates.clear() }.forEach { (a, b) -> classify(a, b) }
         flush(Long.MAX_VALUE / 4, end)
@@ -414,6 +480,17 @@ class ManeuverDetector(
         const val MIN_KMH = 50.0
         const val DRIFT_MIN_KMH = 60.0
         const val RAMP_DEG = 8.0
+        const val FIT_LANE_MIN_M = 1.5
+        const val FIT_LANE_MAX_M = 6.0
+        const val FIT_T_MIN = 6.0
+        const val FIT_T_UNSIGNALED = 10.0
+        const val FIT_T_ABORT = 8.0
+        const val FIT_GAP_MS = 4_000L
+        const val QUICK_FIT_S = 3.0
+        const val ROAD_CHANGE_RATIO = 0.8
+        /** Two-lane roads start around here; below it an S-bend is far likelier than a lane change. */
+        const val UNSIGNALED_MIN_KMH = 70.0
+        const val END_HEADING_DEG = 1.5
         const val ROAD_CHANGE_DPS = 0.4
         const val LANE_MIN_M = 2.2
         const val LANE_MAX_M = 5.0

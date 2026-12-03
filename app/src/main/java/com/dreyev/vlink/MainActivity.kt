@@ -99,8 +99,17 @@ class MainActivity : ComponentActivity() {
                         isAppearanceLightNavigationBars = !dark
                     }
                 }
-                LaunchedEffect(settings.keepScreenOn) {
-                    if (settings.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                // Keep the screen on only while the car is READY (engine running): once it is switched
+                // off, the phone dims and locks on its own timeout again.
+                val carOn by androidx.compose.runtime.produceState(false) {
+                    while (true) {
+                        val e = app.store.state.value.engine
+                        value = e != null && e.value == com.dreyev.vlink.obd.EngineState.ON && System.currentTimeMillis() - e.timeMs < 10_000
+                        kotlinx.coroutines.delay(2_000)
+                    }
+                }
+                LaunchedEffect(settings.keepScreenOn, carOn) {
+                    if (settings.keepScreenOn && carOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
                 Box(Modifier.fillMaxSize().background(C.bg).safeDrawingPadding()) { Dashboard(app) }

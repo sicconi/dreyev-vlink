@@ -117,7 +117,7 @@ class ManeuverLogger(
                     )
                     d.w.newLine()
                     if (mark) {
-                        val row = MutableList(22) { "" }
+                        val row = MutableList(23) { "" }
                         row[0] = now.toString(); row[1] = "MARK"; row[18] = f(gps?.lat, 6); row[19] = f(gps?.lon, 6)
                         d.ev.write(row.joinToString(",")); d.ev.newLine(); d.ev.flush()
                         AppLog.event("maneuver: passenger mark")
@@ -144,7 +144,7 @@ class ManeuverLogger(
         val ev = events.bufferedWriter()
         ev.write(
             "time_ms,type,side,start_ms,end_ms,duration_s,speed_kmh,net_offset_m,peak_offset_m,peak_heading_deg,peak_lat_g," +
-                "peak_jerk_gps,signaled,wrong_signal,creep_m,creep_steer_dps,steer_reversals,busy_after_ratio,lat,lon,mismatch_pct,merged\n",
+                "peak_jerk_gps,signaled,wrong_signal,creep_m,creep_steer_dps,steer_reversals,busy_after_ratio,lat,lon,mismatch_pct,merged,fit_t\n",
         )
         lateinit var drive: Drive
         val detector = ManeuverDetector { e -> write(drive, e) }
@@ -165,7 +165,7 @@ class ManeuverLogger(
                 System.currentTimeMillis().toString(), e.type.name, e.sideName, e.startMs.toString(), e.endMs.toString(), f(e.durationS, 1),
                 f(e.speedKmh, 0), f(e.netOffsetM), f(e.peakOffsetM), f(e.peakHeadingDeg, 1), f(e.peakLatG, 3), f(e.peakJerkGps),
                 if (e.signaled) "1" else "0", if (e.wrongSignal) "1" else "0", f(e.creepM), f(e.creepSteerRateDps, 1), e.steerReversals.toString(),
-                f(e.busyAfterRatio), f(where?.first, 6), f(where?.second, 6), f(e.mismatchPct, 0), e.merged.toString(),
+                f(e.busyAfterRatio), f(where?.first, 6), f(where?.second, 6), f(e.mismatchPct, 0), e.merged.toString(), f(e.fitT, 1),
             ).joinToString(","),
         )
         d.ev.newLine(); d.ev.flush()

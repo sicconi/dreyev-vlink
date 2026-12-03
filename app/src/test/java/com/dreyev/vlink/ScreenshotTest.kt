@@ -199,7 +199,7 @@ class ScreenshotTest {
             VLinkTheme {
                 Box(Modifier.fillMaxSize().background(C.bg)) {
                     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(minOf(1.5f, 1240 / 900f, 600 / 412f), 1f)) {
-                        com.dreyev.vlink.ui.LandscapeDashboard(s, UnitPrefs(), tab, {}, TestStates.trail, System.currentTimeMillis(), false, {}, {}, {}, {}, null)
+                        com.dreyev.vlink.ui.LandscapeDashboard(s, UnitPrefs(), tab, {}, TestStates.trail, System.currentTimeMillis(), false, {}, {}, {}, {}, {}, headerEnd = 64.dp)
                     }
                 }
             }

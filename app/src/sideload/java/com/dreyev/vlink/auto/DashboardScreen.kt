@@ -42,7 +42,9 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
     private var dpi = 160
     private val mapPresenter = CarMapPresenter(carContext)
     /** Main path: the phone's own landscape screens drawn on the car surface. */
-    private val dash = CarComposePresenter(carContext, app)
+    private val dash = CarComposePresenter(carContext, app).also {
+        it.onSettings = { screenManager.push(CarSettingsScreen(carContext, app)) }
+    }
     private var dashFailed = false
     private var mapFailed = false
     private var tick = 0

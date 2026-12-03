@@ -198,7 +198,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Keep screen on", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("While the dashboard is open", color = C.textFaint, fontSize = 11.sp)
+                        Text("While the dashboard is open and the car is READY", color = C.textFaint, fontSize = 11.sp)
                     }
                     Switch(settings.keepScreenOn, { v -> scope.launch { app.settingsRepo.setKeepScreenOn(v) } },
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))

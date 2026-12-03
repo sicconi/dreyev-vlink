@@ -65,6 +65,8 @@ class CarComposePresenter(private val context: Context, private val app: VLinkAp
 
     /** The page on screen; the action strip and taps on the header tabs both change it. */
     var tab by mutableStateOf(Tab.DRIVE)
+    /** Gear button in the header, next to the page tabs (opens the car settings screen). */
+    var onSettings: (() -> Unit)? = null
 
     val isShowing get() = presentation?.isShowing == true
 
@@ -142,7 +144,7 @@ class CarComposePresenter(private val context: Context, private val app: VLinkAp
                         LandscapeDashboard(
                             s, settings.units, tab, { tab = it }, trail, now,
                             settings.mapSatellite, { v -> scope.launch { app.settingsRepo.setMapSatellite(v) } }, { app.location.clearTrail() },
-                            { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, null,
+                            { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, onSettings,
                             Modifier.padding(bottom = 4.dp),
                             headerEnd = 64.dp,
                         )

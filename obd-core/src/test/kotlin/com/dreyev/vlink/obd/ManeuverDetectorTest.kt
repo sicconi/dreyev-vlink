@@ -22,7 +22,7 @@ class ManeuverDetectorTest {
         road: (Double) -> Double = { 0.0 },
         left: (Double) -> Boolean = { false },
         right: (Double) -> Boolean = { false },
-        noise: Double = 0.0,
+        noise: Double = 0.15,
         bias: Double = 0.0,
         phoneMovingAt: (Double) -> Boolean = { false },
     ): List<ManeuverEvent> {
