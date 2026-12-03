@@ -197,6 +197,8 @@ class ManeuverLogger(
         AppLog.event("maneuver log closed ($why): $n events" + d.detector.events.groupingBy { it.type.name }.eachCount().let { if (it.isEmpty()) "" else " $it" })
         Downloads.save(context, d.samples)
         Downloads.save(context, d.events)
+        // The app log has every detection and skip reason; put today's copy next to the drive files.
+        AppLog.latest(context)?.let { Downloads.save(context, it, "text/plain") }
     }
 
     companion object {
