@@ -19,6 +19,10 @@ class SimulatedElm327(
     private val electric: Boolean = false,
     /** Tests: the car stays switched off (no ECU answers) until this clock time. */
     private val carOnAt: Long = 0L,
+    /** Tests: until this time only the gateway answers, listing PID 01 alone (car still waking). */
+    private val wakingUntil: Long = 0L,
+    /** Tests: from this time no ECU answers any more, though the adapter still does. */
+    private val carSilentAt: Long = Long.MAX_VALUE,
 ) : ObdTransport() {
     override val name = "VLink simulator"
     override val kind = "Simulator"
@@ -81,6 +85,8 @@ class SimulatedElm327(
             }
         }
         if (clock() < carOnAt) return "UNABLE TO CONNECT"
+        if (clock() >= carSilentAt) return "NO DATA"
+        if (clock() < wakingUntil) return if (header == "7DF" && cmd == "0100") "410080000000" else "NO DATA"
         val mode = cmd.take(2)
         val pid = cmd.drop(2)
         if (header == "7DF" && mode == "01") {

@@ -62,10 +62,12 @@ class ObdPoller(
         supported = discoverSupported()
         // Adapter plugged in but the car is off (or still asleep): nothing answers yet. Deciding
         // now would lock in "combustion, no profile" for the whole session, so wait for the car.
+        // A car that is still waking up (door opened, not READY yet) can answer with PID 01 alone:
+        // that is not the car's real list, and locking it in left the session connected with no data.
         var protocolName = info.protocol
-        if (supported.isEmpty()) {
-            log("car not answering yet (switched off?), waiting for it")
-            while (supported.isEmpty() && currentCoroutineContext().isActive) {
+        if (!carAwake(supported)) {
+            log(if (supported.isEmpty()) "car not answering yet (switched off?), waiting for it" else "car still waking up (only PID 01 listed), waiting for it")
+            while (!carAwake(supported) && currentCoroutineContext().isActive) {
                 store.updateLink { it.copy(state = LinkState.CONNECTING, message = "Adapter ready · waiting for the car to switch on") }
                 elm.voltage()?.let { v -> store.update { it.copy(batteryV = Reading(v, Source.OBD, "ATRV", clock())) } }
                 delay(CAR_WAIT_MS)
@@ -92,8 +94,16 @@ class ObdPoller(
 
         val items = buildSchedule()
         rateWindowStart = clock()
+        var lastCarReply = clock()
         while (currentCoroutineContext().isActive) {
             val now = clock()
+            // The Bluetooth link can stay up while the car stops answering (it went to sleep, or the
+            // adapter lost the bus). Showing "connected" with no data helps no one: start over, the
+            // same as tapping Connect again. If the car is really off, the new session waits for it.
+            if (now - lastCarReply > SILENT_MS) {
+                log("no reply from the car for ${(now - lastCarReply) / 1000} s, reconnecting")
+                throw CarSilentException()
+            }
             // Highway focus: above 50 km/h (off again below 45) the slow items wait three times
             // longer, so steering and turn signals are read more often for the maneuver detector.
             val speed = store.state.value.speedKmh?.takeIf { now - it.timeMs < 3_000 }?.value
@@ -117,7 +127,10 @@ class ObdPoller(
             queryCount++
             due.runs++
             when (r) {
-                is ObdResult.Data -> { due.misses = 0; due.intervalMs = due.baseInterval }
+                is ObdResult.Data -> {
+                    due.misses = 0; due.intervalMs = due.baseInterval
+                    if (due.key != "ATRV") lastCarReply = clock()   // the adapter's own voltage is not the car
+                }
                 else -> {
                     due.misses++
                     // After 3 misses, treat as unsupported but re-check every 30 s.
@@ -405,5 +418,13 @@ class ObdPoller(
         )
         /** How often to look again for a car that is switched off. */
         var CAR_WAIT_MS = 4_000L
+        /** No reply from any car module for this long while connected: reconnect. */
+        var SILENT_MS = 15_000L
+
+        /** A real reply lists more than PID 01 (every car supports 0C or 0D and the like). */
+        fun carAwake(supported: Set<Int>) = supported.any { it != 0x01 }
     }
 }
+
+/** The car stopped answering while the adapter link stayed up. */
+class CarSilentException : Exception("No reply from the car")
