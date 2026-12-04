@@ -50,7 +50,7 @@ class ManeuverLogger(
     val marks: StateFlow<Int> = _marks
 
     /** An event of the current (or last) drive, and whether the driver objected to it. */
-    data class Reviewed(val id: Long, val event: ManeuverEvent, val objected: Boolean = false)
+    data class Reviewed(val id: Long, val event: ManeuverEvent, val objected: Boolean = false, val lat: Double? = null, val lon: Double? = null)
     private val _review = MutableStateFlow<List<Reviewed>>(emptyList())
     /** Events of the current drive, or of the last one until the next drive starts. */
     val review: StateFlow<List<Reviewed>> = _review
@@ -234,7 +234,10 @@ class ManeuverLogger(
 
     private fun write(d: Drive, e: ManeuverEvent) {
         _lastEvent.value = e
-        _review.value = _review.value + Reviewed(e.startMs, e)
+        recordFix()
+        // Pinned where the maneuver was halfway through.
+        val mid = gpsAt((e.startMs + e.endMs) / 2)
+        _review.value = _review.value + Reviewed(e.startMs, e, lat = mid?.first, lon = mid?.second)
         _live.value = e
         liveJob?.cancel()
         liveJob = scope.launch { kotlinx.coroutines.delay(CHIP_MS); if (_live.value === e) _live.value = null }
@@ -256,7 +259,7 @@ class ManeuverLogger(
         )
     }
 
-    // Recent GPS fixes, so an event (reported ~20 s late) is placed where it started.
+    // Recent GPS fixes, so an event (reported a few seconds late) is placed where it happened.
     private val fixes = ArrayDeque<Triple<Long, Double, Double>>()
     private fun recordFix() {
         val s = store.state.value.gps ?: return

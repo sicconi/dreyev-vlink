@@ -10,6 +10,7 @@ import kotlin.test.Test
 class ManeuverReplayTest {
     @Test fun replay() {
         val paths = System.getenv("MANEUVER_CSV")?.split(",")?.filter { it.isNotBlank() } ?: return
+        System.getenv("FIT_AFTER_BINS")?.toIntOrNull()?.let { LaneChangeFitter.AFTER_BINS = it }
         for (path in paths) {
             println("=== ${File(path).name}")
             val d = ManeuverDetector().apply { trace = { if (System.getenv("MANEUVER_TRACE") != null) println("  . $it") } }

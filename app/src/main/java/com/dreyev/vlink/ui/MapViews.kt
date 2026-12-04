@@ -35,6 +35,7 @@ import com.dreyev.vlink.obd.UnitPrefs
 import com.dreyev.vlink.obd.VehicleState
 import com.dreyev.vlink.sensors.PhoneLocation
 import com.google.android.gms.maps.CameraUpdateFactory
+import androidx.compose.ui.graphics.toArgb
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.MapStyleOptions
@@ -69,6 +70,9 @@ fun mapsAvailable(): Boolean = BuildConfig.HAS_MAPS_KEY && !MapsSwitch.offline &
  * moving); otherwise the user can pan and zoom freely. Falls back to the offline trail drawing
  * when no Maps key is built in.
  */
+/** A detected maneuver shown on the map: colored like its chip; tap it for type and time. */
+data class MapPin(val id: Long, val lat: Double, val lon: Double, val color: androidx.compose.ui.graphics.Color, val title: String, val snippet: String)
+
 @Composable
 fun TraceMap(
     trail: List<Pair<Double, Double>>,
@@ -81,6 +85,7 @@ fun TraceMap(
     satellite: Boolean = false,
     camera: CameraPositionState? = null,
     onUserMove: () -> Unit = {},
+    pins: List<MapPin> = emptyList(),
 ) {
     if (!mapsAvailable()) {
         Box(modifier.background(C.cardInner)) {
@@ -132,6 +137,14 @@ fun TraceMap(
         if (trail.size >= 2) {
             Polyline(points = trail.map { LatLng(it.first, it.second) }, color = C.obd, width = 10f)
         }
+        for (p in pins) {
+            val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(p.color.toArgb(), it) }
+            com.google.maps.android.compose.Marker(
+                state = com.google.maps.android.compose.rememberMarkerState(key = p.id.toString(), position = LatLng(p.lat, p.lon)),
+                title = p.title, snippet = p.snippet,
+                icon = com.google.android.gms.maps.model.BitmapDescriptorFactory.defaultMarker(hsv[0]),
+            )
+        }
         if (last != null) {
             Circle(center = last, radius = 6.0, fillColor = C.obd, strokeColor = C.card, strokeWidth = 4f)
         }
@@ -162,7 +175,9 @@ fun TraceMap(
 @Composable
 fun MapScreen(
     s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>,
-    satelliteSetting: Boolean? = null, onSatelliteChange: (Boolean) -> Unit = {}, onClear: () -> Unit,
+    satelliteSetting: Boolean? = null, onSatelliteChange: (Boolean) -> Unit = {},
+    pins: List<MapPin> = emptyList(),
+    onClear: () -> Unit,
 ) {
     var follow by rememberSaveable { mutableStateOf(true) }
     // Saved in settings when the caller provides it (the app does), so it survives tabs and restarts.
@@ -176,7 +191,7 @@ fun MapScreen(
     Box(Modifier.fillMaxSize()) {
         TraceMap(
             trail, if (moving) s.gps?.value?.headingDeg else null, Modifier.fillMaxSize(), follow = follow, zoom = 16.5f, noticeTop = 84.dp,
-            satellite = satellite, camera = camera, onUserMove = { follow = false },
+            satellite = satellite, camera = camera, onUserMove = { follow = false }, pins = pins,
         )
         if (live) {
             // Top right: map / satellite. Right side: zoom in, zoom out.

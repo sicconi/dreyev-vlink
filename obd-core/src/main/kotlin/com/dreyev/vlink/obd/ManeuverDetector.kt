@@ -121,12 +121,18 @@ class ManeuverDetector(
 
     private val fitter = LaneChangeFitter().apply { onFit = ::onFit }
     private var cluster: LaneChangeFitter.Fit? = null
+    private var decidedEnd = Long.MIN_VALUE
     private val signalLog = ArrayDeque<Triple<Long, Boolean, Boolean>>()
+    private var realNow = 0L
 
     fun add(s: ManeuverSample) {
         if (s.turnLeft || s.turnRight) signalLog.addLast(Triple(s.timeMs, s.turnLeft, s.turnRight))
         while (signalLog.isNotEmpty() && s.timeMs - signalLog.first().first > 60_000) signalLog.removeFirst()
         fitter.add(s)
+        // Lane changes come from the fitter in real time: report them now, not when the
+        // smoothed pipeline below (which runs HALF_WINDOW_MS behind) catches up.
+        realNow = s.timeMs
+        flush(lastT)
         raw.addLast(s)
         while (raw.isNotEmpty() && s.timeMs - raw.first().timeMs > 2 * HALF_WINDOW_MS + 1_000) raw.removeFirst()
         // Process the sample that now has HALF_WINDOW_MS of future behind it.
@@ -343,20 +349,29 @@ class ManeuverDetector(
             LaneChangeFitter.Kind.CURVE -> false
         }
         val c = cluster
-        if (c != null && f.startMs > c.endMs + FIT_GAP_MS) { decide(c); cluster = null }
+        // Decide as soon as the road after the best fit has been seen (plus a short hold for a
+        // stronger overlapping fit), rather than waiting for the next unrelated window.
+        val now = fitter.bins.lastOrNull()?.timeMs ?: f.endMs
+        if (c != null && (f.startMs > c.endMs + FIT_GAP_MS || now > c.endMs + LaneChangeFitter.AFTER_BINS * LaneChangeFitter.BIN_MS + DECIDE_HOLD_MS)) {
+            if (decide(c)) decidedEnd = c.endMs
+            cluster = null
+        }
         if (!strongEnough) return
+        // A longer window over the maneuver just reported is the same maneuver, not a new one.
+        if (cluster == null && f.startMs < decidedEnd) return
         val cur = cluster
         if (cur == null || abs(f.t) > abs(cur.t)) cluster = f
     }
 
-    private fun decide(f: LaneChangeFitter.Fit) {
+    /** Returns true when the fit became an event. */
+    private fun decide(f: LaneChangeFitter.Fit): Boolean {
         val side = if (f.sizeM > 0) 1 else -1
         val win = signalLog.filter { it.first in (f.startMs - SIGNAL_BEFORE_MS)..f.endMs }
         val left = win.any { it.second }; val right = win.any { it.third }
         val signaled = if (side > 0) left else right
         val wrong = (if (side > 0) right else left) && !signaled
         val speed = f.speedMs * 3.6
-        if (speed < MIN_KMH) return
+        if (speed < MIN_KMH) return false
         val steerPts = fitter.bins.filter { it.timeMs in f.startMs..f.endMs }
             .mapNotNull { b -> b.steerDeg?.let { ManeuverSample(b.timeMs, 0.0, 0.0, null, it, b.steerTimeMs) } }
         val reversals = steering(steerPts).first
@@ -366,21 +381,21 @@ class ManeuverDetector(
         // then changes across the window. On the Dec 2 drives signaled lane changes had a road
         // change under ~1× the maneuver's peak yaw rate; most unsignaled look-alikes were 1.5–5×.
         val bendLike = abs(f.roadChangeDps) > ROAD_CHANGE_RATIO * f.peakYawDps
-        if (bendLike && !signaled) { trace("bend-like candidate at ${f.startMs} not reported"); return }
+        if (bendLike && !signaled) { trace("bend-like candidate at ${f.startMs} not reported"); return false }
         val type = when (f.kind) {
             LaneChangeFitter.Kind.ABORT -> ManeuverType.ABORTED_LANE_CHANGE
-            LaneChangeFitter.Kind.CURVE -> return
+            LaneChangeFitter.Kind.CURVE -> return false
             LaneChangeFitter.Kind.LANE -> when {
                 f.durationS <= QUICK_FIT_S || f.peakLatG > QUICK_G -> ManeuverType.QUICK_LANE_CHANGE
                 signaled -> ManeuverType.LANE_CHANGE_SMOOTH
                 // Unsignaled needs a cleaner fit: a bend can leave a weak S-shaped residue.
                 abs(f.t) >= tuning.unsignaledT && speed >= UNSIGNALED_MIN_KMH -> ManeuverType.LANE_CHANGE_UNSIGNALED
-                else -> { trace("weak unsignaled candidate at ${f.startMs} not reported"); return }
+                else -> { trace("weak unsignaled candidate at ${f.startMs} not reported"); return false }
             }
         }
-        if (type == ManeuverType.LANE_CHANGE_SMOOTH && abs(f.t) < tuning.laneT) return
+        if (type == ManeuverType.LANE_CHANGE_SMOOTH && abs(f.t) < tuning.laneT) return false
         if (type == ManeuverType.QUICK_LANE_CHANGE && abs(f.t) < (if (signaled) tuning.laneT else tuning.quickT)) {
-            trace("weak quick candidate at ${f.startMs} not reported"); return
+            trace("weak quick candidate at ${f.startMs} not reported"); return false
         }
         add(
             ManeuverEvent(
@@ -391,6 +406,7 @@ class ManeuverDetector(
                 fitT = f.t,
             ),
         )
+        return true
     }
 
     /** Heading-error lobes: stretches of |ψ| > 0.5° that alternate in sign. */
@@ -440,16 +456,24 @@ class ManeuverDetector(
         cluster?.let { decide(it) }; cluster = null
         val end = hist.lastOrNull()?.s?.timeMs ?: return
         candidates.toList().also { candidates.clear() }.forEach { (a, b) -> classify(a, b) }
+        realNow = Long.MAX_VALUE / 4
         flush(Long.MAX_VALUE / 4, end)
     }
 
     /** Report events once 15 s have passed after them; candidates within 8 s count as one. */
     private fun flush(now: Long, @Suppress("UNUSED_PARAMETER") histEnd: Long = now) {
         pending.sortBy { it.startMs }
-        // Drift waits 15 s for the busy-wheel phase; the rest are reported right away (live chip).
-        while (pending.isNotEmpty() && now - pending.first().endMs >= (if (pending.first().type == ManeuverType.DRIFT_CORRECTED) SETTLE_MS else 0L)) {
-            val group = mutableListOf(pending.removeAt(0))
-            while (pending.isNotEmpty() && pending.first().startMs - group.last().endMs < MERGE_MS) group += pending.removeAt(0)
+        // Drift waits 15 s (on the delayed pipeline's clock, [now]) for the busy-wheel phase;
+        // the rest are reported as soon as they are found (live chip).
+        fun ready(e: ManeuverEvent) = if (e.type == ManeuverType.DRIFT_CORRECTED) now - e.endMs >= SETTLE_MS else realNow >= e.endMs
+        while (true) {
+            val first = pending.firstOrNull(::ready) ?: break
+            pending.remove(first)
+            val group = mutableListOf(first)
+            while (true) {
+                val next = pending.firstOrNull { ready(it) && it.startMs >= first.startMs && it.startMs - group.last().endMs < MERGE_MS } ?: break
+                pending.remove(next); group += next
+            }
             val best = group.maxWith(compareBy<ManeuverEvent> { it.type.severity }.thenBy { it.peakLatG })
             if (best.startMs - lastEmittedEnd < MERGE_MS && best.type.severity <= 1) continue
             val after = hist.filter { it.s.timeMs in best.endMs..(best.endMs + SETTLE_MS) }.map { it.s }
@@ -490,6 +514,8 @@ class ManeuverDetector(
         const val FIT_T_UNSIGNALED = 10.0
         const val FIT_T_ABORT = 8.0
         const val FIT_GAP_MS = 4_000L
+        /** Wait this long after a fit's window closes for a stronger overlapping one. */
+        const val DECIDE_HOLD_MS = 600L
         const val QUICK_FIT_S = 3.0
         const val ROAD_CHANGE_RATIO = 0.8
         /** Two-lane roads start around here; below it an S-bend is far likelier than a lane change. */

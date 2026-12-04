@@ -1,5 +1,6 @@
 package com.dreyev.vlink.auto
 
+import androidx.compose.ui.graphics.toArgb
 import android.app.Presentation
 import android.content.Context
 import android.graphics.Canvas
@@ -47,6 +48,7 @@ class CarMapPresenter(private val context: Context) {
     private var map: GoogleMap? = null
     private var trace: Polyline? = null
     private var dot: Circle? = null
+    private val markers = HashMap<Long, com.google.android.gms.maps.model.Marker>()
     private var hud: HudView? = null
     private var lastCount = -1
 
@@ -95,9 +97,19 @@ class CarMapPresenter(private val context: Context) {
     }
 
     /** Push the latest position and trace (call ~1×/s). */
-    fun update(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>) {
+    fun update(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>, pins: List<com.dreyev.vlink.ui.MapPin> = emptyList()) {
         hud?.let { it.state = s; it.units = u; it.invalidate() }
         val gm = map ?: return
+        // This drive's maneuvers, colored like their chips.
+        val ids = pins.map { it.id }.toSet()
+        markers.keys.filter { it !in ids }.forEach { markers.remove(it)?.remove() }
+        for (p in pins) if (p.id !in markers) {
+            val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(p.color.toArgb(), it) }
+            gm.addMarker(
+                com.google.android.gms.maps.model.MarkerOptions().position(LatLng(p.lat, p.lon)).title(p.title).snippet(p.snippet)
+                    .icon(com.google.android.gms.maps.model.BitmapDescriptorFactory.defaultMarker(hsv[0])),
+            )?.let { markers[p.id] = it }
+        }
         val last = trail.lastOrNull()?.let { LatLng(it.first, it.second) } ?: return
         if (trail.size != lastCount) {
             lastCount = trail.size
@@ -117,6 +129,7 @@ class CarMapPresenter(private val context: Context) {
         try { presentation?.dismiss() } catch (_: Exception) {}
         display?.release()
         presentation = null; display = null; mapView = null; map = null; trace = null; dot = null; hud = null
+        markers.clear()
     }
 
     /** Speed / power chips over the map, inside the visible area. */

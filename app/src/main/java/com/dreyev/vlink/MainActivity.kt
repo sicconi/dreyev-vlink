@@ -151,6 +151,7 @@ private fun Dashboard(app: VLinkApp) {
             { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, { showSettings = true },
             maneuverLog = ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection),
             liveEvent = live,
+            mapPins = com.dreyev.vlink.ui.maneuverPins(review, u),
         )
     } else {
         Column(Modifier.fillMaxSize()) {
@@ -166,8 +167,9 @@ private fun Dashboard(app: VLinkApp) {
                 Tab.MAP -> ScreenHeader("Map", s.gps?.value?.let { "GPS ±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "Waiting for GPS fix", dot, { showSettings = true }) { EnginePill(s) }
             }
             val livePortrait by app.maneuvers.live.collectAsState()
+            val reviewPortrait by app.maneuvers.review.collectAsState()
             Box(Modifier.fillMaxWidth().weight(1f)) {
-            if (tab == Tab.MAP) Box(Modifier.fillMaxSize()) { MapScreen(s, u, trail, settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }) { app.location.clearTrail() } }
+            if (tab == Tab.MAP) Box(Modifier.fillMaxSize()) { MapScreen(s, u, trail, settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }, com.dreyev.vlink.ui.maneuverPins(reviewPortrait, u)) { app.location.clearTrail() } }
             else FitToHeight(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
                     when (tab) {

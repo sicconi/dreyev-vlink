@@ -79,7 +79,7 @@ class LaneChangeFitter {
             val durations = if (kind == Kind.LANE) LANE_T else ABORT_T
             for (T in durations) {
                 val nT = (T * 1000 / BIN_MS).toInt()
-                val s = last - MARGIN_BINS - nT + 1          // first bin of the maneuver
+                val s = last - AFTER_BINS - nT + 1           // first bin of the maneuver
                 val a = s - MARGIN_BINS
                 if (a < 0) continue
                 val f = fit(kind, a, s, nT, last, T) ?: continue
@@ -132,7 +132,10 @@ class LaneChangeFitter {
 
     companion object {
         const val BIN_MS = 200L
-        const val MARGIN_BINS = 15                       // 3 s of road on each side
+        const val MARGIN_BINS = 15                       // 3 s of road before the maneuver
+        /** Road after the maneuver before it is fitted: shorter, so the driver hears about it sooner. */
+        /** 1.6 s: on the Dec 2 drives it kept every confirmed event; 1 s started adding false unsignaled ones. */
+        var AFTER_BINS = 8
         val LANE_T = doubleArrayOf(2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0)
         val ABORT_T = doubleArrayOf(2.0, 2.5, 3.0, 4.0)
         val CURVE_T = doubleArrayOf(2.0, 4.0, 6.0, 8.0)

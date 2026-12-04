@@ -116,7 +116,7 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
             if (!mapPresenter.isShowing && !mapPresenter.show(sf, width, height, dpi, area)) mapFailed = true
             if (!mapFailed) {
                 // The map animates itself; feeding it once a second is enough.
-                if (tick++ % 10 == 0) mapPresenter.update(app.store.state.value, app.settings.value.units, trailNow)
+                if (tick++ % 10 == 0) mapPresenter.update(app.store.state.value, app.settings.value.units, trailNow, com.dreyev.vlink.ui.maneuverPins(app.maneuvers.review.value, app.settings.value.units))
                 return
             }
         } else if (mapPresenter.isShowing) {

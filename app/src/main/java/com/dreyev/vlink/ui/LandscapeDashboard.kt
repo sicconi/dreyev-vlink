@@ -42,6 +42,8 @@ fun LandscapeDashboard(
     maneuverLog: ManeuverLogState? = null,
     /** Lane change / correction just detected: shown as a chip over the Drive and Dynamics pages. */
     liveEvent: com.dreyev.vlink.obd.ManeuverEvent? = null,
+    /** This drive's events, pinned on the map. */
+    mapPins: List<MapPin> = emptyList(),
 ) {
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -55,7 +57,7 @@ fun LandscapeDashboard(
             if (headerEnd > 0.dp) Spacer(Modifier.width(headerEnd))
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            if (tab == Tab.MAP) MapScreen(s, u, trail, mapSatellite, onMapSatellite, onClearTrail)
+            if (tab == Tab.MAP) MapScreen(s, u, trail, mapSatellite, onMapSatellite, mapPins, onClearTrail)
             else FitToHeight(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
                     when (tab) {

@@ -26,8 +26,10 @@ class ManeuverDetectorTest {
         bias: Double = 0.0,
         phoneMovingAt: (Double) -> Boolean = { false },
         tuning: ManeuverTuning = ManeuverTuning(),
+        reportedAt: MutableList<Long>? = null,
     ): List<ManeuverEvent> {
-        val d = ManeuverDetector().apply { trace = { println(it) }; this.tuning = tuning }
+        var nowMs = 0L
+        val d = ManeuverDetector(onEvent = { reportedAt?.add(nowMs) }).apply { trace = { println(it) }; this.tuning = tuning }
         val phoneMoving = phoneMovingAt
         val dt = 0.05
         val rnd = java.util.Random(7)
@@ -39,6 +41,7 @@ class ManeuverDetectorTest {
             val yaw = (psi(t + 0.02) - psi(t - 0.02)) / 0.04 * 180 / PI + road(t) + bias + noise * rnd.nextGaussian()
             val lat = -v * yaw * PI / 180 / 9.81
             val ms = (t * 1000).toLong()
+            nowMs = ms
             // The car reports steering about every 0.3 s.
             if (ms - steerT >= 300) { steerT = ms; steer = -yaw * 1.5 }
             d.add(ManeuverSample(ms, yaw, lat, 100.0, steer, steerT, left(t), right(t), null, phoneMoving(t)))
@@ -148,5 +151,14 @@ class ManeuverDetectorTest {
         repeat(200) { tuning = tuning.accepted(ManeuverType.LANE_CHANGE_UNSIGNALED) }
         assertEquals(ManeuverTuning().unsignaledT, tuning.unsignaledT)
         assertEquals(tuning, ManeuverTuning.decode(tuning.encode()))
+    }
+
+    @Test fun laneChangeIsReportedWithinAFewSeconds() {
+        val at = mutableListOf<Long>()
+        val ev = drive(40.0, { ramp(it, 15.0, 5.0, 3.5) }, left = { it in 13.0..19.0 }, reportedAt = at)
+        assertEquals(1, ev.size, "$ev")
+        val lag = at.single() - ev[0].endMs
+        println("reported ${lag} ms after the lane change ended")
+        assertTrue(lag in 0..3_500, "lag $lag ms")
     }
 }

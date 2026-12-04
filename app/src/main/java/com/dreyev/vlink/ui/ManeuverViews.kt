@@ -120,3 +120,15 @@ fun ManeuverReviewDialog(
         },
     )
 }
+
+/** This drive's events (except ones marked "Not right") as map pins. */
+fun maneuverPins(items: List<com.dreyev.vlink.data.ManeuverLogger.Reviewed>, u: UnitPrefs): List<MapPin> {
+    val fmt = java.text.SimpleDateFormat("h:mm:ss a", java.util.Locale.US)
+    return items.filter { !it.objected && it.lat != null && it.lon != null }.map { r ->
+        val e = r.event
+        MapPin(
+            r.id, r.lat!!, r.lon!!, maneuverColor(e.type), maneuverShortName(e.type) + " · " + e.sideName,
+            fmt.format(java.util.Date(e.startMs)) + " · " + UnitPrefs.fmt(u.speed(e.speedKmh), 0) + " " + u.speedUnit,
+        )
+    }
+}
