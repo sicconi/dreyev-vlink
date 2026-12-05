@@ -44,6 +44,8 @@ fun LandscapeDashboard(
     liveEvent: com.dreyev.vlink.obd.ManeuverEvent? = null,
     /** This drive's events, pinned on the map. */
     mapPins: List<MapPin> = emptyList(),
+    /** Phone only: reject the event on the chip ("Not right"). Null on the car screen. */
+    onRejectLive: ((com.dreyev.vlink.obd.ManeuverEvent) -> Unit)? = null,
 ) {
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -69,7 +71,7 @@ fun LandscapeDashboard(
                 }
             }
             // Over every page, so the driver sees it whichever page is up.
-            liveEvent?.let { ManeuverChip(it, Modifier.align(Alignment.TopCenter).padding(top = 2.dp)) }
+            liveEvent?.let { ev -> ManeuverChip(ev, Modifier.align(Alignment.TopCenter).padding(top = 4.dp), onRejectLive?.let { r -> { r(ev) } }) }
         }
     }
 }

@@ -152,6 +152,7 @@ private fun Dashboard(app: VLinkApp) {
             maneuverLog = ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection),
             liveEvent = live,
             mapPins = com.dreyev.vlink.ui.maneuverPins(review, u),
+            onRejectLive = { app.maneuvers.rejectLive(it) },
         )
     } else {
         Column(Modifier.fillMaxSize()) {
@@ -186,7 +187,7 @@ private fun Dashboard(app: VLinkApp) {
                     }
                 }
             }
-            livePortrait?.let { com.dreyev.vlink.ui.ManeuverChip(it, Modifier.align(Alignment.TopCenter).padding(top = 2.dp)) }
+            livePortrait?.let { com.dreyev.vlink.ui.ManeuverChip(it, Modifier.align(Alignment.TopCenter).padding(top = 4.dp)) { app.maneuvers.rejectLive(it) } }
             }
             BottomTabs(Tab.entries, tab) { tab = it }
         }

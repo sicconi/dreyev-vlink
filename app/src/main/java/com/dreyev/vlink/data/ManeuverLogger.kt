@@ -68,6 +68,11 @@ class ManeuverLogger(
 
     /** Driver says this one is wrong: drop it from the score and make that kind of event stricter. */
     fun objectTo(id: Long) = setObjected(id, true)
+    /** "Not right" tapped on the live chip: object to that event and hide the chip. */
+    fun rejectLive(e: ManeuverEvent) {
+        setObjected(e.startMs, true)
+        if (_live.value === e) _live.value = null
+    }
     fun undoObjection(id: Long) = setObjected(id, false)
 
     private fun setObjected(id: Long, on: Boolean) {
@@ -290,6 +295,6 @@ class ManeuverLogger(
         const val START_KMH = 40.0
         const val SLOW_KMH = 15.0
         const val PHONE_MOVED_DPS = 25.0
-        const val CHIP_MS = 6_000L
+        const val CHIP_MS = 10_000L
     }
 }

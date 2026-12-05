@@ -2,6 +2,7 @@ package com.dreyev.vlink.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -50,17 +51,26 @@ fun maneuverShortName(t: ManeuverType): String = when (t) {
 
 /** Small pill shown for a few seconds after an event: arrow for the side, short name, color. */
 @Composable
-fun ManeuverChip(e: ManeuverEvent, modifier: Modifier = Modifier) {
+fun ManeuverChip(e: ManeuverEvent, modifier: Modifier = Modifier, onReject: (() -> Unit)? = null) {
+    // Large enough to read at a glance from the driver's seat; on the phone a tap on
+    // "Not right" rejects the detection without opening the review.
     val color = maneuverColor(e.type)
     val arrow = if (e.type == ManeuverType.ABORTED_LANE_CHANGE) "⇄" else if (e.side > 0) "←" else "→"
     Row(
-        modifier.clip(RoundedCornerShape(20.dp)).background(C.card).border(2.dp, color, RoundedCornerShape(20.dp))
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+        modifier.clip(RoundedCornerShape(30.dp)).background(C.card).border(3.dp, color, RoundedCornerShape(30.dp))
+            .padding(start = 22.dp, end = if (onReject != null) 8.dp else 22.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(arrow, color = color, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text(maneuverShortName(e.type), color = color, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(arrow, color = color, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        Text(maneuverShortName(e.type), color = color, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        if (onReject != null) Text(
+            "Not right",
+            Modifier.clip(RoundedCornerShape(22.dp)).background(C.redBg)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onReject)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            color = C.redSoft, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+        )
     }
 }
 

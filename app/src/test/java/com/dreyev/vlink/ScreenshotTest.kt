@@ -191,7 +191,7 @@ class ScreenshotTest {
     }
 
     /** Android Auto: the shared landscape dashboard on a 1240 × 600 @240 dpi car screen, scaled like the car presenter. */
-    private fun car(tab: Tab, live: com.dreyev.vlink.obd.ManeuverEvent? = null) {
+    private fun car(tab: Tab, live: com.dreyev.vlink.obd.ManeuverEvent? = null, reject: Boolean = false) {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(screenWidth = 1240, screenHeight = 600, xdpi = 240, ydpi = 240,
             density = com.android.resources.Density.HIGH, orientation = ScreenOrientation.LANDSCAPE))
         val s = TestStates.ev(TestStates.simulated())
@@ -199,7 +199,7 @@ class ScreenshotTest {
             VLinkTheme {
                 Box(Modifier.fillMaxSize().background(C.bg)) {
                     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(minOf(1.5f, 1240 / 900f, 600 / 412f), 1f)) {
-                        com.dreyev.vlink.ui.LandscapeDashboard(s, UnitPrefs(), tab, {}, TestStates.trail, System.currentTimeMillis(), false, {}, {}, {}, {}, {}, headerEnd = 64.dp, liveEvent = live)
+                        com.dreyev.vlink.ui.LandscapeDashboard(s, UnitPrefs(), tab, {}, TestStates.trail, System.currentTimeMillis(), false, {}, {}, {}, {}, {}, headerEnd = 64.dp, liveEvent = live, onRejectLive = if (reject) ({ _ -> }) else null)
                     }
                 }
             }
@@ -209,6 +209,12 @@ class ScreenshotTest {
     @Test fun carDriveManeuverChip() = car(
         Tab.DRIVE,
         com.dreyev.vlink.obd.ManeuverEvent(com.dreyev.vlink.obd.ManeuverType.LANE_CHANGE_UNSIGNALED, 1, 0, 5_000, 100.0, 3.2, 3.2, 2.0, 0.06, 0.0, false, false),
+    )
+    /** Phone landscape: the chip has a "Not right" button. */
+    @Test fun dynamicsManeuverChipReject() = car(
+        Tab.DYNAMICS,
+        com.dreyev.vlink.obd.ManeuverEvent(com.dreyev.vlink.obd.ManeuverType.QUICK_LANE_CHANGE, -1, 0, 2_000, 100.0, -3.2, -3.2, -3.0, 0.25, 0.0, false, false),
+        reject = true,
     )
     @Test fun carDynamics() = car(Tab.DYNAMICS)
     @Test fun carTires() = car(Tab.TIRES)
