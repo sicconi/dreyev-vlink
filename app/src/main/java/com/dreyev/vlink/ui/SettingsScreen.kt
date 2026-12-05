@@ -55,6 +55,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
     val scanning by app.scanner.scanning.collectAsState()
     val cal by app.motion.calStep.collectAsState()
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val u = settings.units
     var importMsg by remember { mutableStateOf<String?>(null) }
     val profiles = remember(importMsg) { app.profiles.all() }
@@ -104,7 +105,11 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                     ActionButton(if (scanning) "Stop BLE scan" else "Scan for BLE adapters", C.obd) {
                         if (scanning) app.scanner.stopBleScan() else app.scanner.startBleScan()
                     }
-                    ActionButton("Demo mode", C.phone) { app.startDemo(); onBack() }
+                }
+                // Demo mode without a car, as a gas car or as an EV (to check the EV layout at home).
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton("Demo: gas car", C.phone) { app.startDemo(electric = false); onBack() }
+                    ActionButton("Demo: EV", C.phone) { app.startDemo(electric = true); onBack() }
                 }
             }
 
@@ -193,20 +198,56 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Keep screen on", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("While the dashboard is open", color = C.textFaint, fontSize = 11.sp)
+                        Text("While the dashboard is open and the car is READY", color = C.textFaint, fontSize = 11.sp)
                     }
                     Switch(settings.keepScreenOn, { v -> scope.launch { app.settingsRepo.setKeepScreenOn(v) } },
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
                 }
             }
-            Text("Trip logs are saved to Android/data/com.dreyev.vlink/files/trips as CSV.", color = C.textFaint, fontSize = 11.sp, modifier = Modifier.padding(bottom = 24.dp))
+            DashCard(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Start when the phone starts", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Reconnects to your adapter in the background after a restart. Off by default.", color = C.textFaint, fontSize = 11.sp)
+                    }
+                    Switch(settings.startAtBoot, { v -> scope.launch { app.settingsRepo.setStartAtBoot(v) } },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
+            }
+
+            // ---- Adapter speed ----
+            DashCard(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Fast adapter mode", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "On connect, the app tests which speed-ups your adapter handles and uses only those. Turn off if readings look wrong. Applies at the next connect.",
+                            color = C.textFaint, fontSize = 11.sp,
+                        )
+                    }
+                    Switch(settings.fastAdapter, { v -> scope.launch { app.settingsRepo.setFastAdapter(v) } },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
+                state.link.adapterNote?.let { Text(it, color = C.textDim, fontSize = 11.sp) }
+            }
+
+            // ---- Close ----
+            DashCard(Modifier.fillMaxWidth()) {
+                SectionLabel("Close app")
+                Text("Disconnects from the adapter, stops GPS and the background service, and closes the app. Open it again any time.", color = C.textFaint, fontSize = 11.sp)
+                ActionButton("Close app", C.red) {
+                    app.shutdown()
+                    (context as? android.app.Activity)?.finishAndRemoveTask()
+                }
+            }
+            Text("Trip logs are saved to Downloads/dreyev-vlink as CSV.", color = C.textFaint, fontSize = 11.sp, modifier = Modifier.padding(bottom = 24.dp))
         }
     }
 }
 
 private fun previewRows(u: UnitPrefs) = listOf(
     "Speed" to "${u.fmtSpeed(75.6)} ${u.speedUnit}",
-    "Odometer" to "${u.fmtDistance(77591.9)} ${u.distanceUnit}",
+    "Odometer" to "${u.fmtOdometer(77591.9)} ${u.distanceUnit}",
     "Tire pressure" to "${u.fmtTire(242.7)} ${u.tirePressureUnit}",
     "Brake pressure" to "${UnitPrefs.fmt(u.brakePressure(40.0), 0)} ${u.brakePressureUnit}",
     "Acceleration" to "0.21 g · ${UnitPrefs.fmt(u.accelMs2(0.21 * 9.80665), 1)} ${u.accelUnit}",

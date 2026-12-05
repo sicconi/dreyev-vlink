@@ -17,6 +17,7 @@ import com.dreyev.vlink.obd.VehicleState
 import com.dreyev.vlink.obd.Vin
 import java.util.Locale
 import kotlin.math.abs
+import androidx.compose.ui.graphics.toArgb
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
@@ -33,7 +34,7 @@ class CarDashRenderer {
         val bg = 0xFF0B0E12.toInt(); val card = 0xFF141A21.toInt(); val inner = 0xFF10151B.toInt()
         val border = 0xFF222B35.toInt(); val track = 0xFF232C37.toInt(); val grid = 0xFF2A3440.toInt()
         val tick = 0xFF5B6876.toInt(); val wheel = 0xFF3A4552.toInt()
-        val text = 0xFFE8EDF2.toInt(); val dim = 0xFFB4BEC8.toInt(); val muted = 0xFF9AA6B2.toInt(); val faint = 0xFF8C99A6.toInt()
+        val text = 0xFFF4F7FA.toInt(); val dim = 0xFFDDE3E9.toInt(); val muted = 0xFFD0D7DE.toInt(); val faint = 0xFFB5BFC9.toInt()
         val obd = 0xFF4CC9F0.toInt(); val mfr = 0xFFF5A524.toInt(); val phone = 0xFFB7A6FF.toInt(); val est = 0xFFC9D1D9.toInt()
         val red = 0xFFFF6B4A.toInt(); val redSoft = 0xFFFF8A6E.toInt(); val redBg = 0xFF3A1A14.toInt()
         val green = 0xFF3DDC97.toInt(); val greenText = 0xFF5BE3A8.toInt(); val greenBg = 0xFF123A2B.toInt()
@@ -131,8 +132,32 @@ class CarDashRenderer {
 
         // bottom line
         text(c, "Outside " + u.fmtTemp(s.ambientC?.value), 40f, 540f, 18f, K.dim)
-        text(c, "Vertical " + (s.vertical()?.value?.let { UnitPrefs.fmt(it, 2) + " g" } ?: "N/A"), 260f, 540f, 18f, K.dim)
-        text(c, "Odometer " + (s.odometerKm?.value?.let { u.fmtDistance(it) + " " + u.distanceUnit } ?: "N/A"), 880f, 540f, 18f, K.dim)
+        if (s.isEv) text(c, "Battery " + com.dreyev.vlink.ui.batteryTempText(s, u), 260f, 540f, 18f, K.dim)
+        else text(c, "Vertical " + (s.vertical()?.value?.let { UnitPrefs.fmt(it, 2) + " g" } ?: "N/A"), 260f, 540f, 18f, K.dim)
+        efficiency(c, s, u, 505f, 540f)
+        text(c, "Odometer " + (s.odometerKm?.value?.let { u.fmtOdometer(it) + " " + u.distanceUnit } ?: "N/A"), 880f, 540f, 18f, K.dim)
+    }
+
+    /** "Now 3.4  Trip 3.1  Avg 3.6 mi/kWh", with Now colored like the phone's efficiency bar. */
+    private fun efficiency(c: Canvas, s: VehicleState, u: UnitPrefs, x0: Float, y: Float) {
+        val e = s.efficiency
+        val electric = e?.electric ?: s.isEv
+        var x = x0
+        fun put(str: String, color: Int, tf: Typeface = regular, gap: Float = 10f) {
+            text(c, str, x, y, 17f, color, tf); x += measure(str, 17f, tf) + gap
+        }
+        put("Now", K.muted, gap = 5f)
+        val (now, col) = when {
+            e == null -> "N/A" to K.faint
+            e.charging -> "CHARGING" to com.dreyev.vlink.ui.C.green.toArgb()
+            e.recovering -> (if (electric) "REGEN" else "COAST") to com.dreyev.vlink.ui.EFF_REGEN.toArgb()
+            e.instant == null -> "—" to K.dim
+            else -> u.fmtEfficiency(e.instant, electric) to com.dreyev.vlink.ui.efficiencyColorArgb(e, e.instant)
+        }
+        put(now, col, bold, 14f)
+        put("Trip", K.muted, gap = 5f); put(u.fmtEfficiency(e?.trip, electric), K.text, bold, 14f)
+        put("Avg", K.muted, gap = 5f); put(u.fmtEfficiency(e?.lifetime, electric), K.text, bold, 6f)
+        put(u.efficiencyUnit(electric), K.faint)
     }
 
     // ---------------- TIRES ----------------
@@ -145,18 +170,19 @@ class CarDashRenderer {
         for ((corner, p) in pos) {
             val t = s.tires[corner]
             val kpa = t?.pressureKpa?.value
-            val low = kpa != null && kpa < 220.0
-            fill.color = if (low) K.mfr else 0xFF4A5663.toInt()
+            val band = com.dreyev.vlink.ui.tireBand(kpa)
+            val alert = band == com.dreyev.vlink.ui.TireBand.LOW || band == com.dreyev.vlink.ui.TireBand.HIGH
+            fill.color = if (kpa == null) 0xFF4A5663.toInt() else com.dreyev.vlink.ui.tireColorArgb(band)
             val tx = if (corner == Corner.FL || corner == Corner.RL) 290f else 408f
             val ty = if (corner == Corner.FL || corner == Corner.FR) 150f else 400f
             c.drawRoundRect(RectF(tx, ty, tx + 12f, ty + 70f), 4f, 4f, fill)
 
             val (x, y) = p
-            card(c, x, y, 250f, 210f, if (low) K.mfr else K.border)
+            card(c, x, y, 250f, 210f, if (alert) com.dreyev.vlink.ui.tireColorArgb(band) else K.border)
             label(c, corner.label.uppercase(), x + 16f, y + 30f)
             badge(c, "TPMS·" + (t?.pressureKpa?.source?.name ?: "MFR"), x + 234f, y + 16f, if (t?.pressureKpa == null) K.faint else K.mfr, right = true)
-            text(c, u.fmtTire(kpa), x + 16f, y + 92f, 52f, if (kpa == null) K.faint else if (low) 0xFFF5B94A.toInt() else K.text, bold)
-            text(c, u.tirePressureUnit + if (low) "  LOW" else "", x + 16f + measure(u.fmtTire(kpa), 52f, bold) + 8f, y + 92f, 18f, if (low) K.mfr else K.muted, bold)
+            text(c, u.fmtTire(kpa), x + 16f, y + 92f, 52f, com.dreyev.vlink.ui.tireColorArgb(band), bold)
+            text(c, u.tirePressureUnit + if (alert) "  " + band.name else "", x + 16f + measure(u.fmtTire(kpa), 52f, bold) + 8f, y + 92f, 18f, if (alert) com.dreyev.vlink.ui.tireColorArgb(band) else K.muted, bold)
             text(c, u.fmtTemp(t?.tempC?.value) + " tire temp", x + 16f, y + 128f, 19f, if (t?.tempC == null) K.faint else K.dim)
             val age = t?.pressureKpa?.let { ((now - it.timeMs) / 1000).let { a -> if (a < 3) "live" else if (a < 60) "${a}s ago" else "${a / 60} min ago" } }
             text(c, "Updated " + (age ?: "—"), x + 16f, y + 156f, 15f, K.faint)
@@ -191,7 +217,7 @@ class CarDashRenderer {
 
         card(c, 20f, 235f, 560f, 120f)
         label(c, "ODOMETER", 36f, 265f); badge(c, s.odometerKm?.label ?: "OBD A6", 564f, 251f, K.src(s.odometerKm?.source), right = true)
-        text(c, s.odometerKm?.value?.let { u.fmtDistance(it) + " " + u.distanceUnit } ?: "N/A", 36f, 330f, 46f, if (s.odometerKm == null) K.faint else K.text, mono)
+        text(c, s.odometerKm?.value?.let { u.fmtOdometer(it) + " " + u.distanceUnit } ?: "N/A", 36f, 330f, 46f, if (s.odometerKm == null) K.faint else K.text, mono)
 
         card(c, 20f, 370f, 270f, 160f)
         label(c, "OUTSIDE", 36f, 400f)
@@ -202,7 +228,7 @@ class CarDashRenderer {
         if (s.isEv) {
             label(c, "BATTERY", 326f, 400f)
             text(c, s.socPct?.value?.let { "%.0f%%".format(Locale.US, it) } ?: "N/A", 326f, 470f, 52f, if (s.socPct == null) K.faint else K.greenText, bold)
-            text(c, listOfNotNull(s.hvVoltageV?.value?.let { "%.0f V".format(Locale.US, it) }, s.hvPowerKw?.value?.let { "%.1f kW".format(Locale.US, it) }).joinToString(" · ").ifEmpty { "MFR" }, 326f, 510f, 15f, K.faint)
+            text(c, listOfNotNull(s.hvVoltageV?.value?.let { "%.0f V".format(Locale.US, it) }, s.hvPowerKw?.value?.let { "%.1f kW".format(Locale.US, it) }, s.batteryTempC?.value?.let { u.fmtTemp(it) }).joinToString(" · ").ifEmpty { "MFR" }, 326f, 510f, 15f, K.faint)
         } else {
             label(c, "ENGINE", 326f, 400f)
             val st = s.engine?.value
@@ -337,7 +363,7 @@ class CarDashRenderer {
             stroke.color = Color.WHITE; stroke.strokeWidth = 5f
             c.drawLine(cx + (r * 0.72f * cos(a)).toFloat(), cy + (r * 0.72f * sin(a)).toFloat(), cx + (r * 0.92f * cos(a)).toFloat(), cy + (r * 0.92f * sin(a)).toFloat(), stroke)
         }
-        val state = when { total == null -> "N/A"; total < -0.5 -> "REGEN"; total > 0.5 -> "TRACTION"; else -> "COASTING" }
+        val state = when { total == null -> "N/A"; com.dreyev.vlink.ui.isCharging(s) -> "CHARGING"; total < -0.5 -> "REGEN"; total > 0.5 -> "TRACTION"; else -> "COASTING" }
         text(c, total?.let { "%.0f".format(Locale.US, it) } ?: "N/A", cx, cy + r * 0.1f, r * 0.36f, if (total == null) K.faint else K.text, bold, Paint.Align.CENTER)
         text(c, "kW", cx, cy + r * 0.27f, r * 0.11f, K.muted, regular, Paint.Align.CENTER)
         text(c, state, cx, cy + r * 0.44f, r * 0.1f, powerColor(total), bold, Paint.Align.CENTER)
@@ -382,15 +408,36 @@ class CarDashRenderer {
         text(c, UnitPrefs.signedG(r?.value), 1164f, y + 6f, 17f, if (r == null) K.faint else K.text, bold, Paint.Align.RIGHT)
     }
 
+    private val gTrail = com.dreyev.vlink.ui.GTrail()
+
+    /** ±1 g friction circle: 0.35 g yellow (hard), 0.5 g orange (extreme), 3-second trail. */
     private fun friction(c: Canvas, cx: Float, cy: Float, r: Float, lat: Double?, lon: Double?) {
+        val now = System.currentTimeMillis()
+        val trail = gTrail.add(lat, lon, now)
+        val hard = 0xFFFFC53D.toInt(); val extreme = 0xFFFF8A3D.toInt()
         fill.color = K.inner; c.drawCircle(cx, cy, r, fill)
         stroke.color = K.grid; stroke.strokeWidth = 2f; c.drawCircle(cx, cy, r, stroke)
-        stroke.pathEffect = DashPathEffect(floatArrayOf(5f, 5f), 0f); c.drawCircle(cx, cy, r / 2, stroke); stroke.pathEffect = null
+        stroke.pathEffect = DashPathEffect(floatArrayOf(5f, 5f), 0f); c.drawCircle(cx, cy, r * 0.75f, stroke); stroke.pathEffect = null
         c.drawLine(cx - r, cy, cx + r, cy, stroke); c.drawLine(cx, cy - r, cx, cy + r, stroke)
+        stroke.strokeWidth = 2.5f
+        stroke.color = extreme; c.drawCircle(cx, cy, r * 0.5f, stroke)
+        stroke.color = hard; c.drawCircle(cx, cy, r * 0.35f, stroke)
+        text(c, ".35", cx - 3f, cy - r * 0.35f + 11f, 11f, hard, bold, Paint.Align.RIGHT)
+        text(c, ".5", cx + 3f, cy - r * 0.5f + 11f, 11f, extreme, bold)
+        text(c, "1g", cx + 3f, cy - r + 12f, 11f, K.muted, bold)
+        fun px(la: Double) = cx + (la.coerceIn(-1.0, 1.0) * r).toFloat()
+        fun py(lo: Double) = cy - (lo.coerceIn(-1.0, 1.0) * r).toFloat()
+        stroke.strokeWidth = 3f
+        for (i in 1 until trail.size) {
+            val a = trail[i - 1]; val b = trail[i]
+            val alpha = (180 * (1f - ((now - b.third) / 3_000f).coerceIn(0f, 1f))).toInt()
+            stroke.color = (alpha shl 24) or (K.phone and 0xFFFFFF)
+            c.drawLine(px(a.first), py(a.second), px(b.first), py(b.second), stroke)
+        }
         if (lat != null && lon != null) {
-            val x = cx + (lat.coerceIn(-1.0, 1.0) * r).toFloat(); val y = cy - (lon.coerceIn(-1.0, 1.0) * r).toFloat()
-            stroke.color = K.phone; stroke.strokeWidth = 3f; c.drawLine(cx, cy, x, y, stroke)
-            fill.color = K.phone; c.drawCircle(x, y, 10f, fill)
+            val mag = kotlin.math.hypot(lat, lon)
+            fill.color = when { mag >= 0.5 -> extreme; mag >= 0.35 -> hard; else -> K.phone }
+            c.drawCircle(px(lat), py(lon), 10f, fill)
         }
     }
 

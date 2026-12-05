@@ -75,7 +75,7 @@ fun LoadOrSocGauge(s: VehicleState, size: androidx.compose.ui.unit.Dp) {
 }
 
 @Composable
-fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long) {
+fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long, onResetTrip: (() -> Unit)? = null, onResetLongTerm: (() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth()) {
         if (s.isEv) {
             // EV: signals and belts in a slim row, then speed and power side by side.
@@ -87,8 +87,8 @@ fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) { TurnArrow(false, s.turnRight?.value); SrcText(s.turnRight) }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                EvSpeedGauge(s, u, 172.dp)
-                PowerGauge(s, 172.dp, now)
+                EvSpeedGauge(s, u, 184.dp)
+                PowerGauge(s, 184.dp, now)
             }
         } else
         // Hero gauge with turn signals and seatbelts around it
@@ -106,48 +106,56 @@ fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long) {
             Box(Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 34.dp)) { BeltStatus(s.beltPassenger?.value, true, s.beltPassenger) }
         }
 
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Gauge(s.pedalPct?.value, 108.dp, "Gas pedal", "%", s.pedalPct?.source, s.pedalPct?.tag ?: "49")
-            LoadOrSocGauge(s, 108.dp)
-            Gauge(
-                brakePct(s, u), 108.dp, "Brake press.", u.brakePressureUnit, s.brakePressureBar?.source ?: Source.MFR,
-                max = u.brakePressureMax, ticks = 8, color = C.red,
-            )
+        // Battery (or engine) group: SOC/load gauge with big tiles, then efficiency right under it.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            LoadOrSocGauge(s, 140.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // EVs need a healthy 12 V battery to start, so it is always on the Drive page.
+                if (s.isEv) MiniTile("Battery temp", s.batteryTempC?.value?.let { u.fmtTemp(it) } ?: "N/A", s.batteryTempC, Source.MFR, Modifier.fillMaxWidth(), fallbackTag = "7E4")
+                MiniTile("12 V battery", s.batteryV?.value?.let { UnitPrefs.fmt(it, 1) + " V" } ?: "N/A", s.batteryV, Source.OBD, Modifier.fillMaxWidth(), valueColor = twelveVoltColor(s.batteryV?.value), fallbackTag = "ATRV")
+                MiniTile("Outside", u.fmtTemp(s.ambientC?.value), s.ambientC, Source.OBD, Modifier.fillMaxWidth(), fallbackTag = "46")
+            }
         }
-
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GForceCard(s, Modifier.weight(1f))
-            SteeringCard(s, Modifier.weight(1f))
-        }
-
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val on = s.brakePedalOn?.value
-            MiniTile(
-                "Brake pedal", when (on) { true -> "ON"; false -> "OFF"; null -> "N/A" }, s.brakePedalOn, Source.MFR, Modifier.weight(1f),
-                valueColor = if (on == true) C.redSoft else if (on == null) C.textFaint else C.text,
-                bg = if (on == true) C.redBg else C.card, border = if (on == true) C.red else C.border,
-            )
-            MiniTile("Outside", u.fmtTemp(s.ambientC?.value), s.ambientC, Source.OBD, Modifier.weight(1f), fallbackTag = "46")
-            MiniTile("Vertical", s.vertical()?.value?.let { UnitPrefs.fmt(it, 2) + " g" } ?: "N/A", s.vertical(), Source.PHONE, Modifier.weight(1f))
-        }
+        EfficiencyStrip(s, u, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), onResetTrip, onResetLongTerm)
     }
+}
+
+/** 12 V system voltage: amber when low, red when it may not start the car. Charging (≥ 13 V) is fine. */
+fun twelveVoltColor(v: Double?): Color = when {
+    v == null -> C.textFaint
+    v < 11.8 -> C.red
+    v < 12.3 -> G_HARD
+    else -> C.text
 }
 
 @Composable
 fun SrcText(r: Reading<*>?, fallback: Source = Source.MFR) {
-    Text(r?.source?.name ?: "$fallback", color = if (r == null) C.textFaint else C.source(r.source), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+    Text(r?.source?.name ?: "$fallback", color = if (r == null) C.textFaint else C.source(r.source), fontSize = 11.sp, fontWeight = FontWeight.Bold)
 }
 
 @Composable
 fun MiniTile(
     title: String, value: String, r: Reading<*>?, fallback: Source, modifier: Modifier = Modifier,
     valueColor: Color = if (value == "N/A") C.textFaint else C.text, bg: Color = C.card, border: Color = C.border, fallbackTag: String = "",
+    inline: Boolean = false,
 ) {
+    // Inline: title on the left, value on the right, one row (landscape, where height is short).
+    if (inline) {
+        DashCard(modifier, borderColor = border, background = bg, radius = 14.dp, padding = 10.dp) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title.uppercase(), Modifier.weight(1f), color = C.textDim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp, maxLines = 1)
+                Text(value, color = valueColor, fontSize = 22.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1, softWrap = false)
+            }
+        }
+        return
+    }
     DashCard(modifier, borderColor = border, background = bg, radius = 14.dp, padding = 10.dp) {
-        Text(title.uppercase(), color = C.textDim, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, maxLines = 1)
-        Text(value, color = valueColor, fontSize = 17.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1)
-        val label = r?.let { if (it.tag.isBlank()) it.source.name else "${it.source.name} ${it.tag}" } ?: "$fallback ${fallbackTag}".trim() + " · N/A"
-        Text(label, color = r?.let { C.source(it.source) } ?: C.textFaint, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        val label = r?.let { if (it.tag.isBlank()) it.source.name else "${it.source.name} ${it.tag}" } ?: "$fallback ${fallbackTag}".trim()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title.uppercase(), Modifier.weight(1f), color = C.textDim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp, maxLines = 1)
+            Text(label, color = r?.let { C.source(it.source) } ?: C.textFaint, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        Text(value, color = valueColor, fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1)
     }
 }
 
@@ -170,8 +178,8 @@ fun GForceCard(s: VehicleState, modifier: Modifier = Modifier, size: androidx.co
 @Composable
 fun LabeledValue(label: String, value: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, color = C.textMuted, fontSize = 11.sp)
-        Text(value, color = C.text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = C.textMuted, fontSize = 13.sp)
+        Text(value, color = C.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

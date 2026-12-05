@@ -27,6 +27,12 @@ data class AppSettings(
     val mountCalibration: String? = null,
     /** System (follow the phone), or always Dark / always Light. */
     val theme: ThemeMode = ThemeMode.SYSTEM,
+    /** Reconnect to the saved adapter in the background after the phone restarts. Off by default. */
+    val startAtBoot: Boolean = false,
+    /** Use adapter speed-ups that pass the check on connect. */
+    val fastAdapter: Boolean = true,
+    /** Map page shows satellite imagery (remembered across pages and app restarts). */
+    val mapSatellite: Boolean = false,
 )
 
 /** Persisted settings (DataStore). First launch = Imperial + °F. */
@@ -41,6 +47,9 @@ class SettingsRepository(private val context: Context) {
         val screenOn = booleanPreferencesKey("keep_screen_on")
         val mount = stringPreferencesKey("mount_calibration")
         val theme = stringPreferencesKey("theme_mode")
+        val boot = booleanPreferencesKey("start_at_boot")
+        val fast = booleanPreferencesKey("fast_adapter")
+        val satellite = booleanPreferencesKey("map_satellite")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p -> p.toSettings() }
@@ -58,6 +67,9 @@ class SettingsRepository(private val context: Context) {
             keepScreenOn = this[K.screenOn] ?: true,
             mountCalibration = this[K.mount],
             theme = this[K.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+            startAtBoot = this[K.boot] ?: false,
+            fastAdapter = this[K.fast] ?: true,
+            mapSatellite = this[K.satellite] ?: false,
         )
     }
 
@@ -72,6 +84,9 @@ class SettingsRepository(private val context: Context) {
     }
     suspend fun setProfile(id: String) = context.dataStore.edit { it[K.profile] = id }
     suspend fun setTheme(t: ThemeMode) = context.dataStore.edit { it[K.theme] = t.name }
+    suspend fun setStartAtBoot(v: Boolean) = context.dataStore.edit { it[K.boot] = v }
+    suspend fun setFastAdapter(v: Boolean) = context.dataStore.edit { it[K.fast] = v }
+    suspend fun setMapSatellite(v: Boolean) = context.dataStore.edit { it[K.satellite] = v }
     suspend fun setKeepScreenOn(v: Boolean) = context.dataStore.edit { it[K.screenOn] = v }
     suspend fun setMountCalibration(v: String?) = context.dataStore.edit {
         if (v == null) it.remove(K.mount) else it[K.mount] = v

@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -33,9 +35,22 @@ import com.dreyev.vlink.obd.UnitPrefs
 import com.dreyev.vlink.obd.VehicleState
 import com.dreyev.vlink.sensors.PhoneLocation
 import com.google.android.gms.maps.CameraUpdateFactory
+import androidx.compose.ui.graphics.toArgb
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.MapStyleOptions
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.google.maps.android.compose.CameraMoveStartedReason
+import com.google.maps.android.compose.CameraPositionState
+import com.google.maps.android.compose.MapType
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.ui.platform.LocalContext
 import com.google.maps.android.compose.Circle
 import com.google.maps.android.compose.GoogleMap
 import com.google.maps.android.compose.MapProperties
@@ -43,15 +58,21 @@ import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.Polyline
 import com.google.maps.android.compose.rememberCameraPositionState
 
+/** Screenshot tests set this: layoutlib can't run Google Play services, so they get the drawn trace. */
+object MapsSwitch { @Volatile var offline = false }
+
 /** True when a real Google map can be shown (a key was built in, and not in a screenshot test). */
 @Composable
-fun mapsAvailable(): Boolean = BuildConfig.HAS_MAPS_KEY && !LocalInspectionMode.current
+fun mapsAvailable(): Boolean = BuildConfig.HAS_MAPS_KEY && !MapsSwitch.offline && !LocalInspectionMode.current
 
 /**
  * Google map with the vehicle's trace. [follow] keeps the car centered (and heading-up when
  * moving); otherwise the user can pan and zoom freely. Falls back to the offline trail drawing
  * when no Maps key is built in.
  */
+/** A detected maneuver shown on the map: colored like its chip; tap it for type and time. */
+data class MapPin(val id: Long, val lat: Double, val lon: Double, val color: androidx.compose.ui.graphics.Color, val title: String, val snippet: String)
+
 @Composable
 fun TraceMap(
     trail: List<Pair<Double, Double>>,
@@ -61,35 +82,85 @@ fun TraceMap(
     zoom: Float = 16f,
     interactive: Boolean = true,
     noticeTop: Dp = 8.dp,
+    satellite: Boolean = false,
+    camera: CameraPositionState? = null,
+    onUserMove: () -> Unit = {},
+    pins: List<MapPin> = emptyList(),
 ) {
     if (!mapsAvailable()) {
         Box(modifier.background(C.cardInner)) {
             TrailView(trail, Modifier.fillMaxSize())
-            if (!BuildConfig.HAS_MAPS_KEY && !LocalInspectionMode.current) {
+            if (!BuildConfig.HAS_MAPS_KEY && !MapsSwitch.offline && !LocalInspectionMode.current) {
                 Text("Map needs a Google Maps key (see README)", Modifier.align(Alignment.TopCenter).padding(top = noticeTop, start = 8.dp, end = 8.dp), color = C.textFaint, fontSize = 10.sp)
             }
         }
         return
     }
     val last = trail.lastOrNull()?.let { LatLng(it.first, it.second) }
-    val camera = rememberCameraPositionState { position = CameraPosition.fromLatLngZoom(last ?: LatLng(0.0, 0.0), if (last == null) 2f else zoom) }
+    val own = rememberCameraPositionState { position = CameraPosition.fromLatLngZoom(last ?: LatLng(0.0, 0.0), if (last == null) 2f else zoom) }
+    val camera = camera ?: own
+    LaunchedEffect(camera) {
+        // First fix after the map opened at (0, 0): jump there instead of flying across the globe.
+        if (last != null && camera.position.zoom < 5f) camera.position = CameraPosition.fromLatLngZoom(last, zoom)
+    }
     val dark = C.isDark
-    val style = remember(dark) { if (dark) MapStyleOptions(DARK_MAP_STYLE) else null }
+    val style = remember(dark, satellite) { if (dark && !satellite) MapStyleOptions(DARK_MAP_STYLE) else null }
+    // A map that never finishes loading is almost always Google refusing the key for this
+    // install's package + signing fingerprint. After a while, say so on screen with the details.
+    var loaded by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) {
+        delay(12_000)
+        if (!loaded) {
+            val text = withContext(Dispatchers.IO) {
+                val errs = com.dreyev.vlink.data.MapDiagnostics.mapsErrors()
+                "Map did not load.\n" + com.dreyev.vlink.data.MapDiagnostics.summary(ctx) +
+                    (if (errs.isEmpty()) "\nNo Maps error in the log." else "\n" + errs.joinToString("\n"))
+            }
+            com.dreyev.vlink.data.AppLog.event("maps: $text")
+            problem = text
+        }
+    }
+    Box(modifier) {
     GoogleMap(
-        modifier = modifier,
+        modifier = Modifier.fillMaxSize(),
+        onMapLoaded = { loaded = true; problem = null },
         cameraPositionState = camera,
-        properties = MapProperties(mapStyleOptions = style, isBuildingEnabled = false, isTrafficEnabled = false),
+        properties = MapProperties(mapStyleOptions = style, isBuildingEnabled = false, isTrafficEnabled = false, mapType = if (satellite) MapType.HYBRID else MapType.NORMAL),
         uiSettings = MapUiSettings(
-            zoomControlsEnabled = false, mapToolbarEnabled = false, myLocationButtonEnabled = false,
+            // The map's own compass sits top-left, under the speed boxes; the Map tab draws its own.
+            compassEnabled = false, zoomControlsEnabled = false, mapToolbarEnabled = false, myLocationButtonEnabled = false,
             scrollGesturesEnabled = interactive, zoomGesturesEnabled = interactive, rotationGesturesEnabled = interactive, tiltGesturesEnabled = false,
         ),
     ) {
         if (trail.size >= 2) {
             Polyline(points = trail.map { LatLng(it.first, it.second) }, color = C.obd, width = 10f)
         }
+        for (p in pins) {
+            val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(p.color.toArgb(), it) }
+            com.google.maps.android.compose.Marker(
+                state = com.google.maps.android.compose.rememberMarkerState(key = p.id.toString(), position = LatLng(p.lat, p.lon)),
+                title = p.title, snippet = p.snippet,
+                icon = com.google.android.gms.maps.model.BitmapDescriptorFactory.defaultMarker(hsv[0]),
+            )
+        }
         if (last != null) {
             Circle(center = last, radius = 6.0, fillColor = C.obd, strokeColor = C.card, strokeWidth = 4f)
         }
+    }
+    problem?.let { msg ->
+        Text(
+            msg,
+            Modifier.align(Alignment.BottomCenter).padding(12.dp).clip(RoundedCornerShape(10.dp))
+                .background(C.card).padding(12.dp),
+            color = C.text, fontSize = 13.sp,
+        )
+    }
+    }
+    // Any pan, pinch or twist by the driver stops following, so the map stays where they put it.
+    LaunchedEffect(camera.isMoving) {
+        if (camera.isMoving && camera.cameraMoveStartedReason == CameraMoveStartedReason.GESTURE) onUserMove()
     }
     LaunchedEffect(last, follow, headingDeg) {
         if (follow && last != null) {
@@ -102,16 +173,55 @@ fun TraceMap(
 
 /** Fourth tab: full-screen map with the trace, a follow toggle, distance and speed. */
 @Composable
-fun MapScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>, onClear: () -> Unit) {
+fun MapScreen(
+    s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>,
+    satelliteSetting: Boolean? = null, onSatelliteChange: (Boolean) -> Unit = {},
+    pins: List<MapPin> = emptyList(),
+    onClear: () -> Unit,
+) {
     var follow by rememberSaveable { mutableStateOf(true) }
+    // Saved in settings when the caller provides it (the app does), so it survives tabs and restarts.
+    var localSatellite by rememberSaveable { mutableStateOf(false) }
+    val satellite = satelliteSetting ?: localSatellite
     val moving = (s.gps?.value?.speedKmh ?: 0.0) > 5.0
+    val live = mapsAvailable()
+    val last = trail.lastOrNull()?.let { LatLng(it.first, it.second) }
+    val camera = rememberCameraPositionState { position = CameraPosition.fromLatLngZoom(last ?: LatLng(0.0, 0.0), if (last == null) 2f else 16.5f) }
+    val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxSize()) {
-        TraceMap(trail, if (moving) s.gps?.value?.headingDeg else null, Modifier.fillMaxSize(), follow = follow, zoom = 16.5f, noticeTop = 84.dp)
-        // Top overlay: speed and trace length
-        Row(Modifier.align(Alignment.TopStart).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            MapChip("Speed", (s.speedKmh?.value ?: s.gps?.value?.speedKmh)?.let { u.fmtSpeed(it) + " " + u.speedUnit } ?: "N/A")
-            MapChip("Trace", u.fmtDistance(PhoneLocation.lengthM(trail) / 1000.0) + " " + u.distanceUnit)
-            if (s.isEv) MapChip("Power", s.hvPowerKw?.value?.let { String.format(java.util.Locale.US, "%.0f kW", it) } ?: "N/A", powerColor(s.hvPowerKw?.value))
+        TraceMap(
+            trail, if (moving) s.gps?.value?.headingDeg else null, Modifier.fillMaxSize(), follow = follow, zoom = 16.5f, noticeTop = 84.dp,
+            satellite = satellite, camera = camera, onUserMove = { follow = false }, pins = pins,
+        )
+        if (live) {
+            // Top right: map / satellite. Right side: zoom in, zoom out.
+            Box(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
+                MapButton(if (satellite) "Map" else "Satellite", C.textDim) { if (satelliteSetting != null) onSatelliteChange(!satellite) else localSatellite = !localSatellite }
+            }
+            Column(Modifier.align(Alignment.CenterEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
+                // Compass: always visible, needle points north; tap to turn north up again.
+                CompassButton(camera.position.bearing) {
+                    scope.launch {
+                        val p = camera.position
+                        camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(p).bearing(0f).tilt(0f).build()), 300)
+                    }
+                }
+                RoundMapButton("+", "Zoom in") { scope.launch { camera.animate(CameraUpdateFactory.zoomIn(), 250) } }
+                RoundMapButton("−", "Zoom out") { scope.launch { camera.animate(CameraUpdateFactory.zoomOut(), 250) } }
+            }
+        }
+        // Top left: large speed, distance, power and GPS quality, readable while driving.
+        // Always stacked down the left edge, so the middle of the map (the trace) stays clear.
+        // Landscape is short, so the chips are a little tighter there.
+        val g = s.gps?.value
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val tight = maxWidth > maxHeight
+            Column(Modifier.align(Alignment.TopStart).padding(if (tight) 8.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (tight) 6.dp else 8.dp)) {
+                MapChip("Speed", (s.speedKmh?.value ?: g?.speedKmh)?.let { u.fmtSpeed(it) + " " + u.speedUnit } ?: "N/A", tight = tight)
+                MapChip("Dist.", u.fmtDistance(PhoneLocation.lengthM(trail) / 1000.0) + " " + u.distanceUnit, tight = tight)
+                if (s.isEv) MapChip("Power", s.hvPowerKw?.value?.let { String.format(java.util.Locale.US, "%.0f kW", it) } ?: "N/A", powerColor(s.hvPowerKw?.value), tight = tight)
+                MapChip("GPS", g?.let { "±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "No fix", if (g == null) C.textDim else C.phone, small = true, tight = tight)
+            }
         }
         Column(Modifier.align(Alignment.BottomEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
             MapButton(if (follow) "Following" else "Follow car", if (follow) C.obd else C.textDim) { follow = !follow }
@@ -124,10 +234,40 @@ fun MapScreen(s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>, 
 }
 
 @Composable
-private fun MapChip(label: String, value: String, color: androidx.compose.ui.graphics.Color = C.text) {
-    Column(Modifier.clip(RoundedCornerShape(12.dp)).background(C.card.copy(alpha = 0.92f)).border(1.dp, C.border, RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 6.dp)) {
-        Text(label.uppercase(), color = C.textFaint, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
-        Text(value, color = color, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1)
+private fun CompassButton(bearing: Float, onClick: () -> Unit) {
+    Box(
+        Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).background(C.card.copy(alpha = 0.95f)).border(1.dp, C.border, RoundedCornerShape(24.dp))
+            .semantics { contentDescription = "Compass, tap for north up" }.clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        val north = C.red
+        val south = C.textDim
+        androidx.compose.foundation.Canvas(Modifier.size(32.dp)) {
+            val cx = size.width / 2; val cy = size.height / 2; val r = size.minDimension / 2
+            rotate(-bearing, androidx.compose.ui.geometry.Offset(cx, cy)) {
+                val w = r * 0.32f
+                drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(cx, cy - r); lineTo(cx + w, cy); lineTo(cx - w, cy); close() }, north)
+                drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(cx, cy + r); lineTo(cx + w, cy); lineTo(cx - w, cy); close() }, south)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoundMapButton(label: String, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(48.dp).clip(RoundedCornerShape(24.dp)).background(C.card.copy(alpha = 0.95f)).border(1.dp, C.border, RoundedCornerShape(24.dp))
+            .semantics { contentDescription = description }.clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = C.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold) }
+}
+
+@Composable
+private fun MapChip(label: String, value: String, color: androidx.compose.ui.graphics.Color = C.text, small: Boolean = false, tight: Boolean = false) {
+    Column(Modifier.clip(RoundedCornerShape(14.dp)).background(C.card.copy(alpha = 0.92f)).border(1.dp, C.border, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = if (tight) 3.dp else 6.dp)) {
+        Text(label.uppercase(), color = C.textFaint, fontSize = if (tight) 13.sp else 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, lineHeight = if (tight) 15.sp else 18.sp)
+        val big = if (tight) 26 else 30; val sm = if (tight) 18 else 22
+        Text(value, color = color, fontSize = (if (small) sm else big).sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1, lineHeight = (if (small) sm + 4 else big + 4).sp)
     }
 }
 

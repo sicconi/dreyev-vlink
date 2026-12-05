@@ -19,11 +19,22 @@ class ObdPoller(
     private val pickProfile: (CarIdentity) -> ManufacturerProfile,
     private val clock: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = {},
+    private val fastMode: () -> Boolean = { true },
+    private val highwayFocus: () -> Boolean = { true },
 ) {
-    private class Item(val key: String, var intervalMs: Long, val action: suspend () -> ObdResult) {
+    private class Item(
+        val key: String,
+        var intervalMs: Long,
+        val header: String? = null,
+        /** Keeps its rate at highway speed (steering, turn signals, speed); everything else slows down. */
+        val keepAtSpeed: Boolean = false,
+        val action: suspend () -> ObdResult,
+    ) {
         var lastRun = 0L
         var misses = 0
         val baseInterval = intervalMs
+        // Achieved rate, logged every 30 s so car tests show what each request really gets.
+        var runs = 0
     }
 
     private val accel = SpeedDerivative()
@@ -31,6 +42,16 @@ class ObdPoller(
     private var profile: ManufacturerProfile = ManufacturerProfile.NONE
     private var queryCount = 0
     private var rateWindowStart = 0L
+    private var statsWindowStart = 0L
+    // Turn lamps blink (~0.35 s on, ~0.35 s off), so a single sample can land in the dark
+    // half. Hold "on" for a little over one blink period after the last lit sample.
+    private var lastLeftOn = Long.MIN_VALUE / 2
+    private var lastRightOn = Long.MIN_VALUE / 2
+    // Fast steering source: its zero can sit a few degrees off the main sensor, so learn the offset.
+    private var fastSteer: Pair<Double, Long>? = null
+    private var mainSteer: Pair<Double, Long>? = null
+    private var steerOffset: Double? = null
+    private var highway = false
 
     suspend fun run() {
         store.updateLink { it.copy(state = LinkState.INITIALIZING, deviceName = transportName, transport = transportKind, simulated = simulated, message = "Initializing adapter…") }
@@ -39,6 +60,22 @@ class ObdPoller(
         info.voltage?.let { v -> store.update { it.copy(batteryV = Reading(v, Source.OBD, "ATRV", clock())) } }
 
         supported = discoverSupported()
+        // Adapter plugged in but the car is off (or still asleep): nothing answers yet. Deciding
+        // now would lock in "combustion, no profile" for the whole session, so wait for the car.
+        // A car that is still waking up (door opened, not READY yet) can answer with PID 01 alone:
+        // that is not the car's real list, and locking it in left the session connected with no data.
+        var protocolName = info.protocol
+        if (!carAwake(supported)) {
+            log(if (supported.isEmpty()) "car not answering yet (switched off?), waiting for it" else "car still waking up (only PID 01 listed), waiting for it")
+            while (!carAwake(supported) && currentCoroutineContext().isActive) {
+                store.updateLink { it.copy(state = LinkState.CONNECTING, message = "Adapter ready · waiting for the car to switch on") }
+                elm.voltage()?.let { v -> store.update { it.copy(batteryV = Reading(v, Source.OBD, "ATRV", clock())) } }
+                delay(CAR_WAIT_MS)
+                supported = discoverSupported()
+            }
+            protocolName = elm.refreshProtocol()
+            log("car is on: $protocolName")
+        }
         log("supported PIDs: ${supported.sorted().joinToString { StandardPids.hex(it) }}")
 
         val vin = readVin()
@@ -47,22 +84,53 @@ class ObdPoller(
         profile = pickProfile(CarIdentity(vin, ev, why))
         for (c in profile.initCommands) elm.command(c)
         store.update { it.copy(profileName = profile.name, isEv = profile.isEv || ev, powertrainNote = (if (ev) "Electric" else "Combustion / hybrid") + " · " + why) }
+        val note = if (fastMode()) {
+            val probe = profile.pids.filter { it.header != null }.minByOrNull { it.intervalMs }
+            try { elm.tuneUp(probe?.header, probe?.request) } catch (e: Exception) { log("speed check failed: ${e.message}"); null }
+        } else "Standard mode (fast adapter mode is off)"
         store.updateLink {
-            it.copy(state = LinkState.CONNECTED, elmVersion = info.version, protocol = info.protocol, message = null)
+            it.copy(state = LinkState.CONNECTED, elmVersion = info.version, protocol = protocolName, message = null, adapterNote = note)
         }
 
         val items = buildSchedule()
         rateWindowStart = clock()
+        var lastCarReply = clock()
         while (currentCoroutineContext().isActive) {
             val now = clock()
-            val due = items.filter { now - it.lastRun >= it.intervalMs }
-                .maxByOrNull { (now - it.lastRun).toDouble() / it.intervalMs }
-            if (due == null) { delay(10); continue }
+            // The Bluetooth link can stay up while the car stops answering (it went to sleep, or the
+            // adapter lost the bus). Showing "connected" with no data helps no one: start over, the
+            // same as tapping Connect again. If the car is really off, the new session waits for it.
+            if (now - lastCarReply > SILENT_MS) {
+                log("no reply from the car for ${(now - lastCarReply) / 1000} s, reconnecting")
+                throw CarSilentException()
+            }
+            // Highway focus: above 50 km/h (off again below 45) the slow items wait three times
+            // longer, so steering and turn signals are read more often for the maneuver detector.
+            val speed = store.state.value.speedKmh?.takeIf { now - it.timeMs < 3_000 }?.value
+            highway = when {
+                !highwayFocus() || speed == null -> false
+                speed > HIGHWAY_ON_KMH -> true
+                speed < HIGHWAY_OFF_KMH -> false
+                else -> highway
+            }
+            fun interval(i: Item) = if (highway && !i.keepAtSpeed) i.intervalMs * 3 else i.intervalMs
+            // Most overdue first, but a due request on the header already set wins if it is
+            // nearly as overdue: switching headers costs two extra adapter round trips.
+            val ready = items.filter { now - it.lastRun >= interval(it) }
+            fun urgency(i: Item) = (now - i.lastRun).toDouble() / interval(i)
+            val top = ready.maxByOrNull(::urgency)
+            if (top == null) { delay(5); continue }
+            val sameHeader = ready.filter { it.header == elm.currentHeader }.maxByOrNull(::urgency)
+            val due = if (sameHeader != null && urgency(sameHeader) >= urgency(top) * 0.7) sameHeader else top
             due.lastRun = now
             val r = due.action()
             queryCount++
+            due.runs++
             when (r) {
-                is ObdResult.Data -> { due.misses = 0; due.intervalMs = due.baseInterval }
+                is ObdResult.Data -> {
+                    due.misses = 0; due.intervalMs = due.baseInterval
+                    if (due.key != "ATRV") lastCarReply = clock()   // the adapter's own voltage is not the car
+                }
                 else -> {
                     due.misses++
                     // After 3 misses, treat as unsupported but re-check every 30 s.
@@ -73,6 +141,16 @@ class ObdPoller(
                 val hz = queryCount * 1000.0 / (now - rateWindowStart)
                 store.updateLink { it.copy(pollHz = hz) }
                 queryCount = 0; rateWindowStart = now
+            }
+            if (statsWindowStart == 0L) statsWindowStart = now
+            if (now - statsWindowStart >= 30_000) {
+                val secs = (now - statsWindowStart) / 1000.0
+                log("poll rates${if (highway) " (highway focus)" else ""} (avg ms between reads, wanted): " + items.filter { it.runs > 0 }.joinToString("; ") {
+                    "${it.key} ${(secs * 1000 / it.runs).toInt()}/${it.intervalMs}"
+                })
+                elm.shortcuts().takeIf { it.isNotEmpty() }?.let { log("reply-count shortcuts: " + it.entries.joinToString { (k, v) -> "$k+$v" }) }
+                items.forEach { it.runs = 0 }
+                statsWindowStart = now
             }
         }
     }
@@ -121,7 +199,7 @@ class ObdPoller(
 
     private fun std(pid: Int, intervalMs: Long, apply: (IntArray, Long) -> Unit): Item? {
         if (supported.isNotEmpty() && pid !in supported) return null
-        return Item("01" + StandardPids.hex(pid), intervalMs) {
+        return Item("01" + StandardPids.hex(pid), intervalMs, keepAtSpeed = pid == StandardPids.SPEED) {
             val r = elm.query("01" + StandardPids.hex(pid))
             if (r is ObdResult.Data && r.bytes.isNotEmpty()) {
                 try { apply(r.bytes, clock()) } catch (e: IndexOutOfBoundsException) { log("short reply for ${StandardPids.hex(pid)}") }
@@ -170,6 +248,16 @@ class ObdPoller(
         std(StandardPids.LOAD, 400) { b, t ->
             store.update { it.copy(engineLoadPct = Reading(StandardPids.percent(b), Source.OBD, "04", t)) }
         }?.let(items::add)
+        // Fuel use for efficiency (engines only): the car's own fuel rate, else air flow.
+        if (!profile.isEv) {
+            val rate = std(StandardPids.FUEL_RATE, 500) { b, t ->
+                store.update { it.copy(fuelRateLph = Reading(StandardPids.fuelRateLph(b), Source.OBD, "5E", t)) }
+            }
+            if (rate != null && StandardPids.FUEL_RATE in supported) items += rate
+            else std(StandardPids.MAF, 500) { b, t ->
+                store.update { it.copy(fuelRateLph = Reading(EfficiencyTracker.fuelLphFromMaf(StandardPids.mafGs(b)), Source.EST, "MAF", t)) }
+            }?.let(items::add)
+        }
         std(StandardPids.RUNTIME, 1_000) { b, t ->
             store.update { it.copy(runTimeS = Reading(StandardPids.runtimeS(b), Source.OBD, "1F", t)) }
         }?.let(items::add)
@@ -198,7 +286,8 @@ class ObdPoller(
             .groupBy { Triple(it.header, it.request, it.responsePrefix) }
         for ((key, pids) in groups) {
             val (header, request, prefix) = key
-            items += Item("MFR ${header ?: ""} $request", pids.minOf { it.intervalMs }) {
+            val keep = pids.any { it.signal in KEEP_AT_SPEED }
+            items += Item("MFR ${header ?: ""} $request", pids.minOf { it.intervalMs }, header, keep) {
                 val r = elm.query(request, header = header, prefix = prefix, timeoutMs = 2_000)
                 if (r is ObdResult.Data) {
                     val t = clock()
@@ -217,6 +306,10 @@ class ObdPoller(
     private fun applyMfr(p: MfrPid, v: Double, t: Long) {
         val tag = p.header ?: ""
         fun num() = Reading(v, Source.MFR, tag, t)
+        // TPMS sends 0 (pressure) and a raw 0 (temperature, -50 °C after the offset) for a sensor it
+        // hasn't heard from: show "no signal", not a flat tire.
+        fun tirePressure() = if (v < 1.0) null else num()
+        fun tireTemp() = if (v <= -49.5) null else num()
         fun bool() = Reading(v != 0.0, Source.MFR, tag, t)
         when (p.signal) {
             MfrSignal.BRAKE_PEDAL -> store.update { it.copy(brakePedalOn = bool()) }
@@ -237,7 +330,20 @@ class ObdPoller(
                     )
                 }
             }
-            MfrSignal.STEERING_ANGLE -> store.update { it.copy(steeringDeg = num()) }
+            MfrSignal.STEERING_ANGLE -> {
+                mainSteer = v to t
+                fastSteer?.let { (fv, ft) ->
+                    if (kotlin.math.abs(t - ft) < 250) steerOffset = steerOffset?.let { it * 0.8 + (v - fv) * 0.2 } ?: (v - fv)
+                }
+                // The fast source drives the gauge while it is alive; the main one fills in otherwise.
+                if (fastSteer?.let { t - it.second < 700 } != true) store.update { it.copy(steeringDeg = num()) }
+            }
+            MfrSignal.STEERING_ANGLE_FAST -> {
+                fastSteer = v to t
+                val mainAlive = mainSteer?.let { t - it.second < 3_000 } == true
+                // Until the offset is known, wait for the main sensor if it is answering.
+                if (steerOffset != null || !mainAlive) store.update { it.copy(steeringDeg = Reading(v + (steerOffset ?: 0.0), Source.MFR, tag, t)) }
+            }
             MfrSignal.STEERING_ANGLE_ALT -> store.update {
                 val cur = it.steeringDeg
                 // Primary source wins while it is fresh; otherwise the alternate keeps the gauge alive.
@@ -247,16 +353,22 @@ class ObdPoller(
             MfrSignal.WHEEL_SPEED_FR -> store.updateTire(Corner.FR) { it.copy(wheelSpeedKmh = num()) }
             MfrSignal.WHEEL_SPEED_RL -> store.updateTire(Corner.RL) { it.copy(wheelSpeedKmh = num()) }
             MfrSignal.WHEEL_SPEED_RR -> store.updateTire(Corner.RR) { it.copy(wheelSpeedKmh = num()) }
-            MfrSignal.TIRE_PRESSURE_FL -> store.updateTire(Corner.FL) { it.copy(pressureKpa = num()) }
-            MfrSignal.TIRE_PRESSURE_FR -> store.updateTire(Corner.FR) { it.copy(pressureKpa = num()) }
-            MfrSignal.TIRE_PRESSURE_RL -> store.updateTire(Corner.RL) { it.copy(pressureKpa = num()) }
-            MfrSignal.TIRE_PRESSURE_RR -> store.updateTire(Corner.RR) { it.copy(pressureKpa = num()) }
-            MfrSignal.TIRE_TEMP_FL -> store.updateTire(Corner.FL) { it.copy(tempC = num()) }
-            MfrSignal.TIRE_TEMP_FR -> store.updateTire(Corner.FR) { it.copy(tempC = num()) }
-            MfrSignal.TIRE_TEMP_RL -> store.updateTire(Corner.RL) { it.copy(tempC = num()) }
-            MfrSignal.TIRE_TEMP_RR -> store.updateTire(Corner.RR) { it.copy(tempC = num()) }
-            MfrSignal.TURN_LEFT -> store.update { it.copy(turnLeft = bool()) }
-            MfrSignal.TURN_RIGHT -> store.update { it.copy(turnRight = bool()) }
+            MfrSignal.TIRE_PRESSURE_FL -> store.updateTire(Corner.FL) { it.copy(pressureKpa = tirePressure(), sensorSilent = v < 1.0) }
+            MfrSignal.TIRE_PRESSURE_FR -> store.updateTire(Corner.FR) { it.copy(pressureKpa = tirePressure(), sensorSilent = v < 1.0) }
+            MfrSignal.TIRE_PRESSURE_RL -> store.updateTire(Corner.RL) { it.copy(pressureKpa = tirePressure(), sensorSilent = v < 1.0) }
+            MfrSignal.TIRE_PRESSURE_RR -> store.updateTire(Corner.RR) { it.copy(pressureKpa = tirePressure(), sensorSilent = v < 1.0) }
+            MfrSignal.TIRE_TEMP_FL -> store.updateTire(Corner.FL) { it.copy(tempC = tireTemp()) }
+            MfrSignal.TIRE_TEMP_FR -> store.updateTire(Corner.FR) { it.copy(tempC = tireTemp()) }
+            MfrSignal.TIRE_TEMP_RL -> store.updateTire(Corner.RL) { it.copy(tempC = tireTemp()) }
+            MfrSignal.TIRE_TEMP_RR -> store.updateTire(Corner.RR) { it.copy(tempC = tireTemp()) }
+            MfrSignal.TURN_LEFT -> {
+                if (v != 0.0) lastLeftOn = t
+                store.update { it.copy(turnLeft = Reading(t - lastLeftOn < TURN_HOLD_MS, Source.MFR, tag, t)) }
+            }
+            MfrSignal.TURN_RIGHT -> {
+                if (v != 0.0) lastRightOn = t
+                store.update { it.copy(turnRight = Reading(t - lastRightOn < TURN_HOLD_MS, Source.MFR, tag, t)) }
+            }
             MfrSignal.BELT_DRIVER -> store.update { it.copy(beltDriver = bool()) }
             MfrSignal.BELT_PASSENGER -> store.update { it.copy(beltPassenger = bool()) }
             MfrSignal.ACCEL_LONG -> store.update {
@@ -291,6 +403,28 @@ class ObdPoller(
                 s.copy(hvVoltageV = num(), hvPowerKw = p ?: s.hvPowerKw)
             }
             MfrSignal.AUX_BATTERY_VOLTAGE -> store.update { it.copy(batteryV = num()) }
+            MfrSignal.BATTERY_TEMP -> store.update { it.copy(batteryTempC = num()) }
+            MfrSignal.BATTERY_TEMP_MAX -> store.update { it.copy(batteryTempMaxC = num()) }
+            MfrSignal.BATTERY_TEMP_MIN -> store.update { it.copy(batteryTempMinC = num()) }
         }
     }
+
+    companion object {
+        private const val TURN_HOLD_MS = 900L
+        const val HIGHWAY_ON_KMH = 50.0
+        const val HIGHWAY_OFF_KMH = 45.0
+        private val KEEP_AT_SPEED = setOf(
+            MfrSignal.STEERING_ANGLE, MfrSignal.STEERING_ANGLE_FAST, MfrSignal.TURN_LEFT, MfrSignal.TURN_RIGHT, MfrSignal.VEHICLE_SPEED,
+        )
+        /** How often to look again for a car that is switched off. */
+        var CAR_WAIT_MS = 4_000L
+        /** No reply from any car module for this long while connected: reconnect. */
+        var SILENT_MS = 15_000L
+
+        /** A real reply lists more than PID 01 (every car supports 0C or 0D and the like). */
+        fun carAwake(supported: Set<Int>) = supported.any { it != 0x01 }
+    }
 }
+
+/** The car stopped answering while the adapter link stayed up. */
+class CarSilentException : Exception("No reply from the car")

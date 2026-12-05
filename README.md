@@ -101,6 +101,15 @@ seat belts and brake line pressure. Those are on the car's internal CAN-FD buses
 comma.ai reads them, from the camera harness) and may not be readable through the OBD gateway at
 all. The signal finder below is the way to find out.
 
+### Found with the Signal finder (Roberto's 2022 Ioniq 5)
+
+| Signal | Module / DID | Formula | Notes |
+|---|---|---|---|
+| Left turn signal | 770 22BC07 | bit(H,2) | follows the flasher, so it blinks |
+| Right turn signal | 770 22BC07 | bit(H,3) | hazards set both |
+| Brake pressure | 7D1 220104 | max(0, signed(Q*256+R,16)/100) bar | 0 at rest, about 65 bar on a firm stop; AM/AN carries a second pressure |
+| Seat belts | not found yet | | the watch list now focuses on 770, 7D1 and 7C4 |
+
 ## Signal finder (experimental)
 
 Settings → Signal finder pauses the dashboard and uses the adapter directly:

@@ -41,39 +41,71 @@ class VLinkApp : Application() {
     lateinit var settingsRepo: SettingsRepository; private set
     lateinit var settings: StateFlow<AppSettings>; private set
     lateinit var profiles: ProfileRepository; private set
+    lateinit var efficiency: com.dreyev.vlink.data.EfficiencyMonitor; private set
     lateinit var scanner: DeviceScanner; private set
     lateinit var location: PhoneLocation; private set
     lateinit var motion: PhoneMotion; private set
     lateinit var trips: com.dreyev.vlink.data.TripRecorder; private set
+    lateinit var maneuvers: com.dreyev.vlink.data.ManeuverLogger; private set
     lateinit var finder: com.dreyev.vlink.diag.SignalFinder; private set
     private lateinit var connection: ObdConnection
     private var simulated = false
+    private var demoElectric = false
 
     override fun onCreate() {
         super.onCreate()
+        com.dreyev.vlink.data.AppLog.install(this)
+        com.dreyev.vlink.data.AppLog.event("app start, version ${BuildConfig.VERSION_NAME}")
+        com.dreyev.vlink.data.AppLog.event("install: " + com.dreyev.vlink.data.MapDiagnostics.summary(this))
         settingsRepo = SettingsRepository(this)
         settings = settingsRepo.settings.stateIn(scope, SharingStarted.Eagerly, AppSettings())
         profiles = ProfileRepository(this)
         scanner = DeviceScanner(this)
         location = PhoneLocation(this, store)
         motion = PhoneMotion(this, store)
+        motion.speedKmh = {
+            // Fresh speed only (last 5 s): OBD first, then GPS. Lets the G sensor relearn "up" when stopped.
+            val s = store.state.value
+            val now = System.currentTimeMillis()
+            s.speedKmh?.takeIf { now - it.timeMs < 5_000 }?.value
+                ?: s.gps?.value?.takeIf { now - (s.gps?.timeMs ?: 0) < 5_000 }?.speedKmh
+        }
         trips = com.dreyev.vlink.data.TripRecorder(this, store, scope)
+        maneuvers = com.dreyev.vlink.data.ManeuverLogger(this, store, motion, scope)
+        efficiency = com.dreyev.vlink.data.EfficiencyMonitor(this, store, scope)
         finder = com.dreyev.vlink.diag.SignalFinder(this)
         motion.onCalibrated = { c -> scope.launch { settingsRepo.setMountCalibration(c.encode()) } }
+        // Keep a copy of today's app log in Downloads/dreyev-vlink, next to the trip and maneuver
+        // files, so everything can be found and sent from one folder.
+        scope.launch(Dispatchers.IO) {
+            while (true) {
+                kotlinx.coroutines.delay(LOG_COPY_MS)
+                copyAppLog()
+            }
+        }
         scope.launch {
             settings.collect { motion.calibration = MountCalibration.decode(it.mountCalibration) }
         }
         connection = ObdConnection(
             scope, store,
             profileFor = { car -> profiles.resolve(settings.value.profileId, car, simulated) },
-            log = { Log.d("VLink", it) },
+            log = { Log.d("VLink", it); com.dreyev.vlink.data.AppLog.event("obd: $it") },
+            trace = { Log.v("VLink", it) },
+            fastMode = { settings.value.fastAdapter },
         )
     }
+
+    fun copyAppLog() {
+        com.dreyev.vlink.data.AppLog.latest(this)?.let { com.dreyev.vlink.data.Downloads.save(this, it, "text/plain") }
+    }
+
+    private companion object { const val LOG_COPY_MS = 120_000L }
 
     /** Start phone sensors (call once permissions are granted). */
     fun startPhoneSensors() {
         location.start()
         motion.start()
+        maneuvers.start()
     }
 
     /** A new transport for [device], or null if Bluetooth can't find it. */
@@ -91,10 +123,30 @@ class VLinkApp : Application() {
     }
 
     /** Hand the adapter to the signal finder: stop live polling but keep the service running. */
-    fun pauseLink() = connection.stop()
+    suspend fun pauseLink() {
+        connection.stopAndRelease()
+        kotlinx.coroutines.delay(800) // let the adapter drop the old Bluetooth link
+    }
+
+    /**
+     * "Close app": drop the adapter link, stop GPS and motion sensors and the background
+     * service. The activity then finishes itself.
+     */
+    fun shutdown() {
+        com.dreyev.vlink.data.AppLog.event("close app")
+        scope.launch(Dispatchers.IO) { copyAppLog() }
+        efficiency.save()
+        trips.stop()
+        maneuvers.stop()
+        connection.stop()
+        simulated = false
+        location.stop()
+        motion.stop()
+        stopService(Intent(this, ObdService::class.java))
+    }
 
     /** Give the adapter back to the dashboard after the signal finder. */
-    fun resumeLink() { if (simulated) startDemo() else autoConnect() }
+    fun resumeLink() { if (simulated) startDemo(demoElectric) else autoConnect() }
 
     fun connect(device: SavedDevice) {
         val factory = transportFor(device) ?: return
@@ -116,9 +168,11 @@ class VLinkApp : Application() {
         if (scanner.isEnabled) connect(saved)
     }
 
-    fun startDemo() {
+    /** Demo mode without a car: [electric] answers like an EV, so the EV layout can be checked at home. */
+    fun startDemo(electric: Boolean = false) {
         simulated = true
-        connection.start({ SimulatedElm327() }, simulated = true)
+        demoElectric = electric
+        connection.start({ SimulatedElm327(electric = electric) }, simulated = true)
     }
 
     fun disconnect() {

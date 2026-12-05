@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import com.android.resources.Density
@@ -23,6 +25,9 @@ import com.dreyev.vlink.obd.UnitSystem
 import com.dreyev.vlink.obd.TempUnit
 import com.dreyev.vlink.obd.VehicleState
 import com.dreyev.vlink.obd.VehicleStore
+import com.dreyev.vlink.ui.FitToHeight
+import com.dreyev.vlink.ui.DynamicsScreen
+import com.dreyev.vlink.ui.DynamicsLandscape
 import com.dreyev.vlink.ui.BottomTabs
 import com.dreyev.vlink.ui.C
 import com.dreyev.vlink.ui.DriveLandscape
@@ -42,28 +47,35 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
 /** Renders each dashboard screen with data that went through the real simulator → parser → poller path. */
 class ScreenshotTest {
+    @Before fun offlineMaps() { com.dreyev.vlink.ui.MapsSwitch.offline = true }
+
     @get:Rule
     val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5, maxPercentDifference = 0.1)
 
-    private fun portrait(tab: Tab, u: UnitPrefs = UnitPrefs(), theme: ThemeMode = ThemeMode.DARK) {
-        val s = TestStates.simulated()
+    private fun portrait(tab: Tab, u: UnitPrefs = UnitPrefs(), theme: ThemeMode = ThemeMode.DARK, ev: Boolean = false) {
+        val s = TestStates.simulated().let { if (ev) TestStates.ev(it) else it }
         val now = System.currentTimeMillis()
         paparazzi.snapshot {
             VLinkTheme(theme) {
                 Column(Modifier.fillMaxSize().background(C.bg)) {
                     val (title, dot) = linkTitle(s)
                     ScreenHeader(if (tab == Tab.DRIVE) title else tab.title, linkSubtitle(s), dot, {}) { EnginePill(s) }
-                    Box(Modifier.fillMaxWidth().weight(1f)) {
-                        when (tab) {
-                            Tab.DRIVE -> DriveScreen(s, u, now)
-                            Tab.TIRES -> TiresScreen(s, u, now)
-                            Tab.VEHICLE -> VehicleScreen(s, u, TestStates.trail)
-                            Tab.MAP -> MapScreen(s, u, TestStates.trail) {}
+                    if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, TestStates.trail) {} }
+                    else FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
+                        Box(Modifier.fillMaxWidth()) {
+                            when (tab) {
+                                Tab.DRIVE -> DriveScreen(s, u, now, {}, {})
+                                Tab.DYNAMICS -> DynamicsScreen(s, u)
+                                Tab.TIRES -> TiresScreen(s, u, now)
+                                Tab.VEHICLE -> VehicleScreen(s, u, TestStates.trail)
+                                Tab.MAP -> Unit
+                            }
                         }
                     }
                     BottomTabs(Tab.entries, tab) {}
@@ -75,6 +87,49 @@ class ScreenshotTest {
     @Test fun drivePortrait() = portrait(Tab.DRIVE)
     @Test fun tiresPortrait() = portrait(Tab.TIRES)
     @Test fun vehiclePortrait() = portrait(Tab.VEHICLE)
+    @Test fun dynamicsPortrait() = portrait(Tab.DYNAMICS)
+    @Test fun dynamicsLandscape() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val s = TestStates.simulated()
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { DynamicsLandscape(s, UnitPrefs()) } } } } }
+    }
+    @Test fun dynamicsLandscapeLogging() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val s = TestStates.simulated()
+        val m = com.dreyev.vlink.ui.ManeuverLogState(active = true, marks = 2, onMark = {})
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { DynamicsLandscape(s, UnitPrefs(), m) } } } } }
+    }
+    @Test fun vehicleIoniq5() = portrait(Tab.VEHICLE, ev = true)
+    /** Full landscape screen with the header, while the adapter is lost (demo at a desk). */
+    @Test fun landscapeReconnecting() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val base = TestStates.ev(TestStates.simulated())
+        val s = base.copy(link = base.link.copy(state = com.dreyev.vlink.obd.LinkState.ERROR, message = "Adapter not responding, retrying in 5 s"))
+        paparazzi.snapshot {
+            VLinkTheme {
+                Column(Modifier.fillMaxSize().background(C.bg)) {
+                    androidx.compose.foundation.layout.Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                    ) {
+                        com.dreyev.vlink.ui.LogoChip()
+                        com.dreyev.vlink.ui.LinkIcon(s) {}
+                        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                        com.dreyev.vlink.ui.LandscapeStatus(s)
+                        com.dreyev.vlink.ui.TopTabs(Tab.entries, Tab.DRIVE) {}
+                        com.dreyev.vlink.ui.SettingsButton {}
+                    }
+                    FitToHeight(Modifier.fillMaxWidth().weight(1f)) { Box(Modifier.fillMaxWidth()) { DriveLandscape(s, UnitPrefs(), {}, {}) } }
+                }
+            }
+        }
+    }
+
+    @Test fun vehicleLandscape() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val s = TestStates.ev(TestStates.simulated())
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { com.dreyev.vlink.ui.VehicleLandscape(s, UnitPrefs(), TestStates.trail) } } } } }
+    }
     @Test fun mapPortrait() = portrait(Tab.MAP)
     @Test fun driveLight() = portrait(Tab.DRIVE, theme = ThemeMode.LIGHT)
     @Test fun tiresLight() = portrait(Tab.TIRES, theme = ThemeMode.LIGHT)
@@ -87,7 +142,7 @@ class ScreenshotTest {
             VLinkTheme {
                 Column(Modifier.fillMaxSize().background(C.bg)) {
                     ScreenHeader("VLink connected", "Bluetooth Classic · ELM327 · 14 Hz", C.green, {}) { EnginePill(s) }
-                    Box(Modifier.fillMaxWidth().weight(1f)) { DriveScreen(s, UnitPrefs(), System.currentTimeMillis()) }
+                    FitToHeight(Modifier.fillMaxWidth().weight(1f)) { Box(Modifier.fillMaxWidth()) { DriveScreen(s, UnitPrefs(), System.currentTimeMillis(), {}, {}) } }
                     BottomTabs(Tab.entries, Tab.DRIVE) {}
                 }
             }
@@ -99,33 +154,92 @@ class ScreenshotTest {
         val s = TestStates.ev(TestStates.simulated()).copy(
             hvPowerKw = Reading(-38.0, Source.MFR, "7E4", t), rearMotorKw = Reading(-30.0, Source.MFR, "7E3", t),
             motorRpmFront = Reading(0.0, Source.MFR, "7E4", t),
-        )
+        ).let { it.copy(efficiency = it.efficiency?.copy(instant = null, recovering = true)) }
         paparazzi.snapshot {
             VLinkTheme {
                 Column(Modifier.fillMaxSize().background(C.bg)) {
                     ScreenHeader("VLink connected", "Bluetooth Classic · ELM327 · 14 Hz", C.green, {}) { EnginePill(s) }
-                    Box(Modifier.fillMaxWidth().weight(1f)) { DriveScreen(s, UnitPrefs(), t) }
+                    FitToHeight(Modifier.fillMaxWidth().weight(1f)) { Box(Modifier.fillMaxWidth()) { DriveScreen(s, UnitPrefs(), t, {}, {}) } }
                     BottomTabs(Tab.entries, Tab.DRIVE) {}
                 }
             }
         }
     }
 
+    @Test fun mapLandscape() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val s = TestStates.ev(TestStates.simulated())
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { MapScreen(s, UnitPrefs(), TestStates.trail) {} } } }
+    }
+
     @Test fun driveLandscapeIoniq5() {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
         val s = TestStates.ev(TestStates.simulated())
-        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { DriveLandscape(s, UnitPrefs()) } } }
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { DriveLandscape(s, UnitPrefs(), {}, {}) } } } } }
     }
 
     @Test fun driveLandscape() {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
         val s = TestStates.simulated()
-        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { DriveLandscape(s, UnitPrefs()) } } }
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { DriveLandscape(s, UnitPrefs(), {}, {}) } } } } }
     }
 
     @Test fun tiresLandscape() {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
         val s = TestStates.simulated()
-        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { TiresLandscape(s, UnitPrefs(), System.currentTimeMillis()) } } }
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { FitToHeight(Modifier.fillMaxSize()) { Box(Modifier.fillMaxWidth()) { TiresLandscape(s, UnitPrefs(), System.currentTimeMillis()) } } } } }
+    }
+
+    /** Android Auto: the shared landscape dashboard on a 1240 × 600 @240 dpi car screen, scaled like the car presenter. */
+    private fun car(tab: Tab, live: com.dreyev.vlink.obd.ManeuverEvent? = null, reject: Boolean = false) {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(screenWidth = 1240, screenHeight = 600, xdpi = 240, ydpi = 240,
+            density = com.android.resources.Density.HIGH, orientation = ScreenOrientation.LANDSCAPE))
+        val s = TestStates.ev(TestStates.simulated())
+        paparazzi.snapshot {
+            VLinkTheme {
+                Box(Modifier.fillMaxSize().background(C.bg)) {
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(minOf(1.5f, 1240 / 900f, 600 / 412f), 1f)) {
+                        com.dreyev.vlink.ui.LandscapeDashboard(s, UnitPrefs(), tab, {}, TestStates.trail, System.currentTimeMillis(), false, {}, {}, {}, {}, {}, headerEnd = 64.dp, liveEvent = live, onRejectLive = if (reject) ({ _ -> }) else null)
+                    }
+                }
+            }
+        }
+    }
+    @Test fun carDrive() = car(Tab.DRIVE)
+    @Test fun carDriveManeuverChip() = car(
+        Tab.DRIVE,
+        com.dreyev.vlink.obd.ManeuverEvent(com.dreyev.vlink.obd.ManeuverType.LANE_CHANGE_UNSIGNALED, 1, 0, 5_000, 100.0, 3.2, 3.2, 2.0, 0.06, 0.0, false, false),
+    )
+    /** Phone landscape: the chip has a "Not right" button. */
+    @Test fun dynamicsManeuverChipReject() = car(
+        Tab.DYNAMICS,
+        com.dreyev.vlink.obd.ManeuverEvent(com.dreyev.vlink.obd.ManeuverType.QUICK_LANE_CHANGE, -1, 0, 2_000, 100.0, -3.2, -3.2, -3.0, 0.25, 0.0, false, false),
+        reject = true,
+    )
+    @Test fun carDynamics() = car(Tab.DYNAMICS)
+    @Test fun carTires() = car(Tab.TIRES)
+    @Test fun carVehicle() = car(Tab.VEHICLE)
+    @Test fun carMap() = car(Tab.MAP)
+
+    /** Parked on a DC charger: power reads CHARGING, efficiency says CHARGING (not regen). */
+    @Test fun carDriveCharging() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(screenWidth = 1240, screenHeight = 600, xdpi = 240, ydpi = 240,
+            density = com.android.resources.Density.HIGH, orientation = ScreenOrientation.LANDSCAPE))
+        val base = TestStates.ev(TestStates.simulated())
+        val t = System.currentTimeMillis()
+        val s = base.copy(
+            hvPowerKw = com.dreyev.vlink.obd.Reading(-142.0, com.dreyev.vlink.obd.Source.MFR, "7E4", t),
+            speedKmh = com.dreyev.vlink.obd.Reading(0.0, com.dreyev.vlink.obd.Source.MFR, "7B3", t),
+            efficiency = base.efficiency?.copy(instant = null, charging = true),
+        )
+        paparazzi.snapshot {
+            VLinkTheme {
+                Box(Modifier.fillMaxSize().background(C.bg)) {
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(minOf(1.5f, 1240 / 900f, 600 / 412f), 1f)) {
+                        com.dreyev.vlink.ui.LandscapeDashboard(s, UnitPrefs(), Tab.DRIVE, {}, TestStates.trail, t, false, {}, {}, {}, {}, null)
+                    }
+                }
+            }
+        }
     }
 }

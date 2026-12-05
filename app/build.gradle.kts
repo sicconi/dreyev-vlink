@@ -28,8 +28,8 @@ android {
         // Google Play requires API 36 for new apps and updates since Aug 31, 2026.
         targetSdk = 36
         // Bump versionCode by 1 for every upload to Play; versionName is what users see.
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 19
+        versionName = "1.0.18"
 
         // Google Maps key: put MAPS_API_KEY=... in local.properties (gitignored) or the
         // MAPS_API_KEY environment variable. Never commit it. Without a key the app falls
@@ -88,6 +88,8 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.9.3")
+    // The car app library pulls in an old Fragment; ActivityResult APIs need 1.3+ (release lint check).
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
     implementation("androidx.datastore:datastore-preferences:1.1.1")

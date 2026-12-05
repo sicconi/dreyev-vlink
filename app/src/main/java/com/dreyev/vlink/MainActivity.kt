@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -43,6 +44,10 @@ import com.dreyev.vlink.ui.DriveScreen
 import com.dreyev.vlink.ui.EnginePill
 import com.dreyev.vlink.ui.LandscapeStatus
 import com.dreyev.vlink.ui.LogoChip
+import com.dreyev.vlink.ui.FitToHeight
+import com.dreyev.vlink.ui.DynamicsScreen
+import com.dreyev.vlink.ui.ManeuverLogState
+import com.dreyev.vlink.ui.DynamicsLandscape
 import com.dreyev.vlink.ui.MapScreen
 import com.dreyev.vlink.ui.RecordButton
 import com.dreyev.vlink.ui.ScreenHeader
@@ -54,9 +59,13 @@ import com.dreyev.vlink.ui.TiresScreen
 import com.dreyev.vlink.ui.TopTabs
 import com.dreyev.vlink.ui.VLinkTheme
 import com.dreyev.vlink.ui.VehicleScreen
+import com.dreyev.vlink.ui.VehicleLandscape
+import com.dreyev.vlink.ui.LinkIcon
+import com.dreyev.vlink.ui.LandscapeDashboard
 import com.dreyev.vlink.ui.linkSubtitle
 import com.dreyev.vlink.ui.linkTitle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as VLinkApp
@@ -90,8 +99,17 @@ class MainActivity : ComponentActivity() {
                         isAppearanceLightNavigationBars = !dark
                     }
                 }
-                LaunchedEffect(settings.keepScreenOn) {
-                    if (settings.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                // Keep the screen on only while the car is READY (engine running): once it is switched
+                // off, the phone dims and locks on its own timeout again.
+                val carOn by androidx.compose.runtime.produceState(false) {
+                    while (true) {
+                        val e = app.store.state.value.engine
+                        value = e != null && e.value == com.dreyev.vlink.obd.EngineState.ON && System.currentTimeMillis() - e.timeMs < 10_000
+                        kotlinx.coroutines.delay(2_000)
+                    }
+                }
+                LaunchedEffect(settings.keepScreenOn, carOn) {
+                    if (settings.keepScreenOn && carOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
                 Box(Modifier.fillMaxSize().background(C.bg).safeDrawingPadding()) { Dashboard(app) }
@@ -111,6 +129,7 @@ private fun Dashboard(app: VLinkApp) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1_000); now = System.currentTimeMillis() } }
     val u = settings.units
+    val mapScope = androidx.compose.runtime.rememberCoroutineScope()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     if (showSettings) {
@@ -122,30 +141,25 @@ private fun Dashboard(app: VLinkApp) {
     val trail = app.location.trail.toList()
 
     if (landscape) {
-        // Landscape: Drive, Tires and Map; Vehicle info lives in the Drive bottom strip.
-        val tabs = listOf(Tab.DRIVE, Tab.TIRES, Tab.MAP)
-        if (tab == Tab.VEHICLE) tab = Tab.DRIVE
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                LogoChip()
-                Column(Modifier.weight(1f)) {
-                    androidx.compose.material3.Text(title, color = C.text, fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp))
-                    androidx.compose.material3.Text(linkSubtitle(s), color = C.textFaint, fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp), maxLines = 1)
-                }
-                LandscapeStatus(s)
-                TopTabs(tabs, tab) { tab = it }
-                SettingsButton { showSettings = true }
-            }
-            if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, trail) { app.location.clearTrail() } }
-            else Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-                if (tab == Tab.DRIVE) DriveLandscape(s, u) else TiresLandscape(s, u, now)
-            }
-        }
+        val logging by app.maneuvers.active.collectAsState()
+        val marks by app.maneuvers.marks.collectAsState()
+        val review by app.maneuvers.review.collectAsState()
+        val live by app.maneuvers.live.collectAsState()
+        LandscapeDashboard(
+            s, u, tab, { tab = it }, trail, now,
+            settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }, { app.location.clearTrail() },
+            { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, { showSettings = true },
+            maneuverLog = ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection),
+            liveEvent = live,
+            mapPins = com.dreyev.vlink.ui.maneuverPins(review, u),
+            onRejectLive = { app.maneuvers.rejectLive(it) },
+        )
     } else {
         Column(Modifier.fillMaxSize()) {
             when (tab) {
                 Tab.DRIVE -> ScreenHeader(title, linkSubtitle(s), dot, { showSettings = true }) { EnginePill(s) }
-                Tab.TIRES -> ScreenHeader("Tires & chassis", if (s.link.state == LinkState.CONNECTED) "TPMS via ${s.profileName ?: "manufacturer PIDs"}" else linkSubtitle(s), dot, { showSettings = true }) { EnginePill(s) }
+                Tab.DYNAMICS -> ScreenHeader("Dynamics", linkSubtitle(s), dot, { showSettings = true }) { EnginePill(s) }
+                Tab.TIRES -> ScreenHeader("Tires", if (s.link.state == LinkState.CONNECTED) "TPMS via ${s.profileName ?: "manufacturer PIDs"}" else linkSubtitle(s), dot, { showSettings = true }) { EnginePill(s) }
                 Tab.VEHICLE -> ScreenHeader(
                     "Vehicle & GPS",
                     listOfNotNull(s.link.protocol, s.batteryV?.value?.let { "%.1f V".format(it) }, if (s.link.simulated) "simulated" else null).joinToString(" · ").ifEmpty { linkSubtitle(s) },
@@ -153,14 +167,27 @@ private fun Dashboard(app: VLinkApp) {
                 ) { RecordButton(recording != null) { app.trips.toggle() } }
                 Tab.MAP -> ScreenHeader("Map", s.gps?.value?.let { "GPS ±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "Waiting for GPS fix", dot, { showSettings = true }) { EnginePill(s) }
             }
-            if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, u, trail) { app.location.clearTrail() } }
-            else Box(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
-                when (tab) {
-                    Tab.DRIVE -> DriveScreen(s, u, now)
-                    Tab.TIRES -> TiresScreen(s, u, now)
-                    Tab.VEHICLE -> VehicleScreen(s, u, trail)
-                    Tab.MAP -> Unit
+            val livePortrait by app.maneuvers.live.collectAsState()
+            val reviewPortrait by app.maneuvers.review.collectAsState()
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+            if (tab == Tab.MAP) Box(Modifier.fillMaxSize()) { MapScreen(s, u, trail, settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }, com.dreyev.vlink.ui.maneuverPins(reviewPortrait, u)) { app.location.clearTrail() } }
+            else FitToHeight(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize()) {
+                    when (tab) {
+                        Tab.DRIVE -> DriveScreen(s, u, now, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
+                        Tab.DYNAMICS -> {
+                            val logging by app.maneuvers.active.collectAsState()
+                            val marks by app.maneuvers.marks.collectAsState()
+                            val review by app.maneuvers.review.collectAsState()
+                            DynamicsScreen(s, u, ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection))
+                        }
+                        Tab.TIRES -> TiresScreen(s, u, now)
+                        Tab.VEHICLE -> VehicleScreen(s, u, trail, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
+                        Tab.MAP -> Unit
+                    }
                 }
+            }
+            livePortrait?.let { com.dreyev.vlink.ui.ManeuverChip(it, Modifier.align(Alignment.TopCenter).padding(top = 4.dp)) { app.maneuvers.rejectLive(it) } }
             }
             BottomTabs(Tab.entries, tab) { tab = it }
         }
