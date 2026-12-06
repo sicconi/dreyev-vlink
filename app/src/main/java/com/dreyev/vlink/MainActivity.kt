@@ -149,7 +149,7 @@ private fun Dashboard(app: VLinkApp) {
             s, u, tab, { tab = it }, trail, now,
             settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }, { app.location.clearTrail() },
             { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, { showSettings = true },
-            maneuverLog = ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection),
+            maneuverLog = ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection, app.maneuvers.tuning),
             liveEvent = live,
             mapPins = com.dreyev.vlink.ui.maneuverPins(review, u),
             onRejectLive = { app.maneuvers.rejectLive(it) },
@@ -169,8 +169,15 @@ private fun Dashboard(app: VLinkApp) {
             }
             val livePortrait by app.maneuvers.live.collectAsState()
             val reviewPortrait by app.maneuvers.review.collectAsState()
+            var pickedPin by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
             Box(Modifier.fillMaxWidth().weight(1f)) {
-            if (tab == Tab.MAP) Box(Modifier.fillMaxSize()) { MapScreen(s, u, trail, settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }, com.dreyev.vlink.ui.maneuverPins(reviewPortrait, u)) { app.location.clearTrail() } }
+            if (tab == Tab.MAP) Box(Modifier.fillMaxSize()) { MapScreen(
+                    s, u, trail, settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } },
+                    com.dreyev.vlink.ui.maneuverPins(reviewPortrait, u, withRejected = true), { id -> pickedPin = id },
+                ) { app.location.clearTrail() }
+                reviewPortrait.firstOrNull { it.id == pickedPin }?.let { r ->
+                    com.dreyev.vlink.ui.ManeuverDetailsDialog(r, u, app.maneuvers.tuning, app.maneuvers::objectTo, app.maneuvers::undoObjection) { pickedPin = null }
+                } }
             else FitToHeight(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
                     when (tab) {
@@ -179,7 +186,7 @@ private fun Dashboard(app: VLinkApp) {
                             val logging by app.maneuvers.active.collectAsState()
                             val marks by app.maneuvers.marks.collectAsState()
                             val review by app.maneuvers.review.collectAsState()
-                            DynamicsScreen(s, u, ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection))
+                            DynamicsScreen(s, u, ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection, app.maneuvers.tuning))
                         }
                         Tab.TIRES -> TiresScreen(s, u, now)
                         Tab.VEHICLE -> VehicleScreen(s, u, trail, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })

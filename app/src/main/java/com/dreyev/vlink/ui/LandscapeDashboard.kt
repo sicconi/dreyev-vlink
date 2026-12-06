@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -59,7 +61,15 @@ fun LandscapeDashboard(
             if (headerEnd > 0.dp) Spacer(Modifier.width(headerEnd))
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            if (tab == Tab.MAP) MapScreen(s, u, trail, mapSatellite, onMapSatellite, mapPins, onClearTrail)
+            if (tab == Tab.MAP) {
+                // Phone: tap a pin for the event's details and a thumbs-down. The car map has no review.
+                var picked by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<Long?>(null) }
+                val pins = if (maneuverLog != null) maneuverPins(maneuverLog.review, u, withRejected = true) else mapPins
+                MapScreen(s, u, trail, mapSatellite, onMapSatellite, pins, if (maneuverLog != null) ({ id: Long -> picked = id }) else null, onClearTrail)
+                val log = maneuverLog
+                val r = log?.review?.firstOrNull { it.id == picked }
+                if (log != null && r != null) ManeuverDetailsDialog(r, u, log.tuning, log.onObject, log.onUndo) { picked = null }
+            }
             else FitToHeight(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
                     when (tab) {

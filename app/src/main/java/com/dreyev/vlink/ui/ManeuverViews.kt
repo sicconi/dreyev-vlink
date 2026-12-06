@@ -17,6 +17,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,17 +67,7 @@ fun ManeuverChip(e: ManeuverEvent, modifier: Modifier = Modifier, onReject: (() 
     ) {
         Text(arrow, color = color, fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Text(maneuverShortName(e.type), color = color, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        if (onReject != null) androidx.compose.foundation.layout.Box(
-            Modifier.size(52.dp).clip(androidx.compose.foundation.shape.CircleShape).background(C.red)
-                .border(2.dp, C.redSoft, androidx.compose.foundation.shape.CircleShape)
-                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Not right", onClick = onReject),
-            contentAlignment = Alignment.Center,
-        ) {
-            androidx.compose.foundation.Image(
-                androidx.compose.ui.res.painterResource(com.dreyev.vlink.R.drawable.ic_thumb_down), contentDescription = "Not right",
-                modifier = Modifier.size(28.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color.White),
-            )
-        }
+        if (onReject != null) ThumbDownButton(onClick = onReject)
     }
 }
 
@@ -89,8 +81,12 @@ fun ManeuverReviewDialog(
     u: UnitPrefs,
     onObject: (Long) -> Unit,
     onUndo: (Long) -> Unit,
+    tuning: ManeuverTuning? = null,
     onDismiss: () -> Unit,
 ) {
+    // Tapping a row opens that event's details card.
+    var detail by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Long?>(null) }
+    items.firstOrNull { it.id == detail }?.let { r -> ManeuverDetailsDialog(r, u, tuning, onObject, onUndo) { detail = null }; return }
     val kept = items.filter { !it.objected }.map { it.event }
     val score = ManeuverTuning.smoothness(kept)
     val time = SimpleDateFormat("h:mm:ss a", Locale.US)
@@ -110,12 +106,12 @@ fun ManeuverReviewDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Everything here counts as correct. Tap \"Not right\" on anything the app got wrong; it gets stricter for that kind of event.", color = C.textFaint, fontSize = 12.sp)
+                Text("Everything here counts as correct. Tap the thumbs-down on anything the app got wrong; it gets stricter for that kind of event.", color = C.textFaint, fontSize = 12.sp)
                 LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(items.reversed(), key = { it.id }) { r ->
                         val e = r.event
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Column(Modifier.weight(1f)) {
+                            Column(Modifier.weight(1f).clickable { detail = r.id }) {
                                 Text(
                                     maneuverShortName(e.type) + " · " + e.sideName,
                                     color = if (r.objected) C.textFaint else maneuverColor(e.type), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
@@ -125,9 +121,14 @@ fun ManeuverReviewDialog(
                                         (if (r.objected) " · marked not right" else ""),
                                     color = C.textFaint, fontSize = 12.sp,
                                 )
+                                Text(
+                                    "%.2f g · %.1f° · ".format(Locale.US, e.peakLatG, kotlin.math.abs(e.peakHeadingDeg)) +
+                                        (if (e.signaled) "signal on" else "no signal") + (if (e.fitT != 0.0) " · strength %.1f".format(Locale.US, kotlin.math.abs(e.fitT)) else ""),
+                                    color = C.textFaint, fontSize = 12.sp,
+                                )
                             }
                             if (r.objected) TextButton({ onUndo(r.id) }) { Text("Undo", color = C.textDim) }
-                            else TextButton({ onObject(r.id) }) { Text("Not right", color = C.red, fontWeight = FontWeight.SemiBold) }
+                            else ThumbDownButton(44.dp) { onObject(r.id) }
                         }
                     }
                 }
@@ -136,14 +137,100 @@ fun ManeuverReviewDialog(
     )
 }
 
-/** This drive's events (except ones marked "Not right") as map pins. */
-fun maneuverPins(items: List<com.dreyev.vlink.data.ManeuverLogger.Reviewed>, u: UnitPrefs): List<MapPin> {
-    val fmt = java.text.SimpleDateFormat("h:mm:ss a", java.util.Locale.US)
-    return items.filter { !it.objected && it.lat != null && it.lon != null }.map { r ->
+/**
+ * This drive's events as map pins. On the phone ([withRejected]) rejected ones stay as faded pins,
+ * so a rejection can be taken back from the map; the car map leaves them out.
+ */
+fun maneuverPins(items: List<com.dreyev.vlink.data.ManeuverLogger.Reviewed>, u: UnitPrefs, withRejected: Boolean = false): List<MapPin> {
+    val fmt = SimpleDateFormat("h:mm:ss a", Locale.US)
+    return items.filter { (withRejected || !it.objected) && it.lat != null && it.lon != null }.map { r ->
         val e = r.event
         MapPin(
             r.id, r.lat!!, r.lon!!, maneuverColor(e.type), maneuverShortName(e.type) + " · " + e.sideName,
-            fmt.format(java.util.Date(e.startMs)) + " · " + UnitPrefs.fmt(u.speed(e.speedKmh), 0) + " " + u.speedUnit,
+            fmt.format(Date(e.startMs)) + " · " + UnitPrefs.fmt(u.speed(e.speedKmh), 0) + " " + u.speedUnit,
+            faded = r.objected,
+        )
+    }
+}
+
+/** The measurements behind a detection, as label / value pairs for the details card. */
+fun maneuverFacts(e: ManeuverEvent, u: UnitPrefs, t: ManeuverTuning?): List<Pair<String, String>> {
+    val fmt = SimpleDateFormat("h:mm:ss a", Locale.US)
+    val metres = { m: Double -> if (!u.imperial) "%.1f m".format(Locale.US, m) else "%.1f ft".format(Locale.US, m * 3.28084) }
+    val needed = t?.let {
+        when (e.type) {
+            ManeuverType.LANE_CHANGE_SMOOTH -> it.laneT
+            ManeuverType.LANE_CHANGE_UNSIGNALED -> it.unsignaledT
+            ManeuverType.QUICK_LANE_CHANGE -> if (e.signaled) it.laneT else it.quickT
+            ManeuverType.ABORTED_LANE_CHANGE -> it.abortT
+            ManeuverType.DRIFT_CORRECTED -> null
+        }
+    }
+    return buildList {
+        add("Started" to fmt.format(Date(e.startMs)))
+        add("Duration" to "%.1f s".format(Locale.US, e.durationS))
+        add("Speed" to UnitPrefs.fmt(u.speed(e.speedKmh), 0) + " " + u.speedUnit)
+        add("Turn signal" to when { e.signaled -> "on, " + e.sideName; e.wrongSignal -> "wrong side"; else -> "off" })
+        add("Peak lateral" to "%.2f g".format(Locale.US, e.peakLatG))
+        add("Peak heading change" to "%.1f°".format(Locale.US, kotlin.math.abs(e.peakHeadingDeg)))
+        when (e.type) {
+            ManeuverType.DRIFT_CORRECTED -> {
+                add("Drift before correction" to metres(e.creepM) + t?.let { " (needs ≥ " + metres(it.driftCreepM) + ")" }.orEmpty())
+                e.busyAfterRatio?.let { add("Steering after" to "%.1f× your usual".format(Locale.US, it)) }
+            }
+            ManeuverType.ABORTED_LANE_CHANGE -> add("Out and back" to metres(kotlin.math.abs(e.peakOffsetM)))
+            else -> add("Sideways move" to metres(kotlin.math.abs(e.netOffsetM)))
+        }
+        if (e.fitT != 0.0) add("Detection strength" to "%.1f".format(Locale.US, kotlin.math.abs(e.fitT)) + (needed?.let { " (needs ≥ %.1f)".format(Locale.US, it) } ?: ""))
+        if (e.steerReversals > 0) add("Steering reversals" to e.steerReversals.toString())
+    }
+}
+
+/** One event: what was detected, the numbers behind it, and thumbs-down / undo. */
+@Composable
+fun ManeuverDetailsDialog(
+    r: ManeuverLogger.Reviewed, u: UnitPrefs, tuning: ManeuverTuning?,
+    onObject: (Long) -> Unit, onUndo: (Long) -> Unit, onDismiss: () -> Unit,
+) {
+    val e = r.event
+    val color = maneuverColor(e.type)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = C.card,
+        title = {
+            Column {
+                Text(maneuverShortName(e.type) + " · " + e.sideName, color = if (r.objected) C.textFaint else color, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                if (r.objected) Text("You marked this not right", color = C.redSoft, fontSize = 14.sp)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((k, v) in maneuverFacts(e, u, tuning)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(k, color = C.textDim, fontSize = 15.sp)
+                    Text(v, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text("Close", color = C.obd, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) } },
+        dismissButton = {
+            if (r.objected) TextButton({ onUndo(r.id) }) { Text("Undo", color = C.textDim, fontSize = 16.sp) }
+            else ThumbDownButton { onObject(r.id); onDismiss() }
+        },
+    )
+}
+
+/** Round red thumbs-down: "the app got this wrong". */
+@Composable
+fun ThumbDownButton(size: androidx.compose.ui.unit.Dp = 52.dp, onClick: () -> Unit) {
+    androidx.compose.foundation.layout.Box(
+        Modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape).background(C.red)
+            .border(2.dp, C.redSoft, androidx.compose.foundation.shape.CircleShape)
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Not right", onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(com.dreyev.vlink.R.drawable.ic_thumb_down), contentDescription = "Not right",
+            modifier = Modifier.size(size * 0.54f), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color.White),
         )
     }
 }

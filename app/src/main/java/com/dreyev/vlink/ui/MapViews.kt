@@ -71,7 +71,7 @@ fun mapsAvailable(): Boolean = BuildConfig.HAS_MAPS_KEY && !MapsSwitch.offline &
  * when no Maps key is built in.
  */
 /** A detected maneuver shown on the map: colored like its chip; tap it for type and time. */
-data class MapPin(val id: Long, val lat: Double, val lon: Double, val color: androidx.compose.ui.graphics.Color, val title: String, val snippet: String)
+data class MapPin(val id: Long, val lat: Double, val lon: Double, val color: androidx.compose.ui.graphics.Color, val title: String, val snippet: String, val faded: Boolean = false)
 
 @Composable
 fun TraceMap(
@@ -86,6 +86,8 @@ fun TraceMap(
     camera: CameraPositionState? = null,
     onUserMove: () -> Unit = {},
     pins: List<MapPin> = emptyList(),
+    /** Set: tapping a pin calls this instead of showing the map's own bubble. */
+    onPinClick: ((Long) -> Unit)? = null,
 ) {
     if (!mapsAvailable()) {
         Box(modifier.background(C.cardInner)) {
@@ -141,8 +143,9 @@ fun TraceMap(
             val hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(p.color.toArgb(), it) }
             com.google.maps.android.compose.Marker(
                 state = com.google.maps.android.compose.rememberMarkerState(key = p.id.toString(), position = LatLng(p.lat, p.lon)),
-                title = p.title, snippet = p.snippet,
+                title = p.title, snippet = p.snippet, alpha = if (p.faded) 0.35f else 1f,
                 icon = com.google.android.gms.maps.model.BitmapDescriptorFactory.defaultMarker(hsv[0]),
+                onClick = { if (onPinClick != null) { onPinClick(p.id); true } else false },
             )
         }
         if (last != null) {
@@ -177,6 +180,7 @@ fun MapScreen(
     s: VehicleState, u: UnitPrefs, trail: List<Pair<Double, Double>>,
     satelliteSetting: Boolean? = null, onSatelliteChange: (Boolean) -> Unit = {},
     pins: List<MapPin> = emptyList(),
+    onPinClick: ((Long) -> Unit)? = null,
     onClear: () -> Unit,
 ) {
     var follow by rememberSaveable { mutableStateOf(true) }
@@ -191,7 +195,7 @@ fun MapScreen(
     Box(Modifier.fillMaxSize()) {
         TraceMap(
             trail, if (moving) s.gps?.value?.headingDeg else null, Modifier.fillMaxSize(), follow = follow, zoom = 16.5f, noticeTop = 84.dp,
-            satellite = satellite, camera = camera, onUserMove = { follow = false }, pins = pins,
+            satellite = satellite, camera = camera, onUserMove = { follow = false }, pins = pins, onPinClick = onPinClick,
         )
         if (live) {
             // Top right: map / satellite. Right side: zoom in, zoom out.
