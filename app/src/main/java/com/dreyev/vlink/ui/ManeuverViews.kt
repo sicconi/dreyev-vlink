@@ -82,11 +82,12 @@ fun ManeuverReviewDialog(
     onObject: (Long) -> Unit,
     onUndo: (Long) -> Unit,
     tuning: ManeuverTuning? = null,
+    clips: Map<Long, android.net.Uri> = emptyMap(),
     onDismiss: () -> Unit,
 ) {
     // Tapping a row opens that event's details card.
     var detail by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Long?>(null) }
-    items.firstOrNull { it.id == detail }?.let { r -> ManeuverDetailsDialog(r, u, tuning, onObject, onUndo) { detail = null }; return }
+    items.firstOrNull { it.id == detail }?.let { r -> ManeuverDetailsDialog(r, u, tuning, onObject, onUndo, clips[r.id]) { detail = null }; return }
     val kept = items.filter { !it.objected }.map { it.event }
     val score = ManeuverTuning.smoothness(kept)
     val time = SimpleDateFormat("h:mm:ss a", Locale.US)
@@ -190,8 +191,12 @@ fun maneuverFacts(e: ManeuverEvent, u: UnitPrefs, t: ManeuverTuning?): List<Pair
 @Composable
 fun ManeuverDetailsDialog(
     r: ManeuverLogger.Reviewed, u: UnitPrefs, tuning: ManeuverTuning?,
-    onObject: (Long) -> Unit, onUndo: (Long) -> Unit, onDismiss: () -> Unit,
+    onObject: (Long) -> Unit, onUndo: (Long) -> Unit,
+    /** The rear-camera clip of this event, when one was saved. */
+    clip: android.net.Uri? = null,
+    onDismiss: () -> Unit,
 ) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val e = r.event
     val color = maneuverColor(e.type)
     AlertDialog(
@@ -209,6 +214,16 @@ fun ManeuverDetailsDialog(
                     Text(k, color = C.textDim, fontSize = 15.sp)
                     Text(v, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
+                if (clip != null) Text(
+                    "▶  Play clip",
+                    Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).border(1.5.dp, C.obd, RoundedCornerShape(22.dp))
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                            val i = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(clip, "video/mp4")
+                                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { ctx.startActivity(i) }
+                        }.padding(vertical = 12.dp),
+                    color = C.obd, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
             }
         },
         confirmButton = { TextButton(onDismiss) { Text("Close", color = C.obd, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) } },

@@ -139,6 +139,7 @@ private fun Dashboard(app: VLinkApp) {
     }
     val (title, dot) = linkTitle(s)
     val trail = app.location.trail.toList()
+    val clipsNow by app.clips.clips.collectAsState()
 
     if (landscape) {
         val logging by app.maneuvers.active.collectAsState()
@@ -149,7 +150,7 @@ private fun Dashboard(app: VLinkApp) {
             s, u, tab, { tab = it }, trail, now,
             settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }, { app.location.clearTrail() },
             { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, { showSettings = true },
-            maneuverLog = ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection, app.maneuvers.tuning),
+            maneuverLog = ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection, app.maneuvers.tuning, clipsNow),
             liveEvent = live,
             mapPins = com.dreyev.vlink.ui.maneuverPins(review, u),
             onRejectLive = { app.maneuvers.rejectLive(it) },
@@ -176,7 +177,7 @@ private fun Dashboard(app: VLinkApp) {
                     com.dreyev.vlink.ui.maneuverPins(reviewPortrait, u, withRejected = true), { id -> pickedPin = id },
                 ) { app.location.clearTrail() }
                 reviewPortrait.firstOrNull { it.id == pickedPin }?.let { r ->
-                    com.dreyev.vlink.ui.ManeuverDetailsDialog(r, u, app.maneuvers.tuning, app.maneuvers::objectTo, app.maneuvers::undoObjection) { pickedPin = null }
+                    com.dreyev.vlink.ui.ManeuverDetailsDialog(r, u, app.maneuvers.tuning, app.maneuvers::objectTo, app.maneuvers::undoObjection, clipsNow[r.id]) { pickedPin = null }
                 } }
             else FitToHeight(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
@@ -186,7 +187,7 @@ private fun Dashboard(app: VLinkApp) {
                             val logging by app.maneuvers.active.collectAsState()
                             val marks by app.maneuvers.marks.collectAsState()
                             val review by app.maneuvers.review.collectAsState()
-                            DynamicsScreen(s, u, ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection, app.maneuvers.tuning))
+                            DynamicsScreen(s, u, ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection, app.maneuvers.tuning, clipsNow))
                         }
                         Tab.TIRES -> TiresScreen(s, u, now)
                         Tab.VEHICLE -> VehicleScreen(s, u, trail, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })

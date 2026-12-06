@@ -28,6 +28,7 @@ class ObdService : LifecycleService() {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         try {
             ServiceCompat.startForeground(this, 1, notification("Connecting to adapter…"), types)
+            baseTypes = types
         } catch (e: Exception) {
             // Location permission missing → run as connected-device only. If Android refuses
             // that too (e.g. started from Android Auto in the background), keep the app alive
@@ -35,6 +36,7 @@ class ObdService : LifecycleService() {
             com.dreyev.vlink.data.AppLog.error("foreground start with location refused", e)
             try {
                 if (Build.VERSION.SDK_INT >= 29) ServiceCompat.startForeground(this, 1, notification("Connecting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+                baseTypes = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE else 0
             } catch (e2: Exception) {
                 com.dreyev.vlink.data.AppLog.error("foreground start refused", e2)
                 stopSelf()
@@ -42,18 +44,61 @@ class ObdService : LifecycleService() {
             }
         }
         val app = application as VLinkApp
+        if (wired) return START_STICKY
+        wired = true
         lifecycleScope.launch {
-            app.store.state.map { it.link.state to it.link.deviceName }.distinctUntilChanged().collect { (st, name) ->
+            kotlinx.coroutines.flow.combine(
+                app.store.state.map { it.link.state to it.link.deviceName }.distinctUntilChanged(), app.clips.recording,
+            ) { link, rec -> link to rec }.collect { (link, rec) ->
+                val (st, name) = link
                 val text = when (st) {
                     LinkState.CONNECTED -> "Connected to ${name ?: "adapter"}"
                     LinkState.CONNECTING, LinkState.INITIALIZING -> "Connecting to ${name ?: "adapter"}…"
                     LinkState.ERROR -> "Reconnecting to ${name ?: "adapter"}…"
                     LinkState.DISCONNECTED -> "Disconnected"
-                }
+                } + if (rec) " · camera recording event clips" else ""
                 getSystemService(NotificationManager::class.java).notify(1, notification(text))
             }
         }
+        // Event clips: the camera runs only while the setting is on and a drive is being logged.
+        lifecycleScope.launch {
+            kotlinx.coroutines.flow.combine(app.settings.map { it.eventClips }.distinctUntilChanged(), app.maneuvers.active) { on, active -> on to active }
+                .collect { (on, active) ->
+                    val granted = checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (on && granted && !cameraType) cameraType = addCameraType()
+                    if (on && granted && active && cameraType) app.clips.start(this@ObdService, displayRotation())
+                    else app.clips.stop()
+                }
+        }
         return START_STICKY
+    }
+
+    private var wired = false
+    private var baseTypes = 0
+    private var cameraType = false
+
+    /**
+     * Android lets a service use the camera in the background only if it declared that while the
+     * app was on screen. Android Auto or a reboot can start the service in the background: then
+     * this fails and clips stay off until the app is opened.
+     */
+    private fun addCameraType(): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return true
+        return try {
+            ServiceCompat.startForeground(this, 1, notification("Connecting…"), baseTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+            true
+        } catch (e: Exception) {
+            com.dreyev.vlink.data.AppLog.error("clips: camera not allowed for the background service (open the app to enable)", e)
+            false
+        }
+    }
+
+    private fun displayRotation(): Int =
+        getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation ?: 0
+
+    override fun onDestroy() {
+        (application as VLinkApp).clips.stop()
+        super.onDestroy()
     }
 
     private fun createChannel() {

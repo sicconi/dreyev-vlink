@@ -68,7 +68,7 @@ fun LandscapeDashboard(
                 MapScreen(s, u, trail, mapSatellite, onMapSatellite, pins, if (maneuverLog != null) ({ id: Long -> picked = id }) else null, onClearTrail)
                 val log = maneuverLog
                 val r = log?.review?.firstOrNull { it.id == picked }
-                if (log != null && r != null) ManeuverDetailsDialog(r, u, log.tuning, log.onObject, log.onUndo) { picked = null }
+                if (log != null && r != null) ManeuverDetailsDialog(r, u, log.tuning, log.onObject, log.onUndo, log.clips[r.id]) { picked = null }
             }
             else FitToHeight(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {

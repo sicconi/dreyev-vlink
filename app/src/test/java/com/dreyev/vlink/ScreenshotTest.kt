@@ -248,7 +248,7 @@ class ScreenshotTest {
         paparazzi.snapshot {
             VLinkTheme {
                 Box(Modifier.fillMaxSize().background(C.bg)) {
-                    com.dreyev.vlink.ui.ManeuverDetailsDialog(com.dreyev.vlink.data.ManeuverLogger.Reviewed(e.startMs, e), UnitPrefs(), com.dreyev.vlink.obd.ManeuverTuning(), {}, {}, {})
+                    com.dreyev.vlink.ui.ManeuverDetailsDialog(com.dreyev.vlink.data.ManeuverLogger.Reviewed(e.startMs, e), UnitPrefs(), com.dreyev.vlink.obd.ManeuverTuning(), {}, {}, android.net.Uri.parse("content://clip")) {}
                 }
             }
         }

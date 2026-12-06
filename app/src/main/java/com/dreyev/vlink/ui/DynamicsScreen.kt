@@ -57,6 +57,8 @@ data class ManeuverLogState(
     val onUndo: (Long) -> Unit = {},
     /** Current thresholds, so the details card can say what each detection needed. */
     val tuning: com.dreyev.vlink.obd.ManeuverTuning? = null,
+    /** Saved camera clips by event id. */
+    val clips: Map<Long, android.net.Uri> = emptyMap(),
 )
 
 @Composable
@@ -77,7 +79,7 @@ private fun ManeuverLogRow(m: ManeuverLogState, u: UnitPrefs, stacked: Boolean =
             if (m.active) ActionButton("Passenger: mark moment", C.lowAmber, m.onMark)
         }
     }
-    if (open) ManeuverReviewDialog(m.review, u, m.onObject, m.onUndo, m.tuning) { open = false }
+    if (open) ManeuverReviewDialog(m.review, u, m.onObject, m.onUndo, m.tuning, m.clips) { open = false }
 }
 
 @Composable
@@ -104,7 +106,7 @@ private fun ManeuverSideButtons(m: ManeuverLogState, u: UnitPrefs, modifier: Mod
         SideButton("Review", if (m.review.isEmpty()) null else "${m.review.size} · ${com.dreyev.vlink.obd.ManeuverTuning.smoothness(kept)}", C.obd, true, Modifier.weight(1f)) { open = true }
         SideButton("Mark", if (m.active) (if (m.marks > 0) "${m.marks} marked" else null) else "not logging", C.lowAmber, m.active, Modifier.weight(1f), m.onMark)
     }
-    if (open) ManeuverReviewDialog(m.review, u, m.onObject, m.onUndo, m.tuning) { open = false }
+    if (open) ManeuverReviewDialog(m.review, u, m.onObject, m.onUndo, m.tuning, m.clips) { open = false }
 }
 
 @Composable

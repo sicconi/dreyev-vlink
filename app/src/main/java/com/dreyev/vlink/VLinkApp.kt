@@ -47,6 +47,7 @@ class VLinkApp : Application() {
     lateinit var motion: PhoneMotion; private set
     lateinit var trips: com.dreyev.vlink.data.TripRecorder; private set
     lateinit var maneuvers: com.dreyev.vlink.data.ManeuverLogger; private set
+    lateinit var clips: com.dreyev.vlink.data.ClipRecorder; private set
     lateinit var finder: com.dreyev.vlink.diag.SignalFinder; private set
     private lateinit var connection: ObdConnection
     private var simulated = false
@@ -72,6 +73,8 @@ class VLinkApp : Application() {
         }
         trips = com.dreyev.vlink.data.TripRecorder(this, store, scope)
         maneuvers = com.dreyev.vlink.data.ManeuverLogger(this, store, motion, scope)
+        clips = com.dreyev.vlink.data.ClipRecorder(this, scope)
+        maneuvers.onEvent = { e -> clips.request(e.startMs, e.startMs, e.endMs, e.type.name.lowercase().replace('_', '-')) }
         efficiency = com.dreyev.vlink.data.EfficiencyMonitor(this, store, scope)
         finder = com.dreyev.vlink.diag.SignalFinder(this)
         motion.onCalibrated = { c -> scope.launch { settingsRepo.setMountCalibration(c.encode()) } }

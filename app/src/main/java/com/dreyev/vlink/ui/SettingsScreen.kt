@@ -204,6 +204,32 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
                 }
             }
+            // ---- Event clips (rear camera) ----
+            run {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+                    if (ok) scope.launch { app.settingsRepo.setEventClips(true) }
+                }
+                val recording by app.clips.recording.collectAsState()
+                DashCard(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Event clips (rear camera)", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "While a drive is logged, the rear camera records and keeps only the last 50 s. Each detected maneuver saves a 12 s clip " +
+                                    "(6 s before to 6 s after, no sound) to Downloads/dreyev-vlink/clips. Uses more battery and warms the phone. Off by default." +
+                                    if (recording) " Recording now." else "",
+                                color = C.textFaint, fontSize = 11.sp,
+                            )
+                        }
+                        Switch(settings.eventClips, { v ->
+                            val granted = ctx.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            if (v && !granted) askCamera.launch(android.Manifest.permission.CAMERA)
+                            else scope.launch { app.settingsRepo.setEventClips(v) }
+                        }, colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                    }
+                }
+            }
             DashCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

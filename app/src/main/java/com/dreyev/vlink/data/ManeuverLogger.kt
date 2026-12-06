@@ -237,7 +237,11 @@ class ManeuverLogger(
         return drive
     }
 
+    /** Called for every detected event (the app saves a camera clip around it when enabled). */
+    var onEvent: (ManeuverEvent) -> Unit = {}
+
     private fun write(d: Drive, e: ManeuverEvent) {
+        try { onEvent(e) } catch (x: Exception) { AppLog.error("maneuver: onEvent failed", x) }
         _lastEvent.value = e
         recordFix()
         // Pinned where the maneuver was halfway through.

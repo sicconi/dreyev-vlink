@@ -28,8 +28,8 @@ android {
         // Google Play requires API 36 for new apps and updates since Aug 31, 2026.
         targetSdk = 36
         // Bump versionCode by 1 for every upload to Play; versionName is what users see.
-        versionCode = 21
-        versionName = "1.0.20"
+        versionCode = 22
+        versionName = "1.0.21"
 
         // Google Maps key: put MAPS_API_KEY=... in local.properties (gitignored) or the
         // MAPS_API_KEY environment variable. Never commit it. Without a key the app falls
@@ -93,6 +93,11 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+    // Rear-camera event clips (optional setting)
+    implementation("androidx.camera:camera-camera2:1.4.1")
+    implementation("androidx.camera:camera-lifecycle:1.4.1")
+    implementation("androidx.camera:camera-video:1.4.1")
+    implementation("com.google.guava:guava:33.3.1-android")
     "sideloadImplementation"("androidx.car.app:app:1.7.0")
     // Google Maps (phone map tab, GPS card and Android Auto map page)
     implementation("com.google.android.gms:play-services-maps:19.2.0")
