@@ -73,10 +73,10 @@ private fun ManeuverLogRow(m: ManeuverLogState, u: UnitPrefs, stacked: Boolean =
         // Landscape column is narrow: stack the two buttons.
         if (stacked) {
             ActionButton(reviewLabel, C.obd) { open = true }
-            if (m.active) ActionButton("Passenger: mark moment", C.lowAmber, m.onMark)
+            if (m.active) ActionButton("Passenger: mark moment", C.lowAmber, onClick = m.onMark)
         } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ActionButton(reviewLabel, C.obd) { open = true }
-            if (m.active) ActionButton("Passenger: mark moment", C.lowAmber, m.onMark)
+            if (m.active) ActionButton("Passenger: mark moment", C.lowAmber, onClick = m.onMark)
         }
     }
     if (open) ManeuverReviewDialog(m.review, u, m.onObject, m.onUndo, m.tuning, m.clips) { open = false }

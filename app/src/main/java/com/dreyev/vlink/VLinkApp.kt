@@ -143,6 +143,7 @@ class VLinkApp : Application() {
         maneuvers.stop()
         connection.stop()
         simulated = false
+        _demo.value = null
         location.stop()
         motion.stop()
         stopService(Intent(this, ObdService::class.java))
@@ -154,6 +155,7 @@ class VLinkApp : Application() {
     fun connect(device: SavedDevice) {
         val factory = transportFor(device) ?: return
         simulated = false
+        _demo.value = null
         scope.launch { settingsRepo.setDevice(device) }
         connection.start(factory)
         try {
@@ -171,14 +173,29 @@ class VLinkApp : Application() {
         if (scanner.isEnabled) connect(saved)
     }
 
+    private val _demo = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
+    /** Running demo: false = gas car, true = EV, null = no demo (live adapter or nothing). */
+    val demo: StateFlow<Boolean?> = _demo
+
     /** Demo mode without a car: [electric] answers like an EV, so the EV layout can be checked at home. */
     fun startDemo(electric: Boolean = false) {
         simulated = true
         demoElectric = electric
+        _demo.value = electric
         connection.start({ SimulatedElm327(electric = electric) }, simulated = true)
     }
 
+    /** End the demo and go back to the saved adapter (live mode), if there is one. */
+    fun stopDemo() {
+        if (!simulated) return
+        simulated = false
+        _demo.value = null
+        connection.stop()
+        autoConnect()
+    }
+
     fun disconnect() {
+        _demo.value = null
         connection.stop()
         stopService(Intent(this, ObdService::class.java))
     }

@@ -100,17 +100,26 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                 }
                 if (!app.scanner.isAvailable) Text("This phone has no Bluetooth.", color = C.red, fontSize = 12.sp)
                 else if (!app.scanner.isEnabled) Text("Bluetooth is off. Turn it on to see your adapter.", color = C.mfr, fontSize = 12.sp)
-                devices.forEach { d -> DeviceRow(d, settings.device?.address == d.address) { app.connect(SavedDevice(d.address, d.name, d.kind)) } }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionButton(if (scanning) "Stop BLE scan" else "Scan for BLE adapters", C.obd) {
-                        if (scanning) app.scanner.stopBleScan() else app.scanner.startBleScan()
-                    }
+                // Above the (often long) list of paired devices, so demo and live mode are one tap apart.
+                ActionButton(if (scanning) "Stop BLE scan" else "Scan for BLE adapters", C.obd) {
+                    if (scanning) app.scanner.stopBleScan() else app.scanner.startBleScan()
                 }
                 // Demo mode without a car, as a gas car or as an EV (to check the EV layout at home).
+                // The running demo's button is filled; tap it again to stop and return to the adapter.
+                val demo by app.demo.collectAsState()
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionButton("Demo: gas car", C.phone) { app.startDemo(electric = false); onBack() }
-                    ActionButton("Demo: EV", C.phone) { app.startDemo(electric = true); onBack() }
+                    ActionButton(if (demo == false) "Stop demo: gas car" else "Demo: gas car", C.phone, filled = demo == false) {
+                        if (demo == false) app.stopDemo() else { app.startDemo(electric = false); onBack() }
+                    }
+                    ActionButton(if (demo == true) "Stop demo: EV" else "Demo: EV", C.phone, filled = demo == true) {
+                        if (demo == true) app.stopDemo() else { app.startDemo(electric = true); onBack() }
+                    }
                 }
+                if (demo != null) Text(
+                    if (settings.device != null) "Demo running. Stop it to reconnect to ${settings.device?.name}." else "Demo running. Stop it, then pick your adapter below.",
+                    color = C.phone, fontSize = 12.sp,
+                )
+                devices.forEach { d -> DeviceRow(d, settings.device?.address == d.address) { app.connect(SavedDevice(d.address, d.name, d.kind)) } }
             }
 
             // ---- Appearance ----
@@ -333,10 +342,11 @@ private fun DeviceRow(d: AdapterDevice, saved: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun ActionButton(label: String, color: Color, onClick: () -> Unit) {
+fun ActionButton(label: String, color: Color, filled: Boolean = false, onClick: () -> Unit) {
     Box(
-        Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).border(1.dp, color, RoundedCornerShape(22.dp))
+        Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).background(if (filled) color else Color.Transparent)
+            .border(1.dp, color, RoundedCornerShape(22.dp))
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+    ) { Text(label, color = if (filled) C.bg else color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
 }

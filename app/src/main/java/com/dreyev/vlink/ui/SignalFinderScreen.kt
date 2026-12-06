@@ -164,7 +164,7 @@ private fun StatusCard(st: FinderState, onStop: () -> Unit, onShare: () -> Unit)
             Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(C.track)) {
                 Box(Modifier.fillMaxWidth(st.progress.coerceIn(0.02f, 1f)).height(6.dp).clip(RoundedCornerShape(3.dp)).background(C.obd))
             }
-            ActionButton("Stop and save log", C.red, onStop)
+            ActionButton("Stop and save log", C.red, onClick = onStop)
         } else if (st.file != null) {
             Text(
                 st.savedPath?.let { "Log saved to $it" } ?: "Log saved in the app (${st.file.name}). Use Send logs below.",
