@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,19 +59,23 @@ fun ManeuverChip(e: ManeuverEvent, modifier: Modifier = Modifier, onReject: (() 
     val arrow = if (e.type == ManeuverType.ABORTED_LANE_CHANGE) "⇄" else if (e.side > 0) "←" else "→"
     Row(
         modifier.clip(RoundedCornerShape(30.dp)).background(C.card).border(3.dp, color, RoundedCornerShape(30.dp))
-            .padding(start = 22.dp, end = if (onReject != null) 8.dp else 22.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = 22.dp, end = if (onReject != null) 6.dp else 22.dp, top = if (onReject != null) 6.dp else 10.dp, bottom = if (onReject != null) 6.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(arrow, color = color, fontSize = 30.sp, fontWeight = FontWeight.Bold)
         Text(maneuverShortName(e.type), color = color, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        if (onReject != null) Text(
-            "Not right",
-            Modifier.clip(RoundedCornerShape(22.dp)).background(C.redBg)
-                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onReject)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            color = C.redSoft, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-        )
+        if (onReject != null) androidx.compose.foundation.layout.Box(
+            Modifier.size(52.dp).clip(androidx.compose.foundation.shape.CircleShape).background(C.red)
+                .border(2.dp, C.redSoft, androidx.compose.foundation.shape.CircleShape)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Not right", onClick = onReject),
+            contentAlignment = Alignment.Center,
+        ) {
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(com.dreyev.vlink.R.drawable.ic_thumb_down), contentDescription = "Not right",
+                modifier = Modifier.size(28.dp), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color.White),
+            )
+        }
     }
 }
 
