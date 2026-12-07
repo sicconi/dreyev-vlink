@@ -5,8 +5,24 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** A lane line as a straight segment between rows [LaneResult.yTop] and [LaneResult.yBottom]. */
-data class LaneLine(val xTop: Float, val xBottom: Float, /** Guessed from the other line and the last lane width. */ val inferred: Boolean = false)
+/**
+ * A lane line between rows [LaneResult.yTop] and [LaneResult.yBottom]: straight from [xTop] to
+ * [xBottom], or, when [curve] is set, x = c0 + c1·y + c2·y² (same pixels as the result).
+ */
+data class LaneLine(
+    val xTop: Float, val xBottom: Float,
+    /** Guessed from the other line and the last lane width. */ val inferred: Boolean = false,
+    val curve: FloatArray? = null,
+) {
+    fun mapped(k: Float, dy: Float): LaneLine {
+        val c = curve ?: return LaneLine(xTop * k, xBottom * k, inferred)
+        // x' = k·x(y) with y = (y' − dy)/k, expanded back into a polynomial in y'.
+        val c0 = k * c[0] - c[1] * dy + c[2] * dy * dy / k
+        val c1 = c[1] - 2 * c[2] * dy / k
+        val c2 = c[2] / k
+        return LaneLine(xTop * k, xBottom * k, inferred, floatArrayOf(c0, c1, c2))
+    }
+}
 
 /** Lane lines found in one frame, in the same pixel units as the image that was passed in. */
 data class LaneResult(
@@ -21,7 +37,8 @@ data class LaneResult(
     /** Lane width at the bottom row, px. */
     val widthPx: Float?,
 ) {
-    fun xAt(l: LaneLine, y: Float): Float = l.xTop + (l.xBottom - l.xTop) * (y - yTop) / (yBottom - yTop)
+    fun xAt(l: LaneLine, y: Float): Float =
+        l.curve?.let { it[0] + it[1] * y + it[2] * y * y } ?: (l.xTop + (l.xBottom - l.xTop) * (y - yTop) / (yBottom - yTop))
 
     /** Whether the point (a box's bottom center) is in our lane; null when the lane isn't known. */
     fun inLane(x: Float, y: Float, marginFrac: Float = 0.1f): Boolean? {
@@ -32,10 +49,12 @@ data class LaneResult(
         return x > lx - m && x < rx + m
     }
 
-    fun scaled(k: Float) = LaneResult(
-        yTop * k, yBottom * k,
-        left?.let { LaneLine(it.xTop * k, it.xBottom * k, it.inferred) }, right?.let { LaneLine(it.xTop * k, it.xBottom * k, it.inferred) },
-        horizonY * k, offsetM, widthPx?.times(k),
+    fun scaled(k: Float) = mapped(k, 0f)
+
+    /** Into another image: x' = k·x, y' = k·y + dy (a crop that was scaled). */
+    fun mapped(k: Float, dy: Float) = LaneResult(
+        yTop * k + dy, yBottom * k + dy, left?.mapped(k, dy), right?.mapped(k, dy),
+        horizonY * k + dy, offsetM, widthPx?.times(k),
     )
 }
 

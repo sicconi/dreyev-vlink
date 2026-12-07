@@ -57,7 +57,7 @@ private val TtcAmber = Color(0xFFFFB020)
 private val TtcGreen = Color(0xFF3DDC84)
 private val SignBlue = Color(0xFF7FD3FF)
 private val LaneFill = Color(0x333DDC84)
-private val LaneLineColor = Color(0xFFFFE066)
+private val LaneLineColor = Color(0xFF7CFFB2)
 
 /** Box color: traffic lights and stop signs blue; anything else by its time to collision. */
 fun boxColor(v: TrackedVehicle): Color = if (v.group == com.dreyev.vlink.obd.ObjectGroup.SIGN) SignBlue else ttcColor(v.ttcS)
@@ -141,24 +141,35 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                 val dw = img.width * k; val dh = img.height * k
                 val ox = (size.width - dw) / 2; val oy = (size.height - dh) / 2
                 drawImage(img.asImageBitmap(), dstOffset = IntOffset(ox.toInt(), oy.toInt()), dstSize = IntSize(dw.toInt(), dh.toInt()))
+                // The lane model's own view: every marking it sees (yellow) and the road (faint blue).
+                val ov = frame.laneOverlay; val rc = frame.laneRect
+                if (ov != null && rc != null) drawImage(
+                    ov.asImageBitmap(), dstOffset = IntOffset((ox + rc.left * k).toInt(), (oy + rc.top * k).toInt()),
+                    dstSize = IntSize((rc.width() * k).toInt(), (rc.height() * k).toInt()),
+                )
                 // Our lane: a light fill between the lines, solid where seen, dashed where guessed.
                 frame.lanes?.let { ln ->
                     val p = { x: Float, y: Float -> Offset(ox + x * k, oy + y * k) }
                     val l = ln.left; val rt = ln.right
+                    val ys = (0..16).map { ln.yTop + (ln.yBottom - ln.yTop) * it / 16f }
                     if (l != null && rt != null) {
                         val path = androidx.compose.ui.graphics.Path().apply {
-                            p(l.xTop, ln.yTop).let { moveTo(it.x, it.y) }
-                            p(rt.xTop, ln.yTop).let { lineTo(it.x, it.y) }
-                            p(rt.xBottom, ln.yBottom).let { lineTo(it.x, it.y) }
-                            p(l.xBottom, ln.yBottom).let { lineTo(it.x, it.y) }
+                            ys.forEachIndexed { i, y -> p(ln.xAt(l, y), y).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
+                            ys.reversed().forEach { y -> p(ln.xAt(rt, y), y).let { lineTo(it.x, it.y) } }
                             close()
                         }
                         drawPath(path, LaneFill)
                     }
                     for (line in listOfNotNull(l, rt)) {
-                        drawLine(
-                            LaneLineColor, p(line.xTop, ln.yTop), p(line.xBottom, ln.yBottom), 4.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round,
-                            if (line.inferred) androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(14.dp.toPx(), 10.dp.toPx())) else null,
+                        val path = androidx.compose.ui.graphics.Path().apply {
+                            ys.forEachIndexed { i, y -> p(ln.xAt(line, y), y).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
+                        }
+                        drawPath(
+                            path, LaneLineColor,
+                            style = Stroke(
+                                4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                pathEffect = if (line.inferred) androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(14.dp.toPx(), 10.dp.toPx())) else null,
+                            ),
                         )
                     }
                 }
@@ -216,6 +227,7 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                         l.batteryC?.let { c -> Text("Battery " + if (fahrenheit) "%.0f °F".format(c * 9 / 5 + 32) else "%.0f °C".format(c), color = dim, fontSize = 13.sp) }
                     }
                 }
+                frame.laneInfo?.let { Text(it, color = dim, fontSize = 13.sp) }
                 Text("Distances approximate · passenger view only", color = Color(0xFFB8C2CC), fontSize = 12.sp)
             }
             if (onAccurate != null) {

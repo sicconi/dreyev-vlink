@@ -1,0 +1,132 @@
+package com.dreyev.vlink.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.RectF
+import android.os.SystemClock
+import com.dreyev.vlink.obd.LaneMaskFitter
+import com.dreyev.vlink.obd.LaneResult
+import org.tensorflow.lite.Interpreter
+import org.tensorflow.lite.gpu.CompatibilityList
+import org.tensorflow.lite.gpu.GpuDelegate
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
+
+/**
+ * Lane lines and drivable road from TwinLiteNet (MIT code, ~0.4 M parameters), converted to
+ * LiteRT. It takes a 640×360 RGB picture and marks, per pixel, lane markings and drivable road.
+ * [LaneMaskFitter] turns the marking mask into the two lines of our lane.
+ * Note: the published weights were trained on BDD100K (non-commercial license): fine for
+ * testing, a product needs retraining on licensed data.
+ * One thread only (the camera analysis thread): the GPU delegate is bound to it.
+ */
+class LaneModel(private val context: Context) {
+    class Result(
+        val lanes: LaneResult,
+        /** Model's view, 320×180: lane markings yellow, drivable road faint blue. */
+        val overlay: Bitmap,
+        /** Where [overlay] sits in the camera frame. */
+        val rect: RectF,
+        val ms: Int,
+    )
+
+    private var interp: Interpreter? = null
+    private var delegate: GpuDelegate? = null
+    private var loadedGpu: Boolean? = null
+    /** "GPU", "CPU", or "CPU (no GPU)". */
+    var processor = "CPU"; private set
+    private val fitter = LaneMaskFitter()
+    private val input = ByteBuffer.allocateDirect(4 * W * H * 3).order(ByteOrder.nativeOrder())
+    private val outA = ByteBuffer.allocateDirect(4 * 2 * W * H).order(ByteOrder.nativeOrder())
+    private val outB = ByteBuffer.allocateDirect(4 * 2 * W * H).order(ByteOrder.nativeOrder())
+    private var laneOut = 1
+    private val px = IntArray(W * H)
+    private val laneMask = BooleanArray(W * H)
+    private val roadMask = BooleanArray(W * H)
+    private val overlayPx = IntArray(OW * OH)
+
+    private fun load(gpu: Boolean) {
+        close()
+        val fd = context.assets.openFd(MODEL)
+        val model = FileInputStream(fd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength)
+        fun cpu() = Interpreter(model, Interpreter.Options().setNumThreads(4).setUseXNNPACK(true))
+        interp = if (gpu) {
+            try {
+                val compat = CompatibilityList()
+                if (!compat.isDelegateSupportedOnThisDevice) error("GPU not supported for LiteRT on this phone")
+                val d = GpuDelegate(compat.bestOptionsForThisDevice)
+                delegate = d
+                Interpreter(model, Interpreter.Options().addDelegate(d)).also { processor = "GPU" }
+            } catch (e: Throwable) {
+                AppLog.error("lanes: GPU not available, using the CPU", e)
+                delegate?.close(); delegate = null
+                processor = "CPU (no GPU)"
+                cpu()
+            }
+        } else { processor = "CPU"; cpu() }
+        val i = interp!!
+        laneOut = (0 until i.outputTensorCount).firstOrNull { i.getOutputTensor(it).name().contains("lane", ignoreCase = true) } ?: 1
+        loadedGpu = gpu
+        fitter.reset()
+        AppLog.event("lanes: TwinLiteNet on $processor (outputs ${(0 until i.outputTensorCount).joinToString { i.getOutputTensor(it).name() }})")
+    }
+
+    /** Lane lines for an upright camera frame [bmp]. */
+    fun run(bmp: Bitmap, gpu: Boolean): Result {
+        if (interp == null || loadedGpu != gpu) load(gpu)
+        val t0 = SystemClock.uptimeMillis()
+        // Centered 16:9 crop of the frame, scaled to the model's 640×360.
+        val cropH = minOf(bmp.height, bmp.width * H / W)
+        val top = (bmp.height - cropH) / 2
+        val crop = Bitmap.createBitmap(bmp, 0, top, bmp.width, cropH)
+        val scaled = Bitmap.createScaledBitmap(crop, W, H, true)
+        scaled.getPixels(px, 0, W, 0, 0, W, H)
+        if (scaled !== crop) scaled.recycle()
+        if (crop !== bmp) crop.recycle()
+        input.rewind()
+        for (c in px) {
+            input.putFloat(((c shr 16) and 0xFF) / 255f); input.putFloat(((c shr 8) and 0xFF) / 255f); input.putFloat((c and 0xFF) / 255f)
+        }
+        input.rewind(); outA.rewind(); outB.rewind()
+        interp!!.runForMultipleInputsOutputs(arrayOf<Any>(input), mapOf(0 to outA, 1 to outB))
+        // Outputs are [1, 2, 360, 640]: channel 1 > channel 0 means "yes".
+        val lane = if (laneOut == 0) outA else outB
+        val road = if (laneOut == 0) outB else outA
+        decide(lane.asFloatBuffer(), laneMask); decide(road.asFloatBuffer(), roadMask)
+        val k = bmp.width / W.toFloat()
+        val lanes = fitter.update(laneMask, W, H).mapped(k, top.toFloat())
+        for (y in 0 until OH) for (x in 0 until OW) {
+            val i = (y * 2) * W + x * 2
+            overlayPx[y * OW + x] = when {
+                laneMask[i] || laneMask[i + 1] -> 0xE6FFE066.toInt()
+                roadMask[i] -> 0x3C3DA5FF
+                else -> 0
+            }
+        }
+        val overlay = Bitmap.createBitmap(overlayPx, OW, OH, Bitmap.Config.ARGB_8888)
+        return Result(lanes, overlay, RectF(0f, top.toFloat(), bmp.width.toFloat(), (top + cropH).toFloat()), (SystemClock.uptimeMillis() - t0).toInt())
+    }
+
+    private fun decide(f: java.nio.FloatBuffer, out: BooleanArray) {
+        val n = W * H
+        for (i in 0 until n) out[i] = f.get(n + i) > f.get(i)
+    }
+
+    fun reset() { fitter.reset() }
+
+    fun close() {
+        interp?.close(); interp = null
+        delegate?.close(); delegate = null
+        loadedGpu = null
+    }
+
+    companion object {
+        const val MODEL = "twinlite_lanes.tflite"
+        const val W = 640
+        const val H = 360
+        const val OW = 320
+        const val OH = 180
+    }
+}

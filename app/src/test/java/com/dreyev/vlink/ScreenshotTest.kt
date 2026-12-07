@@ -285,6 +285,7 @@ class ScreenshotTest {
         p.color = 0xFF2B3A55.toInt(); c.drawRect(270f, 250f, 380f, 340f, p)
         p.color = 0xFFDDDDDD.toInt(); c.drawRect(70f, 170f, 200f, 320f, p)
         p.color = 0xFF883333.toInt(); c.drawRect(420f, 235f, 460f, 268f, p)
+        val model = laneModelView()
         fun v(id: Int, l: Float, t: Float, r: Float, b: Float, label: String, d: Float, ttc: Float?) =
             com.dreyev.vlink.obd.TrackedVehicle(id, com.dreyev.vlink.obd.VisionBox(l, t, r, b, label, 0.8f), d, ttc, 10)
         return com.dreyev.vlink.data.LiveDetector.Frame(bmp, listOf(
@@ -293,7 +294,37 @@ class ScreenshotTest {
             v(3, 420f, 235f, 460f, 268f, "car", 23.7f, null),
             v(4, 560f, 215f, 580f, 275f, "person", 14.2f, null),
             v(5, 395f, 60f, 410f, 102f, "traffic light", 23.8f, null),
-        ), 14.6f, 38, 640, 480, 320, false, com.dreyev.vlink.data.LiveDetector.Load(11.5f, 42f, 33.5f), "GPU", lanesOf(bmp))
+        ), 14.6f, 38, 640, 480, 320, false, com.dreyev.vlink.data.LiveDetector.Load(11.5f, 42f, 33.5f), "GPU", model.lanes, model.overlay, model.rect, "lanes GPU 21 ms")
+    }
+
+    /**
+     * What the lane model would return for the drawn frame: a marking mask of the two drawn lines
+     * plus the next lane's line (640×360, the frame's centered crop from row 60), fitted by the
+     * real LaneMaskFitter, and the overlay the app draws.
+     */
+    private fun laneModelView(): com.dreyev.vlink.data.LaneModel.Result {
+        val w = 640; val h = 360
+        val mask = BooleanArray(w * h); val road = BooleanArray(w * h)
+        for (ym in 0 until h) {
+            val y = ym + 60f
+            if (y < 220f) continue
+            val k = (y - 216f) / 264f
+            for (bx in listOf(40f, 600f, -500f)) {
+                val cx = 320f + (bx - 320f) * k
+                for (x in (cx - 2 - 6 * k).toInt()..(cx + 2 + 6 * k).toInt()) if (x in 0 until w) mask[ym * w + x] = true
+            }
+            val l = 320f + (-500f - 320f) * k; val r = 320f + (600f - 320f) * k
+            for (x in maxOf(0, l.toInt()) until minOf(w, r.toInt())) road[ym * w + x] = true
+        }
+        val f = com.dreyev.vlink.obd.LaneMaskFitter()
+        var lanes: com.dreyev.vlink.obd.LaneResult? = null
+        repeat(4) { lanes = f.update(mask, w, h) }
+        val ov = IntArray(320 * 180) { i ->
+            val x = (i % 320) * 2; val y = (i / 320) * 2; val j = y * w + x
+            if (mask[j] || mask[j + 1]) 0xE6FFE066.toInt() else if (road[j]) 0x3C3DA5FF else 0
+        }
+        val bmp = android.graphics.Bitmap.createBitmap(ov, 320, 180, android.graphics.Bitmap.Config.ARGB_8888)
+        return com.dreyev.vlink.data.LaneModel.Result(lanes!!.mapped(1f, 60f), bmp, android.graphics.RectF(0f, 60f, 640f, 420f), 21)
     }
 
     /** The real lane finder on the drawn frame, as the app runs it (320 px wide grayscale). */
