@@ -113,8 +113,10 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
         androidx.compose.runtime.LaunchedEffect(orientation) { view.display?.rotation?.let { app.vision.setRotation(it) } }
         val settings by app.settings.collectAsState()
         androidx.compose.runtime.LaunchedEffect(settings.visionAccurate) { app.vision.setAccurate(settings.visionAccurate) }
+        androidx.compose.runtime.LaunchedEffect(settings.visionGpu) { app.vision.setGpu(settings.visionGpu) }
         val scope = androidx.compose.runtime.rememberCoroutineScope()
-        CameraView(frame, error, modifier, settings.units.temp == com.dreyev.vlink.obd.TempUnit.F) { v ->
+        CameraView(frame, error, modifier, settings.units.temp == com.dreyev.vlink.obd.TempUnit.F,
+            onGpu = { v -> scope.launch { app.settingsRepo.setVisionGpu(v) } }) { v ->
             scope.launch { app.settingsRepo.setVisionAccurate(v) }
         }
     } else {
@@ -127,7 +129,7 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
 
 /** The camera frame with a box, type, distance and time to collision on each vehicle. */
 @Composable
-fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, onAccurate: ((Boolean) -> Unit)? = null) {
+fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, onGpu: ((Boolean) -> Unit)? = null, onAccurate: ((Boolean) -> Unit)? = null) {
     val tm = rememberTextMeasurer()
     Box(modifier.fillMaxSize().background(Color.Black)) {
         if (frame == null) {
@@ -202,7 +204,7 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
             Column(Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 4.dp)) {
                 val dim = Color(0xFFDDE3E9)
                 Text(
-                    "%d×%d → %d px · %.0f fps · %d ms per frame".format(frame.camW, frame.camH, frame.modelPx, frame.fps, frame.inferMs),
+                    "%d×%d → %d px · %s · %.0f fps · %d ms per frame".format(frame.camW, frame.camH, frame.modelPx, frame.processor, frame.fps, frame.inferMs),
                     color = dim, fontSize = 13.sp,
                 )
                 frame.load?.let { l ->
@@ -217,18 +219,24 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                 Text("Distances approximate · passenger view only", color = Color(0xFFB8C2CC), fontSize = 12.sp)
             }
             if (onAccurate != null) {
-                androidx.compose.foundation.layout.Row(
-                    Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(999.dp)).background(Color(0xCC000000)).padding(3.dp),
-                ) {
-                    listOf(false to "Fast", true to "Accurate").forEach { (v, name) ->
-                        val sel = v == frame.accurate
-                        Box(
-                            Modifier.clip(RoundedCornerShape(999.dp)).background(if (sel) Color(0xFF2A3A4A) else Color.Transparent)
-                                .clickable { onAccurate(v) }.padding(horizontal = 14.dp, vertical = 10.dp),
-                        ) { Text(name, color = if (sel) Color(0xFF4CC9F0) else Color(0xFFDDE3E9), fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
-                    }
+                Column(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
+                    Segmented(listOf(false to "Fast", true to "Accurate"), frame.accurate, onAccurate)
+                    if (onGpu != null) Segmented(listOf(false to "CPU", true to "GPU"), frame.processor == "GPU", onGpu)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun Segmented(options: List<Pair<Boolean, String>>, current: Boolean, onPick: (Boolean) -> Unit) {
+    androidx.compose.foundation.layout.Row(Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xCC000000)).padding(3.dp)) {
+        options.forEach { (v, name) ->
+            val sel = v == current
+            Box(
+                Modifier.clip(RoundedCornerShape(999.dp)).background(if (sel) Color(0xFF2A3A4A) else Color.Transparent)
+                    .clickable { onPick(v) }.padding(horizontal = 14.dp, vertical = 10.dp),
+            ) { Text(name, color = if (sel) Color(0xFF4CC9F0) else Color(0xFFDDE3E9), fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
         }
     }
 }

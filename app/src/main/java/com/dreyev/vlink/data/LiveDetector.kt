@@ -49,6 +49,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         /** Camera frame size (before rotation) and the model's input size. */
         val camW: Int = image.width, val camH: Int = image.height, val modelPx: Int = 320,
         val accurate: Boolean = false, val load: Load? = null,
+        /** Where the detector runs: "CPU", "GPU", or "CPU (no GPU)" after a failed GPU start. */
+        val processor: String = "CPU",
         /** Our lane's lines in [image] pixels; null sides when not found. */
         val lanes: com.dreyev.vlink.obd.LaneResult? = null,
     ) {
@@ -77,6 +79,13 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     private var loadAt = 0L
     private var lastCpuMs = -1L
     private var lastCpuWall = 0L
+
+    @Volatile private var gpu = false
+    private var loadedGpu = false                         // exec thread only: what was asked when loaded
+    private var gpuFailed = false                         // exec thread only
+
+    /** Run the detector on the GPU (falls back to the CPU if the phone can't). Takes effect on the next frame. */
+    fun setGpu(v: Boolean) { gpu = v }
 
     /** Fast (Lite0, 320 px) or accurate (Lite2, 448 px, ~2-3x slower). Takes effect on the next frame. */
     fun setAccurate(v: Boolean) { accurate = v }
@@ -138,18 +147,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     }
 
     private fun analyze(img: ImageProxy) {
-        if (detector != null && loadedAccurate != accurate) { detector?.close(); detector = null; tracker.clear(); lastT = 0 }
-        loadedAccurate = accurate
-        val det = detector ?: ObjectDetector.createFromOptions(
-            context,
-            ObjectDetector.ObjectDetectorOptions.builder()
-                .setBaseOptions(BaseOptions.builder().setModelAssetPath(if (loadedAccurate) MODEL_ACCURATE else MODEL).build())
-                .setRunningMode(RunningMode.VIDEO)
-                .setScoreThreshold(MIN_SCORE)
-                .setMaxResults(20)
-                .setCategoryAllowlist(VehicleTracker.KINDS.keys.toList())
-                .build(),
-        ).also { detector = it; AppLog.event("vision: model ${if (loadedAccurate) MODEL_ACCURATE else MODEL}, frames ${img.width}x${img.height}") }
+        if (detector != null && (loadedAccurate != accurate || loadedGpu != gpu)) { detector?.close(); detector = null; tracker.clear(); lastT = 0 }
+        val det = detector ?: createDetector(img)
         // The focal length in pixels doesn't depend on the rotation: use the unrotated long side.
         val focalPx = focalRatio * max(img.width, img.height)
         val raw = img.toBitmap()
@@ -171,7 +170,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         if (lastT > 0) { val inst = 1000f / (t - lastT).coerceAtLeast(1); fps = if (fps == 0f) inst else fps + (inst - fps) * 0.1f }
         lastT = t
         if (t - loadAt >= 2_000) { load = sampleLoad(t); loadAt = t }
-        _frame.value = Frame(bmp, vehicles, fps, inferMs, img.width, img.height, if (loadedAccurate) 448 else 320, loadedAccurate, load, lanes)
+        _frame.value = Frame(bmp, vehicles, fps, inferMs, img.width, img.height, if (loadedAccurate) 448 else 320, loadedAccurate, load,
+            when { !loadedGpu -> "CPU"; gpuFailed -> "CPU (no GPU)"; else -> "GPU" }, lanes)
         if (_error.value != null) _error.value = null
     }
 
@@ -184,6 +184,41 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         if (small !== bmp) small.recycle()
         for (i in lum.indices) { val c = lum[i]; lum[i] = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8 }
         return laneFinder.update(lum, sw, sh).scaled(bmp.width / sw.toFloat())
+    }
+
+    /**
+     * The GPU runs the float16 models (the int8 ones are made for the CPU). If the phone's GPU
+     * can't run it, fall back to the CPU and say so on the page.
+     */
+    private fun createDetector(img: ImageProxy): ObjectDetector {
+        loadedAccurate = accurate
+        fun make(onGpu: Boolean): ObjectDetector {
+            val model = when {
+                onGpu && loadedAccurate -> MODEL_ACCURATE_GPU
+                onGpu -> MODEL_GPU
+                loadedAccurate -> MODEL_ACCURATE
+                else -> MODEL
+            }
+            val base = BaseOptions.builder().setModelAssetPath(model)
+            if (onGpu) base.setDelegate(com.google.mediapipe.tasks.core.Delegate.GPU)
+            return ObjectDetector.createFromOptions(
+                context,
+                ObjectDetector.ObjectDetectorOptions.builder()
+                    .setBaseOptions(base.build())
+                    .setRunningMode(RunningMode.VIDEO)
+                    .setScoreThreshold(MIN_SCORE)
+                    .setMaxResults(20)
+                    .setCategoryAllowlist(VehicleTracker.KINDS.keys.toList())
+                    .build(),
+            ).also { AppLog.event("vision: model $model on ${if (onGpu) "GPU" else "CPU"}, frames ${img.width}x${img.height}") }
+        }
+        val wantGpu = gpu
+        val d = if (wantGpu) {
+            try { make(true).also { loadedGpu = true; gpuFailed = false } }
+            catch (e: Exception) { AppLog.error("vision: GPU not available, using the CPU", e); loadedGpu = true; gpuFailed = true; make(false) }
+        } else make(false).also { loadedGpu = false; gpuFailed = false }
+        detector = d
+        return d
     }
 
     private fun sampleLoad(now: Long): Load {
@@ -203,6 +238,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         const val KEY = "vision"
         const val MODEL = "efficientdet_lite0.tflite"
         const val MODEL_ACCURATE = "efficientdet_lite2.tflite"
+        const val MODEL_GPU = "efficientdet_lite0_fp16.tflite"
+        const val MODEL_ACCURATE_GPU = "efficientdet_lite2_fp16.tflite"
         const val MIN_SCORE = 0.35f
     }
 }
