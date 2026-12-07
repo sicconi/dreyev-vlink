@@ -248,7 +248,18 @@ class ScreenshotTest {
         paparazzi.snapshot {
             VLinkTheme {
                 Box(Modifier.fillMaxSize().background(C.bg)) {
-                    com.dreyev.vlink.ui.ManeuverDetailsDialog(com.dreyev.vlink.data.ManeuverLogger.Reviewed(e.startMs, e), UnitPrefs(), com.dreyev.vlink.obd.ManeuverTuning(), {}, {}, android.net.Uri.parse("content://clip")) {}
+                    Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) { com.dreyev.vlink.ui.ManeuverDetailsCard(com.dreyev.vlink.data.ManeuverLogger.Reviewed(e.startMs, e), UnitPrefs(), com.dreyev.vlink.obd.ManeuverTuning(), {}, {}, android.net.Uri.parse("content://clip")) {} }
+                }
+            }
+        }
+    }
+    @Test fun maneuverDetailsLandscape() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val e = com.dreyev.vlink.obd.ManeuverEvent(com.dreyev.vlink.obd.ManeuverType.LANE_CHANGE_UNSIGNALED, 1, 1_796_254_797_200, 1_796_254_801_200, 104.0, 2.35, 2.35, 1.8, 0.074, 0.0, false, false, fitT = 10.6)
+        paparazzi.snapshot {
+            VLinkTheme {
+                Box(Modifier.fillMaxSize().background(C.bg)) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) { com.dreyev.vlink.ui.ManeuverDetailsCard(com.dreyev.vlink.data.ManeuverLogger.Reviewed(e.startMs, e), UnitPrefs(), com.dreyev.vlink.obd.ManeuverTuning(), {}, {}, android.net.Uri.parse("content://clip")) {} }
                 }
             }
         }

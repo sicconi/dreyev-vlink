@@ -28,8 +28,8 @@ android {
         // Google Play requires API 36 for new apps and updates since Aug 31, 2026.
         targetSdk = 36
         // Bump versionCode by 1 for every upload to Play; versionName is what users see.
-        versionCode = 23
-        versionName = "1.0.22"
+        versionCode = 24
+        versionName = "1.0.23"
 
         // Google Maps key: put MAPS_API_KEY=... in local.properties (gitignored) or the
         // MAPS_API_KEY environment variable. Never commit it. Without a key the app falls

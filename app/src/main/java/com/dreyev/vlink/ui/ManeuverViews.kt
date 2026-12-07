@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -196,42 +198,70 @@ fun ManeuverDetailsDialog(
     clip: android.net.Uri? = null,
     onDismiss: () -> Unit,
 ) {
+    androidx.compose.ui.window.Dialog(onDismiss, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxWidth().fillMaxHeight().clickable(
+                interactionSource = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onDismiss,
+            ),
+            contentAlignment = Alignment.Center,
+        ) { ManeuverDetailsCard(r, u, tuning, onObject, onUndo, clip, onDismiss) }
+    }
+}
+
+/**
+ * The details card itself. Landscape is short: the card is wider with the numbers in two
+ * columns, so the buttons (Play clip, thumbs-down, Close) always fit without scrolling.
+ */
+@Composable
+fun ManeuverDetailsCard(
+    r: ManeuverLogger.Reviewed, u: UnitPrefs, tuning: ManeuverTuning?,
+    onObject: (Long) -> Unit, onUndo: (Long) -> Unit, clip: android.net.Uri?, onDismiss: () -> Unit,
+) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val e = r.event
     val color = maneuverColor(e.type)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = C.card,
-        title = {
-            Column {
-                Text(maneuverShortName(e.type) + " · " + e.sideName, color = if (r.objected) C.textFaint else color, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                if (r.objected) Text("You marked this not right", color = C.redSoft, fontSize = 14.sp)
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for ((k, v) in maneuverFacts(e, u, tuning)) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(k, color = C.textDim, fontSize = 15.sp)
-                    Text(v, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+    val wide = cfg.screenWidthDp > cfg.screenHeightDp
+    val facts = maneuverFacts(e, u, tuning)
+    @Composable
+    fun FactRow(k: String, v: String) = Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(k, color = C.textDim, fontSize = 15.sp, maxLines = 1)
+        Text(v, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+    Column(
+        Modifier.padding(16.dp).widthIn(max = if (wide) 760.dp else 420.dp).clip(RoundedCornerShape(28.dp)).background(C.card)
+            .clickable(interactionSource = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) {}
+            .padding(horizontal = 24.dp, vertical = if (wide) 16.dp else 22.dp),
+        verticalArrangement = Arrangement.spacedBy(if (wide) 10.dp else 14.dp),
+    ) {
+        Column {
+            Text(maneuverShortName(e.type) + " · " + e.sideName, color = if (r.objected) C.textFaint else color, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            if (r.objected) Text("You marked this not right", color = C.redSoft, fontSize = 14.sp)
+        }
+        if (wide) {
+            val half = (facts.size + 1) / 2
+            Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                for (col in listOf(facts.take(half), facts.drop(half))) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    for ((k, v) in col) FactRow(k, v)
                 }
-                if (clip != null) Text(
-                    "▶  Play clip",
-                    Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).border(1.5.dp, C.obd, RoundedCornerShape(22.dp))
-                        .clickable(role = androidx.compose.ui.semantics.Role.Button) {
-                            val i = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(clip, "video/mp4")
-                                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                            runCatching { ctx.startActivity(i) }
-                        }.padding(vertical = 12.dp),
-                    color = C.obd, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
             }
-        },
-        confirmButton = { TextButton(onDismiss) { Text("Close", color = C.obd, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) } },
-        dismissButton = {
+        } else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { for ((k, v) in facts) FactRow(k, v) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)) {
+            if (clip != null) Text(
+                "▶  Play clip",
+                Modifier.clip(RoundedCornerShape(24.dp)).background(C.obd)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) {
+                        val i = android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(clip, "video/mp4")
+                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { ctx.startActivity(i) }
+                    }.padding(horizontal = 18.dp, vertical = 13.dp),
+                color = C.bg, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+            )
             if (r.objected) TextButton({ onUndo(r.id) }) { Text("Undo", color = C.textDim, fontSize = 16.sp) }
             else ThumbDownButton { onObject(r.id); onDismiss() }
-        },
-    )
+            TextButton(onDismiss) { Text("Close", color = C.obd, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
+        }
+    }
 }
 
 /** Round red thumbs-down: "the app got this wrong". */
