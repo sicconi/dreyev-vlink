@@ -24,12 +24,14 @@ android {
     defaultConfig {
         // Final Play package name. It can never change once the app is on Play.
         applicationId = "com.dreyev.vlink"
-        minSdk = 26
+        minSdk = 28
         // Google Play requires API 36 for new apps and updates since Aug 31, 2026.
         targetSdk = 36
         // Bump versionCode by 1 for every upload to Play; versionName is what users see.
-        versionCode = 24
-        versionName = "1.0.23"
+        versionCode = 25
+        versionName = "1.0.24"
+        // Phones only: the detector library is ~20 MB per CPU type, so skip the emulator (x86) ones.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
 
         // Google Maps key: put MAPS_API_KEY=... in local.properties (gitignored) or the
         // MAPS_API_KEY environment variable. Never commit it. Without a key the app falls
@@ -81,6 +83,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
+    // The detector model is memory-mapped from the APK, so it must stay uncompressed.
+    androidResources { noCompress += "tflite" }
 }
 
 dependencies {
@@ -98,6 +102,8 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-video:1.4.1")
     implementation("com.google.guava:guava:33.3.1-android")
+    // Live vehicle detection (on-phone, offline)
+    implementation("com.google.mediapipe:tasks-vision:1.3.0")
     "sideloadImplementation"("androidx.car.app:app:1.7.0")
     // Google Maps (phone map tab, GPS card and Android Auto map page)
     implementation("com.google.android.gms:play-services-maps:19.2.0")

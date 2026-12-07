@@ -36,8 +36,11 @@ import com.dreyev.vlink.obd.VehicleState
 
 /** [short] goes on the tab bar (five tabs share the width); [title] heads the page. */
 enum class Tab(val title: String, val short: String) {
-    DRIVE("Drive", "Drive"), DYNAMICS("Dynamics", "Dynamics"), TIRES("Tires", "Tires"), VEHICLE("Vehicle & GPS", "Vehicle"), MAP("Map", "Map")
+    DRIVE("Drive", "Drive"), DYNAMICS("Dynamics", "Dynamics"), TIRES("Tires", "Tires"), VEHICLE("Vehicle & GPS", "Vehicle"), MAP("Map", "Map"), CAMERA("Camera", "Camera")
 }
+
+/** The car screen has no Camera page (no video while driving on the car display). */
+val CarTabs: List<Tab> = Tab.entries - Tab.CAMERA
 
 fun linkTitle(s: VehicleState): Pair<String, Color> = when (s.link.state) {
     LinkState.CONNECTED -> (if (s.link.simulated) "Demo mode" else "VLink connected") to C.green
@@ -192,6 +195,14 @@ fun TabIcon(tab: Tab, color: Color) {
                     drawPath(p, color, style = st)
                     drawLine(color, Offset(9f, 4f), Offset(9f, 18f), 1.8f); drawLine(color, Offset(15f, 6f), Offset(15f, 20f), 1.8f)
                 }
+                Tab.CAMERA -> {
+                    // camera body with a lens
+                    val p = Path().apply {
+                        moveTo(3f, 8f); lineTo(7f, 8f); lineTo(9f, 5f); lineTo(15f, 5f); lineTo(17f, 8f); lineTo(21f, 8f)
+                        lineTo(21f, 19f); lineTo(3f, 19f); close()
+                    }
+                    drawPath(p, color, style = st); drawCircle(color, 3.6f, Offset(12f, 13f), style = st)
+                }
             }
         }
     }
@@ -223,10 +234,10 @@ fun TopTabs(tabs: List<Tab>, current: Tab, onSelect: (Tab) -> Unit) {
             val sel = t == current
             Box(
                 Modifier.clip(RoundedCornerShape(999.dp)).background(if (sel) C.selected else Color.Transparent)
-                    .clickable(role = Role.Tab) { onSelect(t) }.heightIn(min = 40.dp).padding(horizontal = 10.dp),
+                    .clickable(role = Role.Tab) { onSelect(t) }.heightIn(min = 40.dp).padding(horizontal = if (tabs.size > 5) 7.dp else 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(t.short, color = if (sel) C.obd else C.textMuted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(t.short, color = if (sel) C.obd else C.textMuted, fontSize = if (tabs.size > 5) 13.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             }
         }
     }

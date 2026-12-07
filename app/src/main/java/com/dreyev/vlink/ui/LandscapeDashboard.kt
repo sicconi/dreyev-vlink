@@ -48,6 +48,8 @@ fun LandscapeDashboard(
     mapPins: List<MapPin> = emptyList(),
     /** Phone only: reject the event on the chip ("Not right"). Null on the car screen. */
     onRejectLive: ((com.dreyev.vlink.obd.ManeuverEvent) -> Unit)? = null,
+    /** Phone only: the live Camera page. Without it (the car screen) there is no Camera tab. */
+    camera: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -56,12 +58,13 @@ fun LandscapeDashboard(
             LinkIcon(s) { onSettings?.invoke() }
             Spacer(Modifier.weight(1f))
             LandscapeStatus(s)
-            TopTabs(Tab.entries, tab, onTab)
+            TopTabs(if (camera != null) Tab.entries else CarTabs, tab, onTab)
             if (onSettings != null) SettingsButton(onSettings)
             if (headerEnd > 0.dp) Spacer(Modifier.width(headerEnd))
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            if (tab == Tab.MAP) {
+            if (tab == Tab.CAMERA && camera != null) camera()
+            else if (tab == Tab.MAP) {
                 // Phone: tap a pin for the event's details and a thumbs-down. The car map has no review.
                 var picked by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<Long?>(null) }
                 val pins = if (maneuverLog != null) maneuverPins(maneuverLog.review, u, withRejected = true) else mapPins

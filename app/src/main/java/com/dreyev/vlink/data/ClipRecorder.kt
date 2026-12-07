@@ -10,8 +10,6 @@ import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import androidx.camera.core.CameraSelector
-import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Quality
@@ -21,7 +19,6 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.LifecycleOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,7 +37,7 @@ import java.util.Locale
  * its end are joined (no re-encoding) into one clip in Downloads/dreyev-vlink/clips.
  * Video only: no microphone.
  */
-class ClipRecorder(private val context: Context, private val scope: CoroutineScope) {
+class ClipRecorder(private val context: Context, private val scope: CoroutineScope, private val hub: CameraHub) {
     private class Segment(val file: File, val startMs: Long, val endMs: Long)
     private class Pending(val id: Long, val fromMs: Long, val toMs: Long, val name: String)
 
@@ -51,7 +48,6 @@ class ClipRecorder(private val context: Context, private val scope: CoroutineSco
     private val pending = ArrayList<Pending>()             // main thread only
     private val main = Handler(Looper.getMainLooper())
     private val exec = ContextCompat.getMainExecutor(context)
-    private var provider: ProcessCameraProvider? = null
     private var capture: VideoCapture<Recorder>? = null
     private var current: Recording? = null
     private var running = false
@@ -62,32 +58,24 @@ class ClipRecorder(private val context: Context, private val scope: CoroutineSco
     private val _recording = MutableStateFlow(false)
     val recording: StateFlow<Boolean> = _recording
 
-    /** Start the rolling recording. Call on the main thread with a started lifecycle (the service). */
-    fun start(owner: LifecycleOwner, rotation: Int) {
+    /** Start the rolling recording. Main thread; the service keeps the app allowed to use the camera. */
+    fun start(rotation: Int) {
         if (running) return
         running = true
         dir.deleteRecursively(); dir.mkdirs()
         synchronized(lock) { segments.clear() }
-        val future = ProcessCameraProvider.getInstance(context)
-        future.addListener({
-            if (!running) return@addListener
-            try {
-                val p = future.get()
-                val recorder = Recorder.Builder()
-                    // 720p keeps clips small (about 6–8 MB) and the phone cooler on the dash.
-                    .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.higherQualityOrLowerThan(Quality.HD)))
-                    .build()
-                val vc = VideoCapture.withOutput(recorder).also { it.targetRotation = rotation }
-                p.unbindAll()
-                p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, vc)
-                provider = p; capture = vc
-                AppLog.event("clips: camera recording started")
-                nextSegment()
-            } catch (e: Exception) {
-                AppLog.error("clips: camera could not start", e)
-                running = false
-            }
-        }, exec)
+        val recorder = Recorder.Builder()
+            // 720p keeps clips small (about 6–8 MB) and the phone cooler on the dash.
+            .setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.higherQualityOrLowerThan(Quality.HD)))
+            .build()
+        val vc = VideoCapture.withOutput(recorder).also { it.targetRotation = rotation }
+        capture = vc
+        hub.attach(KEY, vc) { cam ->
+            if (!running || capture !== vc) return@attach
+            if (cam == null) { AppLog.event("clips: camera could not start"); return@attach }
+            // Start the rolling segments once; a rebind (the Camera page opening) only cuts the current one.
+            if (current == null) { AppLog.event("clips: camera recording started"); nextSegment() }
+        }
     }
 
     fun stop() {
@@ -95,8 +83,8 @@ class ClipRecorder(private val context: Context, private val scope: CoroutineSco
         running = false
         current?.stop(); current = null
         main.removeCallbacksAndMessages(null)
-        try { provider?.unbindAll() } catch (_: Exception) {}
-        provider = null; capture = null
+        hub.detach(KEY)
+        capture = null
         _recording.value = false
         AppLog.event("clips: camera recording stopped")
     }
@@ -127,7 +115,8 @@ class ClipRecorder(private val context: Context, private val scope: CoroutineSco
                     if (started > 0 && file.length() > 0) synchronized(lock) { segments += Segment(file, started, System.currentTimeMillis()) }
                     else file.delete()
                     trim()
-                    if (running) nextSegment() else _recording.value = false
+                    // A segment that never started (camera taken by the Camera page): retry slowly, not in a loop.
+                    if (running) { if (started == 0L) main.postDelayed({ if (running) nextSegment() }, 2_000) else nextSegment() } else _recording.value = false
                     serve()
                 }
             }
@@ -220,6 +209,7 @@ class ClipRecorder(private val context: Context, private val scope: CoroutineSco
     }
 
     companion object {
+        private const val KEY = "clips"
         const val SEGMENT_MS = 10_000L
         /** Long enough for a drift event, which is reported about 15 s after it ends. */
         const val KEEP_MS = 50_000L

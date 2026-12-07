@@ -74,7 +74,7 @@ class ScreenshotTest {
                                 Tab.DYNAMICS -> DynamicsScreen(s, u)
                                 Tab.TIRES -> TiresScreen(s, u, now)
                                 Tab.VEHICLE -> VehicleScreen(s, u, TestStates.trail)
-                                Tab.MAP -> Unit
+                                Tab.MAP, Tab.CAMERA -> Unit
                             }
                         }
                     }
@@ -260,6 +260,52 @@ class ScreenshotTest {
             VLinkTheme {
                 Box(Modifier.fillMaxSize().background(C.bg)) {
                     Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) { com.dreyev.vlink.ui.ManeuverDetailsCard(com.dreyev.vlink.data.ManeuverLogger.Reviewed(e.startMs, e), UnitPrefs(), com.dreyev.vlink.obd.ManeuverTuning(), {}, {}, android.net.Uri.parse("content://clip")) {} }
+                }
+            }
+        }
+    }
+
+    /** A road scene drawn with plain shapes: a near car closing fast, a truck farther left, a far car. */
+    private fun cameraFrame(): com.dreyev.vlink.data.LiveDetector.Frame {
+        val bmp = android.graphics.Bitmap.createBitmap(640, 480, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val p = android.graphics.Paint()
+        p.color = 0xFF8FB4D8.toInt(); c.drawRect(0f, 0f, 640f, 230f, p)
+        p.color = 0xFF55595E.toInt(); c.drawRect(0f, 230f, 640f, 480f, p)
+        p.color = 0xFFEEEEEE.toInt(); c.drawRect(150f, 300f, 160f, 480f, p); c.drawRect(480f, 300f, 490f, 480f, p)
+        p.color = 0xFF2B3A55.toInt(); c.drawRect(270f, 250f, 380f, 340f, p)
+        p.color = 0xFFDDDDDD.toInt(); c.drawRect(70f, 170f, 200f, 320f, p)
+        p.color = 0xFF883333.toInt(); c.drawRect(420f, 235f, 460f, 268f, p)
+        fun v(id: Int, l: Float, t: Float, r: Float, b: Float, label: String, d: Float, ttc: Float?) =
+            com.dreyev.vlink.obd.TrackedVehicle(id, com.dreyev.vlink.obd.VisionBox(l, t, r, b, label, 0.8f), d, ttc, 10)
+        return com.dreyev.vlink.data.LiveDetector.Frame(bmp, listOf(
+            v(1, 270f, 250f, 380f, 340f, "car", 8.6f, 1.8f),
+            v(2, 70f, 170f, 200f, 320f, "truck", 11.4f, 3.2f),
+            v(3, 420f, 235f, 460f, 268f, "car", 23.7f, null),
+        ), 14.6f, 38)
+    }
+
+    @Test fun cameraPage() {
+        val f = cameraFrame()
+        paparazzi.snapshot {
+            VLinkTheme {
+                Column(Modifier.fillMaxSize().background(C.bg)) {
+                    Box(Modifier.fillMaxWidth().weight(1f)) { com.dreyev.vlink.ui.CameraView(f, null) }
+                    BottomTabs(Tab.entries, Tab.CAMERA) {}
+                }
+            }
+        }
+    }
+
+    @Test fun cameraLandscape() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val f = cameraFrame()
+        val s = TestStates.ev(TestStates.simulated())
+        paparazzi.snapshot {
+            VLinkTheme {
+                Box(Modifier.fillMaxSize().background(C.bg)) {
+                    com.dreyev.vlink.ui.LandscapeDashboard(s, UnitPrefs(), Tab.CAMERA, {}, TestStates.trail, System.currentTimeMillis(), false, {}, {}, {}, {}, {},
+                        camera = { com.dreyev.vlink.ui.CameraView(f, null) })
                 }
             }
         }

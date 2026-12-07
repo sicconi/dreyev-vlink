@@ -154,6 +154,7 @@ private fun Dashboard(app: VLinkApp) {
             liveEvent = live,
             mapPins = com.dreyev.vlink.ui.maneuverPins(review, u),
             onRejectLive = { app.maneuvers.rejectLive(it) },
+            camera = { com.dreyev.vlink.ui.CameraPage(app) },
         )
     } else {
         Column(Modifier.fillMaxSize()) {
@@ -166,13 +167,15 @@ private fun Dashboard(app: VLinkApp) {
                     listOfNotNull(s.link.protocol, s.batteryV?.value?.let { "%.1f V".format(it) }, if (s.link.simulated) "simulated" else null).joinToString(" · ").ifEmpty { linkSubtitle(s) },
                     dot, { showSettings = true },
                 ) { RecordButton(recording != null) { app.trips.toggle() } }
+                Tab.CAMERA -> ScreenHeader("Camera", "Vehicles ahead · on-phone detection", dot, { showSettings = true }) { EnginePill(s) }
                 Tab.MAP -> ScreenHeader("Map", s.gps?.value?.let { "GPS ±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "Waiting for GPS fix", dot, { showSettings = true }) { EnginePill(s) }
             }
             val livePortrait by app.maneuvers.live.collectAsState()
             val reviewPortrait by app.maneuvers.review.collectAsState()
             var pickedPin by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
             Box(Modifier.fillMaxWidth().weight(1f)) {
-            if (tab == Tab.MAP) Box(Modifier.fillMaxSize()) { MapScreen(
+            if (tab == Tab.CAMERA) com.dreyev.vlink.ui.CameraPage(app)
+            else if (tab == Tab.MAP) Box(Modifier.fillMaxSize()) { MapScreen(
                     s, u, trail, settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } },
                     com.dreyev.vlink.ui.maneuverPins(reviewPortrait, u, withRejected = true), { id -> pickedPin = id },
                 ) { app.location.clearTrail() }
@@ -191,7 +194,7 @@ private fun Dashboard(app: VLinkApp) {
                         }
                         Tab.TIRES -> TiresScreen(s, u, now)
                         Tab.VEHICLE -> VehicleScreen(s, u, trail, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
-                        Tab.MAP -> Unit
+                        Tab.MAP, Tab.CAMERA -> Unit
                     }
                 }
             }

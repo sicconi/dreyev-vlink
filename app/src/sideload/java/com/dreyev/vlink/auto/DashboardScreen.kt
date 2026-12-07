@@ -153,7 +153,7 @@ class DashboardScreen(carContext: CarContext, private val app: VLinkApp) : Scree
         AppLog.event("car: template requested (page ${dash.tab.title})")
         // Android Auto requires at least one button on this template. One small "next page" button
         // (the header tabs show all five pages and switch directly where the car reports taps).
-        val pages = Tab.entries
+        val pages = com.dreyev.vlink.ui.CarTabs
         val next = pages[(pages.indexOf(dash.tab) + 1) % pages.size]
         val strip = ActionStrip.Builder()
             .addAction(pageAction(R.drawable.ic_car_next, false) { goTo(next) })

@@ -98,7 +98,7 @@ class StoreScreenshotTest {
                                 Tab.DYNAMICS -> com.dreyev.vlink.ui.DynamicsScreen(s, UnitPrefs())
                                 Tab.TIRES -> TiresScreen(s, UnitPrefs(), now)
                                 Tab.VEHICLE -> VehicleScreen(s, UnitPrefs(), TestStates.trail)
-                                Tab.MAP -> Unit
+                                Tab.MAP, Tab.CAMERA -> Unit
                             }
                         }
                     }

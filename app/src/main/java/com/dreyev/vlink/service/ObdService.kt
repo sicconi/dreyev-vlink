@@ -66,7 +66,7 @@ class ObdService : LifecycleService() {
                 .collect { (on, active) ->
                     val granted = checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
                     if (on && granted && !cameraType) cameraType = addCameraType()
-                    if (on && granted && active && cameraType) app.clips.start(this@ObdService, displayRotation())
+                    if (on && granted && active && cameraType) app.clips.start(displayRotation())
                     else app.clips.stop()
                 }
         }
