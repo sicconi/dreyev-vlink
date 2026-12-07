@@ -56,4 +56,32 @@ class VehicleTrackerTest {
         assertEquals(setOf(1, 2), r.map { it.id }.toSet())
         assertEquals(1, r.first { it.box.left < 300 }.id)
     }
+
+    @Test fun labelFollowsTheMostConfidentClass() {
+        // A motorcycle recognized up close, then called a car (weakly) for a few frames.
+        val tr = VehicleTracker()
+        val moto = VisionBox(300f, 200f, 340f, 280f, "motorcycle", 0.8f)
+        var last: TrackedVehicle? = null
+        for (i in 0..4) last = tr.update(listOf(moto), i * 66L, f, imgH).single()
+        for (i in 5..8) last = tr.update(listOf(moto.copy(label = "car", score = 0.45f)), i * 66L, f, imgH).single()
+        assertEquals("motorcycle", last!!.box.label)
+    }
+
+    @Test fun personDistanceUsesHeight() {
+        val h = f * 1.7f / 15f
+        val b = VisionBox(300f, 200f, 300f + h * 0.4f, 200f + h, "person", 0.7f)
+        assertEquals(15f, VehicleTracker.distance(b, f, imgH)!!, 0.1f)
+    }
+
+    @Test fun signsHaveNoTtc() {
+        val tr = VehicleTracker()
+        var last: TrackedVehicle? = null
+        for (i in 0..15) {
+            val d = 40f - 10f * i * 66 / 1000f
+            val s = f * 0.76f / d
+            last = tr.update(listOf(VisionBox(400f, 100f, 400f + s, 100f + s, "stop sign", 0.8f)), i * 66L, f, imgH).single()
+        }
+        assertNull(last!!.ttcS)
+        assertEquals(ObjectGroup.SIGN, last.group)
+    }
 }

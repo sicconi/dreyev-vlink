@@ -35,6 +35,8 @@ data class AppSettings(
     val mapSatellite: Boolean = false,
     /** Rear-camera clip around each detected maneuver (6 s before to 6 s after). Off by default. */
     val eventClips: Boolean = false,
+    /** Camera page: the larger, slower detector (EfficientDet-Lite2) instead of Lite0. */
+    val visionAccurate: Boolean = false,
 )
 
 /** Persisted settings (DataStore). First launch = Imperial + °F. */
@@ -53,6 +55,7 @@ class SettingsRepository(private val context: Context) {
         val fast = booleanPreferencesKey("fast_adapter")
         val satellite = booleanPreferencesKey("map_satellite")
         val clips = booleanPreferencesKey("event_clips")
+        val visionAccurate = booleanPreferencesKey("vision_accurate")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p -> p.toSettings() }
@@ -74,6 +77,7 @@ class SettingsRepository(private val context: Context) {
             fastAdapter = this[K.fast] ?: true,
             mapSatellite = this[K.satellite] ?: false,
             eventClips = this[K.clips] ?: false,
+            visionAccurate = this[K.visionAccurate] ?: false,
         )
     }
 
@@ -92,6 +96,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setFastAdapter(v: Boolean) = context.dataStore.edit { it[K.fast] = v }
     suspend fun setMapSatellite(v: Boolean) = context.dataStore.edit { it[K.satellite] = v }
     suspend fun setEventClips(v: Boolean) = context.dataStore.edit { it[K.clips] = v }
+    suspend fun setVisionAccurate(v: Boolean) = context.dataStore.edit { it[K.visionAccurate] = v }
     suspend fun setKeepScreenOn(v: Boolean) = context.dataStore.edit { it[K.screenOn] = v }
     suspend fun setMountCalibration(v: String?) = context.dataStore.edit {
         if (v == null) it.remove(K.mount) else it[K.mount] = v

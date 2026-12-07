@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,12 +48,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dreyev.vlink.VLinkApp
 import com.dreyev.vlink.data.LiveDetector
 import com.dreyev.vlink.obd.TrackedVehicle
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.min
 
 private val TtcRed = Color(0xFFFF4D4D)
 private val TtcAmber = Color(0xFFFFB020)
 private val TtcGreen = Color(0xFF3DDC84)
+private val SignBlue = Color(0xFF7FD3FF)
+
+/** Box color: traffic lights and stop signs blue; anything else by its time to collision. */
+fun boxColor(v: TrackedVehicle): Color = if (v.group == com.dreyev.vlink.obd.ObjectGroup.SIGN) SignBlue else ttcColor(v.ttcS)
 
 /** Box color: red under 2 s to collision, amber under 4 s, green otherwise. */
 fun ttcColor(ttc: Float?): Color = when {
@@ -65,7 +71,7 @@ fun ttcColor(ttc: Float?): Color = when {
 /** The vehicle straight ahead: the nearest one whose box center is in the middle third. */
 fun vehicleAhead(f: LiveDetector.Frame): TrackedVehicle? {
     val w = f.image.width.toFloat()
-    return f.vehicles.filter { it.hits >= 2 && it.distanceM != null && abs((it.box.left + it.box.right) / 2 - w / 2) < w / 6 }
+    return f.vehicles.filter { it.hits >= 2 && it.distanceM != null && it.group != com.dreyev.vlink.obd.ObjectGroup.SIGN && abs((it.box.left + it.box.right) / 2 - w / 2) < w / 6 }
         .minByOrNull { it.distanceM!! }
 }
 
@@ -91,7 +97,15 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
             if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) app.vision.start(rotation)
             onDispose { owner.lifecycle.removeObserver(obs); app.vision.stop() }
         }
-        CameraView(frame, error, modifier)
+        // The app handles rotation itself (no restart), so tell the camera when the phone turns.
+        val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
+        androidx.compose.runtime.LaunchedEffect(orientation) { view.display?.rotation?.let { app.vision.setRotation(it) } }
+        val settings by app.settings.collectAsState()
+        androidx.compose.runtime.LaunchedEffect(settings.visionAccurate) { app.vision.setAccurate(settings.visionAccurate) }
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        CameraView(frame, error, modifier, settings.units.temp == com.dreyev.vlink.obd.TempUnit.F) { v ->
+            scope.launch { app.settingsRepo.setVisionAccurate(v) }
+        }
     } else {
         Column(modifier.fillMaxSize().background(C.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("The Camera page finds vehicles ahead with the rear camera, on the phone (nothing is uploaded).", color = C.text, fontSize = 18.sp, textAlign = TextAlign.Center)
@@ -102,7 +116,7 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
 
 /** The camera frame with a box, type, distance and time to collision on each vehicle. */
 @Composable
-fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier) {
+fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, onAccurate: ((Boolean) -> Unit)? = null) {
     val tm = rememberTextMeasurer()
     Box(modifier.fillMaxSize().background(Color.Black)) {
         if (frame == null) {
@@ -119,7 +133,7 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                 for (v in frame.vehicles.sortedByDescending { it.distanceM ?: 0f }) {
                     if (v.hits < 2) continue
                     val b = v.box
-                    val col = ttcColor(v.ttcS)
+                    val col = boxColor(v)
                     val tl = Offset(ox + b.left * k, oy + b.top * k)
                     drawRect(col, tl, Size(b.width * k, b.height * k), style = Stroke(3.dp.toPx()))
                     val text = buildString {
@@ -129,8 +143,10 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                     }
                     val m = tm.measure(text, label)
                     val ty = (tl.y - m.size.height - 2.dp.toPx()).coerceAtLeast(oy)
-                    drawRect(col, Offset(tl.x, ty), Size(m.size.width + 8.dp.toPx(), m.size.height.toFloat()))
-                    drawText(m, topLeft = Offset(tl.x + 4.dp.toPx(), ty))
+                    val lw = m.size.width + 8.dp.toPx()
+                    val tx = tl.x.coerceAtMost(size.width - lw).coerceAtLeast(0f)
+                    drawRect(col, Offset(tx, ty), Size(lw, m.size.height.toFloat()))
+                    drawText(m, topLeft = Offset(tx + 4.dp.toPx(), ty))
                 }
             }
             vehicleAhead(frame)?.let { v ->
@@ -141,11 +157,36 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                     Text(v.ttcS?.let { "TTC %.1f s".format(it) } ?: "not closing", color = col, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
-            Text(
-                "%.0f fps · %d ms · distances approximate, passenger view only".format(frame.fps, frame.inferMs),
-                color = Color(0xFFDDE3E9), fontSize = 13.sp,
-                modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 4.dp),
-            )
+            Column(Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                val dim = Color(0xFFDDE3E9)
+                Text(
+                    "%d×%d → %d px · %.0f fps · %d ms per frame".format(frame.camW, frame.camH, frame.modelPx, frame.fps, frame.inferMs),
+                    color = dim, fontSize = 13.sp,
+                )
+                frame.load?.let { l ->
+                    androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        l.cpuPct?.let { Text("CPU %.0f%%".format(it), color = dim, fontSize = 13.sp) }
+                        l.headroomPct?.let { h ->
+                            Text("Heat %.0f%%".format(h), color = if (h >= 90f) TtcRed else if (h >= 70f) TtcAmber else TtcGreen, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        l.batteryC?.let { c -> Text("Battery " + if (fahrenheit) "%.0f °F".format(c * 9 / 5 + 32) else "%.0f °C".format(c), color = dim, fontSize = 13.sp) }
+                    }
+                }
+                Text("Distances approximate · passenger view only", color = Color(0xFFB8C2CC), fontSize = 12.sp)
+            }
+            if (onAccurate != null) {
+                androidx.compose.foundation.layout.Row(
+                    Modifier.align(Alignment.TopEnd).padding(8.dp).clip(RoundedCornerShape(999.dp)).background(Color(0xCC000000)).padding(3.dp),
+                ) {
+                    listOf(false to "Fast", true to "Accurate").forEach { (v, name) ->
+                        val sel = v == frame.accurate
+                        Box(
+                            Modifier.clip(RoundedCornerShape(999.dp)).background(if (sel) Color(0xFF2A3A4A) else Color.Transparent)
+                                .clickable { onAccurate(v) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                        ) { Text(name, color = if (sel) Color(0xFF4CC9F0) else Color(0xFFDDE3E9), fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
         }
     }
 }

@@ -10,31 +10,45 @@ data class VisionBox(val left: Float, val top: Float, val right: Float, val bott
     val height get() = bottom - top
 }
 
-/** A followed vehicle: the latest box, its estimated distance and time to collision. */
+/** What kind of object a detector class is: decides how distance is measured and whether TTC applies. */
+enum class ObjectGroup { VEHICLE, PERSON, ANIMAL, SIGN }
+
+/** Typical real size in meters, and the group. [byHeight]: measure distance by the height only. */
+data class ObjectKind(val widthM: Float, val heightM: Float, val group: ObjectGroup, val byHeight: Boolean = false)
+
+/** A followed object: the latest box, its estimated distance and time to collision. */
 data class TrackedVehicle(
     val id: Int,
+    /** The latest box; its label is the one this object was most confidently recognized as. */
     val box: VisionBox,
-    /** Meters, from the box size and the vehicle type's typical size. Rough: about ±20 %. */
+    /** Meters, from the box size and the object type's typical size. Rough: about ±20 %. */
     val distanceM: Float?,
-    /** Seconds until the gap closes at the current closing rate; null when not closing. */
+    /** Seconds until the gap closes at the current closing rate; null when not closing (or a sign). */
     val ttcS: Float?,
-    /** Frames this vehicle has been seen; boxes seen once are not drawn. */
+    /** Frames this object has been seen; boxes seen once are not drawn. */
     val hits: Int,
-)
+) {
+    val group: ObjectGroup? get() = VehicleTracker.KINDS[box.label]?.group
+}
 
 /**
- * Follows the detector's boxes from frame to frame and estimates, for each vehicle:
+ * Follows the detector's boxes from frame to frame and estimates, for each object:
+ *  - its label: the class with the highest total score so far, so a motorcycle recognized up
+ *    close stays a motorcycle when the detector calls it a car for a frame.
  *  - distance = focal length (px) × typical real size / box size (px). Height is used when the
- *    vehicle is seen at an angle (its box is then much wider than a rear view); width otherwise,
- *    and always when the box is cut by the image's bottom edge.
+ *    vehicle is seen at an angle (its box is then much wider than a rear view), and always for
+ *    people, animals and signs; width otherwise, and when the box is cut by the bottom edge.
  *  - time to collision from how fast the box grows: TTC = 1 / d(ln size)/dt, fitted over the
  *    last [WINDOW_MS]. This needs no distance and no speed, so it works for any closing speed.
  */
 class VehicleTracker(private val window: Long = WINDOW_MS) {
     private class Track(val id: Int, var box: VisionBox, var lastMs: Long) {
         val sizes = ArrayDeque<Pair<Long, Float>>()
+        val votes = HashMap<String, Float>()
         var dist: Float? = null
         var hits = 1
+        fun vote(b: VisionBox) { votes[b.label] = (votes[b.label] ?: 0f) + b.score }
+        val label get() = votes.maxByOrNull { it.value }?.key ?: box.label
     }
 
     private val tracks = ArrayList<Track>()
@@ -42,30 +56,37 @@ class VehicleTracker(private val window: Long = WINDOW_MS) {
 
     /**
      * Feed one frame's boxes. [focalPx] is the camera's focal length in pixels of this image,
-     * [imageH] its height. Returns the vehicles currently tracked.
+     * [imageH] its height. Returns the objects currently tracked.
      */
     fun update(boxes: List<VisionBox>, tMs: Long, focalPx: Float, imageH: Float): List<TrackedVehicle> {
-        // Greedy match by overlap, best pairs first.
+        // Greedy match by overlap, best pairs first. A rider and the bike overlap almost fully, so
+        // the same group wins a near tie: the person stays a person and the bike a bike.
         val pairs = ArrayList<Triple<Float, Track, VisionBox>>()
-        for (t in tracks) for (b in boxes) { val o = iou(t.box, b); if (o >= MIN_IOU) pairs += Triple(o, t, b) }
+        for (t in tracks) for (b in boxes) {
+            val o = iou(t.box, b)
+            if (o < MIN_IOU) continue
+            val same = KINDS[t.label]?.group == KINDS[b.label]?.group
+            pairs += Triple(o + if (same) 0.25f else 0f, t, b)
+        }
         pairs.sortByDescending { it.first }
         val usedT = HashSet<Track>(); val usedB = HashSet<VisionBox>()
         for ((_, t, b) in pairs) {
             if (t in usedT || b in usedB) continue
             usedT += t; usedB += b
-            t.box = b; t.lastMs = tMs; t.hits++
+            t.box = b; t.lastMs = tMs; t.hits++; t.vote(b)
         }
-        for (b in boxes) if (b !in usedB) { val t = Track(nextId++, b, tMs); tracks += t; usedT += t }
+        for (b in boxes) if (b !in usedB) { val t = Track(nextId++, b, tMs).also { it.vote(b) }; tracks += t; usedT += t }
         tracks.removeAll { tMs - it.lastMs > LOST_MS }
 
         return tracks.filter { it.lastMs == tMs }.map { t ->
-            val b = t.box
+            val b = t.box.copy(label = t.label)
             // Box size used for growth: the height is steady when a car turns, the width is not.
             t.sizes.addLast(tMs to b.height)
             while (t.sizes.size > 2 && tMs - t.sizes.first().first > window) t.sizes.removeFirst()
             val raw = distance(b, focalPx, imageH)
             t.dist = if (raw == null) null else t.dist?.let { it + (raw - it) * 0.3f } ?: raw
-            TrackedVehicle(t.id, b, t.dist, ttc(t.sizes, b.bottom >= imageH - 2f), t.hits)
+            val ttc = if (KINDS[b.label]?.group == ObjectGroup.SIGN) null else ttc(t.sizes, b.bottom >= imageH - 2f)
+            TrackedVehicle(t.id, b, t.dist, ttc, t.hits)
         }
     }
 
@@ -96,22 +117,33 @@ class VehicleTracker(private val window: Long = WINDOW_MS) {
         const val MIN_GROWTH = 0.02
         const val MAX_TTC_S = 20f
 
-        /** Typical width and height in meters, by the detector's class name. */
-        val SIZES = mapOf(
-            "car" to (1.85f to 1.55f),
-            "truck" to (2.5f to 3.4f),
-            "bus" to (2.55f to 3.2f),
-            "motorcycle" to (0.8f to 1.4f),
-            "bicycle" to (0.6f to 1.7f),
+        /** Detector (COCO) classes we show, with typical width and height in meters. */
+        val KINDS: Map<String, ObjectKind> = mapOf(
+            "car" to ObjectKind(1.85f, 1.55f, ObjectGroup.VEHICLE),
+            "truck" to ObjectKind(2.5f, 3.4f, ObjectGroup.VEHICLE),
+            "bus" to ObjectKind(2.55f, 3.2f, ObjectGroup.VEHICLE),
+            "motorcycle" to ObjectKind(0.8f, 1.4f, ObjectGroup.VEHICLE),
+            "bicycle" to ObjectKind(0.6f, 1.7f, ObjectGroup.VEHICLE),
+            "person" to ObjectKind(0.5f, 1.7f, ObjectGroup.PERSON, byHeight = true),
+            "dog" to ObjectKind(0.8f, 0.6f, ObjectGroup.ANIMAL, byHeight = true),
+            "cat" to ObjectKind(0.45f, 0.3f, ObjectGroup.ANIMAL, byHeight = true),
+            "horse" to ObjectKind(2.2f, 1.6f, ObjectGroup.ANIMAL, byHeight = true),
+            "cow" to ObjectKind(2.2f, 1.4f, ObjectGroup.ANIMAL, byHeight = true),
+            "sheep" to ObjectKind(1.2f, 0.8f, ObjectGroup.ANIMAL, byHeight = true),
+            "bear" to ObjectKind(1.6f, 1.0f, ObjectGroup.ANIMAL, byHeight = true),
+            "bird" to ObjectKind(0.3f, 0.25f, ObjectGroup.ANIMAL, byHeight = true),
+            // The housing of a 3-light signal, and a US stop sign (30 in).
+            "traffic light" to ObjectKind(0.35f, 1.0f, ObjectGroup.SIGN, byHeight = true),
+            "stop sign" to ObjectKind(0.76f, 0.76f, ObjectGroup.SIGN),
         )
 
         fun distance(b: VisionBox, focalPx: Float, imageH: Float): Float? {
-            val (w, h) = SIZES[b.label] ?: return null
+            val k = KINDS[b.label] ?: return null
             if (focalPx <= 0f || b.width <= 1f || b.height <= 1f) return null
             val cut = b.bottom >= imageH - 2f
             // A rear view is about as wide as tall times w/h; a much wider box shows the side too.
-            val angled = b.width / b.height > (w / h) * 1.35f
-            val d = if (angled && !cut) focalPx * h / b.height else focalPx * w / b.width
+            val angled = b.width / b.height > (k.widthM / k.heightM) * 1.35f
+            val d = if ((k.byHeight || angled) && !cut) focalPx * k.heightM / b.height else focalPx * k.widthM / b.width
             return d.coerceIn(0.5f, 300f)
         }
 

@@ -35,7 +35,21 @@ import kotlin.math.tan
  * Runs only while the Camera page is on screen.
  */
 class LiveDetector(private val context: Context, private val hub: CameraHub) {
-    class Frame(val image: Bitmap, val vehicles: List<TrackedVehicle>, val fps: Float, val inferMs: Int)
+    /** Phone load, sampled every 2 s. Android lets an app see only its own CPU use, not the GPU. */
+    class Load(
+        /** This app's CPU use as % of the whole phone (all cores). */
+        val cpuPct: Float?,
+        /** Thermal headroom: 100 % = the phone starts throttling. Null where the phone doesn't report it. */
+        val headroomPct: Float?,
+        val batteryC: Float?,
+    )
+
+    class Frame(
+        val image: Bitmap, val vehicles: List<TrackedVehicle>, val fps: Float, val inferMs: Int,
+        /** Camera frame size (before rotation) and the model's input size. */
+        val camW: Int = image.width, val camH: Int = image.height, val modelPx: Int = 320,
+        val accurate: Boolean = false, val load: Load? = null,
+    )
 
     private val _frame = MutableStateFlow<Frame?>(null)
     val frame: StateFlow<Frame?> = _frame
@@ -50,6 +64,18 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     private var analysis: ImageAnalysis? = null
     private var lastT = 0L
     private var fps = 0f
+    @Volatile private var accurate = false
+    private var loadedAccurate = false                    // exec thread only
+    private var load: Load? = null
+    private var loadAt = 0L
+    private var lastCpuMs = -1L
+    private var lastCpuWall = 0L
+
+    /** Fast (Lite0, 320 px) or accurate (Lite2, 448 px, ~2-3x slower). Takes effect on the next frame. */
+    fun setAccurate(v: Boolean) { accurate = v }
+
+    /** The phone turned: frames keep coming out upright. Main thread. */
+    fun setRotation(rotation: Int) { analysis?.targetRotation = rotation }
 
     /** Main thread. [rotation] is the display rotation, so frames come out upright. */
     fun start(rotation: Int) {
@@ -77,7 +103,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         analysis = null
         ia.clearAnalyzer()
         hub.detach(KEY)
-        exec.execute { tracker.clear(); detector?.close(); detector = null; lastT = 0; fps = 0f }
+        exec.execute { tracker.clear(); detector?.close(); detector = null; lastT = 0; fps = 0f; lastCpuMs = -1 }
         _frame.value = null
         AppLog.event("vision: stopped")
     }
@@ -102,16 +128,18 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     }
 
     private fun analyze(img: ImageProxy) {
+        if (detector != null && loadedAccurate != accurate) { detector?.close(); detector = null; tracker.clear(); lastT = 0 }
+        loadedAccurate = accurate
         val det = detector ?: ObjectDetector.createFromOptions(
             context,
             ObjectDetector.ObjectDetectorOptions.builder()
-                .setBaseOptions(BaseOptions.builder().setModelAssetPath(MODEL).build())
+                .setBaseOptions(BaseOptions.builder().setModelAssetPath(if (loadedAccurate) MODEL_ACCURATE else MODEL).build())
                 .setRunningMode(RunningMode.VIDEO)
                 .setScoreThreshold(MIN_SCORE)
-                .setMaxResults(12)
-                .setCategoryAllowlist(VehicleTracker.SIZES.keys.toList())
+                .setMaxResults(20)
+                .setCategoryAllowlist(VehicleTracker.KINDS.keys.toList())
                 .build(),
-        ).also { detector = it }
+        ).also { detector = it; AppLog.event("vision: model ${if (loadedAccurate) MODEL_ACCURATE else MODEL}, frames ${img.width}x${img.height}") }
         // The focal length in pixels doesn't depend on the rotation: use the unrotated long side.
         val focalPx = focalRatio * max(img.width, img.height)
         val raw = img.toBitmap()
@@ -131,13 +159,28 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         val vehicles = tracker.update(boxes, t, focalPx, h)
         if (lastT > 0) { val inst = 1000f / (t - lastT).coerceAtLeast(1); fps = if (fps == 0f) inst else fps + (inst - fps) * 0.1f }
         lastT = t
-        _frame.value = Frame(bmp, vehicles, fps, inferMs)
+        if (t - loadAt >= 2_000) { load = sampleLoad(t); loadAt = t }
+        _frame.value = Frame(bmp, vehicles, fps, inferMs, img.width, img.height, if (loadedAccurate) 448 else 320, loadedAccurate, load)
         if (_error.value != null) _error.value = null
+    }
+
+    private fun sampleLoad(now: Long): Load {
+        val cpu = android.os.Process.getElapsedCpuTime()
+        val pct = if (lastCpuMs >= 0 && now > lastCpuWall)
+            100f * (cpu - lastCpuMs) / ((now - lastCpuWall) * Runtime.getRuntime().availableProcessors()) else null
+        lastCpuMs = cpu; lastCpuWall = now
+        val pm = context.getSystemService(android.os.PowerManager::class.java)
+        val head = if (android.os.Build.VERSION.SDK_INT >= 30) pm.getThermalHeadroom(10).takeIf { !it.isNaN() }?.times(100f) else null
+        val batt = context.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+            ?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE }?.div(10f)
+        // Headroom can be NaN between samples on some phones: keep the last good value.
+        return Load(pct, head ?: load?.headroomPct, batt)
     }
 
     private companion object {
         const val KEY = "vision"
         const val MODEL = "efficientdet_lite0.tflite"
+        const val MODEL_ACCURATE = "efficientdet_lite2.tflite"
         const val MIN_SCORE = 0.35f
     }
 }
