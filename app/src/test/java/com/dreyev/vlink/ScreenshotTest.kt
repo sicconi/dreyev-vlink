@@ -270,9 +270,18 @@ class ScreenshotTest {
         val bmp = android.graphics.Bitmap.createBitmap(640, 480, android.graphics.Bitmap.Config.ARGB_8888)
         val c = android.graphics.Canvas(bmp)
         val p = android.graphics.Paint()
-        p.color = 0xFF8FB4D8.toInt(); c.drawRect(0f, 0f, 640f, 230f, p)
-        p.color = 0xFF55595E.toInt(); c.drawRect(0f, 230f, 640f, 480f, p)
-        p.color = 0xFFEEEEEE.toInt(); c.drawRect(150f, 300f, 160f, 480f, p); c.drawRect(480f, 300f, 490f, 480f, p)
+        p.color = 0xFF8FB4D8.toInt(); c.drawRect(0f, 0f, 640f, 216f, p)
+        p.color = 0xFF55595E.toInt(); c.drawRect(0f, 216f, 640f, 480f, p)
+        // Lane markings meeting at (320, 216): dashed on the left, solid on the right.
+        p.color = 0xFFEEEEEE.toInt()
+        fun marking(bx: Float, from: Float, to: Float) {
+            fun x(y: Float, dx: Float) = 320f + (bx + dx - 320f) * (y - 216f) / 264f
+            val path = android.graphics.Path().apply { moveTo(x(from, -9f), from); lineTo(x(from, 9f), from); lineTo(x(to, 9f), to); lineTo(x(to, -9f), to); close() }
+            c.drawPath(path, p)
+        }
+        var y0 = 222f
+        while (y0 < 480f) { marking(40f, y0, minOf(480f, y0 + 18f + (y0 - 216f) * 0.25f)); y0 += 30f + (y0 - 216f) * 0.5f }
+        marking(600f, 220f, 480f)
         p.color = 0xFF2B3A55.toInt(); c.drawRect(270f, 250f, 380f, 340f, p)
         p.color = 0xFFDDDDDD.toInt(); c.drawRect(70f, 170f, 200f, 320f, p)
         p.color = 0xFF883333.toInt(); c.drawRect(420f, 235f, 460f, 268f, p)
@@ -284,7 +293,18 @@ class ScreenshotTest {
             v(3, 420f, 235f, 460f, 268f, "car", 23.7f, null),
             v(4, 560f, 215f, 580f, 275f, "person", 14.2f, null),
             v(5, 395f, 60f, 410f, 102f, "traffic light", 23.8f, null),
-        ), 14.6f, 38, 640, 480, 320, false, com.dreyev.vlink.data.LiveDetector.Load(11.5f, 42f, 33.5f))
+        ), 14.6f, 38, 640, 480, 320, false, com.dreyev.vlink.data.LiveDetector.Load(11.5f, 42f, 33.5f), lanesOf(bmp))
+    }
+
+    /** The real lane finder on the drawn frame, as the app runs it (320 px wide grayscale). */
+    private fun lanesOf(bmp: android.graphics.Bitmap): com.dreyev.vlink.obd.LaneResult {
+        val small = android.graphics.Bitmap.createScaledBitmap(bmp, 320, 240, true)
+        val px = IntArray(320 * 240); small.getPixels(px, 0, 320, 0, 0, 320, 240)
+        val lum = IntArray(px.size) { val c = px[it]; (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8 }
+        val f = com.dreyev.vlink.obd.LaneFinder()
+        var r: com.dreyev.vlink.obd.LaneResult? = null
+        repeat(6) { r = f.update(lum, 320, 240) }
+        return r!!.scaled(2f)
     }
 
     @Test fun cameraPage() {

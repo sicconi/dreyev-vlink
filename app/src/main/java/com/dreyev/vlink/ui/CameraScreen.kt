@@ -56,6 +56,8 @@ private val TtcRed = Color(0xFFFF4D4D)
 private val TtcAmber = Color(0xFFFFB020)
 private val TtcGreen = Color(0xFF3DDC84)
 private val SignBlue = Color(0xFF7FD3FF)
+private val LaneFill = Color(0x333DDC84)
+private val LaneLineColor = Color(0xFFFFE066)
 
 /** Box color: traffic lights and stop signs blue; anything else by its time to collision. */
 fun boxColor(v: TrackedVehicle): Color = if (v.group == com.dreyev.vlink.obd.ObjectGroup.SIGN) SignBlue else ttcColor(v.ttcS)
@@ -68,11 +70,20 @@ fun ttcColor(ttc: Float?): Color = when {
     else -> TtcGreen
 }
 
-/** The vehicle straight ahead: the nearest one whose box center is in the middle third. */
-fun vehicleAhead(f: LiveDetector.Frame): TrackedVehicle? {
-    val w = f.image.width.toFloat()
-    return f.vehicles.filter { it.hits >= 2 && it.distanceM != null && it.group != com.dreyev.vlink.obd.ObjectGroup.SIGN && abs((it.box.left + it.box.right) / 2 - w / 2) < w / 6 }
+/** In our path: in our lane when the lane lines are known, else in the middle third of the frame. */
+fun inPath(f: LiveDetector.Frame, v: TrackedVehicle): Boolean =
+    f.inLane(v) ?: (abs((v.box.left + v.box.right) / 2 - f.image.width / 2f) < f.image.width / 6f)
+
+/** The object straight ahead: the nearest one in our path (signs aside). */
+fun vehicleAhead(f: LiveDetector.Frame): TrackedVehicle? =
+    f.vehicles.filter { it.hits >= 2 && it.distanceM != null && it.group != com.dreyev.vlink.obd.ObjectGroup.SIGN && inPath(f, it) }
         .minByOrNull { it.distanceM!! }
+
+/** "0.4 m right" of the lane center, or "centered". */
+fun laneText(offsetM: Float): String = when {
+    abs(offsetM) < 0.2f -> "centered"
+    offsetM > 0 -> "%.1f m right".format(offsetM)
+    else -> "%.1f m left".format(-offsetM)
 }
 
 /** Camera page: asks for the camera, runs the detector while the page is on screen. */
@@ -128,14 +139,37 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                 val dw = img.width * k; val dh = img.height * k
                 val ox = (size.width - dw) / 2; val oy = (size.height - dh) / 2
                 drawImage(img.asImageBitmap(), dstOffset = IntOffset(ox.toInt(), oy.toInt()), dstSize = IntSize(dw.toInt(), dh.toInt()))
+                // Our lane: a light fill between the lines, solid where seen, dashed where guessed.
+                frame.lanes?.let { ln ->
+                    val p = { x: Float, y: Float -> Offset(ox + x * k, oy + y * k) }
+                    val l = ln.left; val rt = ln.right
+                    if (l != null && rt != null) {
+                        val path = androidx.compose.ui.graphics.Path().apply {
+                            p(l.xTop, ln.yTop).let { moveTo(it.x, it.y) }
+                            p(rt.xTop, ln.yTop).let { lineTo(it.x, it.y) }
+                            p(rt.xBottom, ln.yBottom).let { lineTo(it.x, it.y) }
+                            p(l.xBottom, ln.yBottom).let { lineTo(it.x, it.y) }
+                            close()
+                        }
+                        drawPath(path, LaneFill)
+                    }
+                    for (line in listOfNotNull(l, rt)) {
+                        drawLine(
+                            LaneLineColor, p(line.xTop, ln.yTop), p(line.xBottom, ln.yBottom), 4.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round,
+                            if (line.inferred) androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(14.dp.toPx(), 10.dp.toPx())) else null,
+                        )
+                    }
+                }
                 val label = TextStyle(color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 // Farthest first, so the nearest vehicle's label is drawn on top.
                 for (v in frame.vehicles.sortedByDescending { it.distanceM ?: 0f }) {
                     if (v.hits < 2) continue
                     val b = v.box
-                    val col = boxColor(v)
+                    // Outside our path (next lane, sidewalk): thinner and faded, never red.
+                    val mine = v.group == com.dreyev.vlink.obd.ObjectGroup.SIGN || inPath(frame, v)
+                    val col = if (mine) boxColor(v) else Color(0xFFB8C2CC).copy(alpha = 0.75f)
                     val tl = Offset(ox + b.left * k, oy + b.top * k)
-                    drawRect(col, tl, Size(b.width * k, b.height * k), style = Stroke(3.dp.toPx()))
+                    drawRect(col, tl, Size(b.width * k, b.height * k), style = Stroke(if (mine) 3.dp.toPx() else 1.5.dp.toPx()))
                     val text = buildString {
                         append(b.label)
                         v.distanceM?.let { append(" · %.0f m".format(it)) }
@@ -149,12 +183,20 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                     drawText(m, topLeft = Offset(tx + 4.dp.toPx(), ty))
                 }
             }
-            vehicleAhead(frame)?.let { v ->
-                val col = ttcColor(v.ttcS)
-                Column(Modifier.align(Alignment.TopStart).padding(12.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000)).padding(horizontal = 14.dp, vertical = 8.dp)) {
-                    Text("Ahead", color = Color(0xFFB8C2CC), fontSize = 14.sp)
-                    Text("%.0f m".format(v.distanceM), color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                    Text(v.ttcS?.let { "TTC %.1f s".format(it) } ?: "not closing", color = col, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Column(Modifier.align(Alignment.TopStart).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val card = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000)).padding(horizontal = 14.dp, vertical = 8.dp)
+                vehicleAhead(frame)?.let { v ->
+                    Column(card) {
+                        Text("Ahead in lane", color = Color(0xFFB8C2CC), fontSize = 14.sp)
+                        Text("%.0f m".format(v.distanceM), color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                        Text(v.ttcS?.let { "TTC %.1f s".format(it) } ?: "not closing", color = ttcColor(v.ttcS), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                frame.lanes?.offsetM?.let { off ->
+                    Column(card) {
+                        Text("Lane", color = Color(0xFFB8C2CC), fontSize = 14.sp)
+                        Text(laneText(off), color = if (abs(off) > 0.8f) TtcAmber else Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
             Column(Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 4.dp)) {

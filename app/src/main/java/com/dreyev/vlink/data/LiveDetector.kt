@@ -49,7 +49,12 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         /** Camera frame size (before rotation) and the model's input size. */
         val camW: Int = image.width, val camH: Int = image.height, val modelPx: Int = 320,
         val accurate: Boolean = false, val load: Load? = null,
-    )
+        /** Our lane's lines in [image] pixels; null sides when not found. */
+        val lanes: com.dreyev.vlink.obd.LaneResult? = null,
+    ) {
+        /** Whether the object's box (its bottom center) is in our lane; null when the lane isn't known. */
+        fun inLane(v: TrackedVehicle): Boolean? = lanes?.inLane((v.box.left + v.box.right) / 2, v.box.bottom)
+    }
 
     private val _frame = MutableStateFlow<Frame?>(null)
     val frame: StateFlow<Frame?> = _frame
@@ -59,6 +64,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     private val exec = Executors.newSingleThreadExecutor()
     private var detector: ObjectDetector? = null          // exec thread only
     private val tracker = VehicleTracker()                // exec thread only
+    private val laneFinder = com.dreyev.vlink.obd.LaneFinder()   // exec thread only
+    private var lum = IntArray(0)
     /** Focal length / sensor long side; ~65° horizontal view until the camera tells us. */
     @Volatile private var focalRatio = (0.5 / tan(Math.toRadians(32.5))).toFloat()
     private var analysis: ImageAnalysis? = null
@@ -75,7 +82,10 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     fun setAccurate(v: Boolean) { accurate = v }
 
     /** The phone turned: frames keep coming out upright. Main thread. */
-    fun setRotation(rotation: Int) { analysis?.targetRotation = rotation }
+    fun setRotation(rotation: Int) {
+        val ia = analysis ?: return
+        if (ia.targetRotation != rotation) { ia.targetRotation = rotation; exec.execute { laneFinder.reset(); tracker.clear() } }
+    }
 
     /** Main thread. [rotation] is the display rotation, so frames come out upright. */
     fun start(rotation: Int) {
@@ -103,7 +113,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         analysis = null
         ia.clearAnalyzer()
         hub.detach(KEY)
-        exec.execute { tracker.clear(); detector?.close(); detector = null; lastT = 0; fps = 0f; lastCpuMs = -1 }
+        exec.execute { tracker.clear(); laneFinder.reset(); detector?.close(); detector = null; lastT = 0; fps = 0f; lastCpuMs = -1 }
         _frame.value = null
         AppLog.event("vision: stopped")
     }
@@ -157,11 +167,23 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
             if (b.bottom >= h - 2f && b.width > w * 0.7f) null else b
         }
         val vehicles = tracker.update(boxes, t, focalPx, h)
+        val lanes = findLanes(bmp)
         if (lastT > 0) { val inst = 1000f / (t - lastT).coerceAtLeast(1); fps = if (fps == 0f) inst else fps + (inst - fps) * 0.1f }
         lastT = t
         if (t - loadAt >= 2_000) { load = sampleLoad(t); loadAt = t }
-        _frame.value = Frame(bmp, vehicles, fps, inferMs, img.width, img.height, if (loadedAccurate) 448 else 320, loadedAccurate, load)
+        _frame.value = Frame(bmp, vehicles, fps, inferMs, img.width, img.height, if (loadedAccurate) 448 else 320, loadedAccurate, load, lanes)
         if (_error.value != null) _error.value = null
+    }
+
+    /** Lane lines on a 320 px wide grayscale copy (a few ms), scaled back to the frame. */
+    private fun findLanes(bmp: Bitmap): com.dreyev.vlink.obd.LaneResult {
+        val sw = 320; val sh = (bmp.height * sw / bmp.width).coerceAtLeast(1)
+        val small = Bitmap.createScaledBitmap(bmp, sw, sh, true)
+        if (lum.size != sw * sh) lum = IntArray(sw * sh)
+        small.getPixels(lum, 0, sw, 0, 0, sw, sh)
+        if (small !== bmp) small.recycle()
+        for (i in lum.indices) { val c = lum[i]; lum[i] = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8 }
+        return laneFinder.update(lum, sw, sh).scaled(bmp.width / sw.toFloat())
     }
 
     private fun sampleLoad(now: Long): Load {
