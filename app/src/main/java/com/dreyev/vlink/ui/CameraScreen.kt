@@ -187,15 +187,14 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                         }
                         drawPath(path, LaneFill)
                     }
-                    // The "in our path" area: exactly what [LaneResult.inLane] tests (the lane plus
-                    // a 10 % margin each side, below the horizon).
+                    // The "in our path" area: exactly what [LaneResult.inLane] tests (line to line,
+                    // below the horizon).
                     if (laneArea && l != null && rt != null) {
                         val y0 = max(ln.yTop, ln.horizonY)
                         val ya = (0..16).map { y0 + (ln.yBottom - y0) * it / 16f }
-                        val m = { y: Float -> (ln.xAt(rt, y) - ln.xAt(l, y)) * 0.1f }
                         val path = androidx.compose.ui.graphics.Path().apply {
-                            ya.forEachIndexed { i, y -> p(ln.xAt(l, y) - m(y), y).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
-                            ya.reversed().forEach { y -> p(ln.xAt(rt, y) + m(y), y).let { lineTo(it.x, it.y) } }
+                            ya.forEachIndexed { i, y -> p(ln.xAt(l, y), y).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
+                            ya.reversed().forEach { y -> p(ln.xAt(rt, y), y).let { lineTo(it.x, it.y) } }
                             close()
                         }
                         drawPath(path, PathFill)

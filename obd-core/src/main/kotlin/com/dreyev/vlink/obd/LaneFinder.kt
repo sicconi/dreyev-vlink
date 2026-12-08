@@ -41,7 +41,7 @@ data class LaneResult(
         l.curve?.let { it[0] + it[1] * y + it[2] * y * y } ?: (l.xTop + (l.xBottom - l.xTop) * (y - yTop) / (yBottom - yTop))
 
     /** Whether the point (a box's bottom center) is in our lane; null when the lane isn't known. */
-    fun inLane(x: Float, y: Float, marginFrac: Float = 0.1f): Boolean? {
+    fun inLane(x: Float, y: Float, marginFrac: Float = 0f): Boolean? {
         val l = left ?: return null; val r = right ?: return null
         if (y < horizonY) return null
         val lx = xAt(l, y); val rx = xAt(r, y)
