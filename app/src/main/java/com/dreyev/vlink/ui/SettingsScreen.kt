@@ -255,6 +255,18 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                 }
             }
 
+            // ---- Voice assistant ----
+            DashCard(Modifier.fillMaxWidth()) {
+                SectionLabel("Voice assistant · what can I ask?")
+                Text("Tap the mic next to Settings and speak. Answers are read aloud and shown at the top. Questions go to Google Gemini with the car's current readings.", color = C.textFaint, fontSize = 12.sp)
+                VoiceHelp.forEach { (title, body) ->
+                    Column {
+                        Text(title, color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(body, color = C.textDim, fontSize = 13.sp)
+                    }
+                }
+            }
+
             // ---- Adapter speed ----
             DashCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

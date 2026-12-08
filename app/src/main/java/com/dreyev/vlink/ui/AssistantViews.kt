@@ -17,6 +17,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +65,29 @@ fun MicButton(state: State, onClick: () -> Unit) {
     }
 }
 
+/** Example phrases, rotated in the panel while listening and listed in Settings. */
+val VoiceExamples = listOf(
+    "What's the hottest battery module?",
+    "Show me the tires",
+    "Switch to metric units",
+    "Mark this moment",
+    "How fast is the rear motor spinning?",
+    "Turn on the path area",
+    "Is my 12 volt battery OK?",
+    "Start the trip log",
+    "Use the dark theme",
+    "How many lane changes this drive?",
+)
+
+/** What the assistant can do, grouped, for the "What can I ask?" list in Settings. */
+val VoiceHelp = listOf(
+    "Pages" to "\"Show Drive / Dynamics / Tires / Vehicle / Map / Camera\"",
+    "Settings" to "Units (metric or imperial), °C or °F, theme (dark, light, system), keep screen on, satellite map, event clips. Camera page: lanes, lane lines, lane fill, path area, lanes on GPU, accurate detector.",
+    "Actions" to "\"Mark this moment\", \"Start / stop the trip log\"",
+    "Questions" to "Any value the app reads from the car or phone, even if no card shows it: cell and module temperatures, motor RPM and power, wheel speeds, 12 V battery, seat belts, GPS altitude and heading, efficiency, this drive's maneuvers. It can also say whether a value is normal.",
+    "Tip" to "Ask \"What can you do?\" any time. It answers in the language you speak.",
+)
+
 /** What the assistant heard and answered, over the top of the page. Answers fade away on their own. */
 @Composable
 fun AssistantPanel(state: State, onDismiss: () -> Unit, onRetry: (String) -> Unit) {
@@ -92,13 +117,18 @@ fun AssistantPanel(state: State, onDismiss: () -> Unit, onRetry: (String) -> Uni
                 Text("✕", color = C.textFaint, fontSize = 16.sp)
             }
             val question = when (state) {
-                is State.Listening -> state.heard.ifEmpty { "Ask about the car, or say \"show tires\", \"dark theme\"…" }
+                is State.Listening -> state.heard
                 is State.Thinking -> state.question
                 is State.Answer -> state.question
                 is State.Error -> state.question
                 State.Idle -> null
             }
-            question?.let { Text("“$it”", color = C.textDim, fontSize = 15.sp) }
+            if (state is State.Listening && state.heard.isEmpty()) {
+                // Rotate example phrases until speech starts, so the driver learns what to ask.
+                var i by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf((System.currentTimeMillis() / 1000 % VoiceExamples.size).toInt()) }
+                LaunchedEffect(Unit) { while (true) { delay(2_500); i = (i + 1) % VoiceExamples.size } }
+                Text("Try: “${VoiceExamples[i]}”", color = C.textDim, fontSize = 17.sp)
+            } else question?.let { Text("“$it”", color = C.textDim, fontSize = 15.sp) }
             when (state) {
                 is State.Answer -> Text(state.answer, color = C.text, fontSize = 20.sp, lineHeight = 26.sp)
                 is State.Error -> {
