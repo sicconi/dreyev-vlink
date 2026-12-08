@@ -118,11 +118,32 @@ class MainActivity : ComponentActivity() {
                     if (settings.keepScreenOn && carOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
-                Box(Modifier.fillMaxSize().background(C.bg).safeDrawingPadding()) { Dashboard(app) }
+                Box(Modifier.fillMaxSize().background(C.bg).safeDrawingPadding()) { AssistantHost(app) { Dashboard(app) } }
             }
         }
     }
 
+}
+
+/** Puts the assistant's mic in the page headers and its answers over the page. */
+@Composable
+private fun AssistantHost(app: VLinkApp, content: @Composable () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val a = app.assistant
+    val state by a.state.collectAsState()
+    val mic = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { granted -> if (granted) a.toggle() else android.widget.Toast.makeText(ctx, "The assistant needs the microphone.", android.widget.Toast.LENGTH_LONG).show() }
+    val onMic = {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) a.toggle()
+        else mic.launch(android.Manifest.permission.RECORD_AUDIO)
+    }
+    androidx.compose.runtime.CompositionLocalProvider(com.dreyev.vlink.ui.LocalAssistantButton provides { com.dreyev.vlink.ui.MicButton(state, onMic) }) {
+        Box(Modifier.fillMaxSize()) {
+            content()
+            com.dreyev.vlink.ui.AssistantPanel(state, { a.dismiss() }, { q -> a.ask(q) })
+        }
+    }
 }
 
 @Composable
@@ -132,6 +153,8 @@ private fun Dashboard(app: VLinkApp) {
     val recording by app.trips.recordingFile.collectAsState()
     var tab by rememberSaveable { mutableStateOf(Tab.DRIVE) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { app.assistant.pageRequests.collect { showSettings = false; tab = it } }
+    LaunchedEffect(tab, showSettings) { app.assistant.page = tab }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1_000); now = System.currentTimeMillis() } }
     val u = settings.units

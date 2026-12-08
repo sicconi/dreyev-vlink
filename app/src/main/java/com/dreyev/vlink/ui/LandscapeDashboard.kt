@@ -59,6 +59,7 @@ fun LandscapeDashboard(
             Spacer(Modifier.weight(1f))
             LandscapeStatus(s)
             TopTabs(if (camera != null) Tab.entries else CarTabs, tab, onTab)
+            LocalAssistantButton.current?.invoke()
             if (onSettings != null) SettingsButton(onSettings)
             if (headerEnd > 0.dp) Spacer(Modifier.width(headerEnd))
         }

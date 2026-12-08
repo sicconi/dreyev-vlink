@@ -28,8 +28,8 @@ android {
         // Google Play requires API 36 for new apps and updates since Aug 31, 2026.
         targetSdk = 36
         // Bump versionCode by 1 for every upload to Play; versionName is what users see.
-        versionCode = 41
-        versionName = "1.0.40"
+        versionCode = 42
+        versionName = "1.0.41"
         // Phones only: the detector library is ~20 MB per CPU type, so skip the emulator (x86) ones.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
 
@@ -41,6 +41,12 @@ android {
             ?: System.getenv("MAPS_API_KEY") ?: "").trim()
         manifestPlaceholders["MAPS_API_KEY"] = mapsKey
         buildConfigField("boolean", "HAS_MAPS_KEY", if (mapsKey.isNotEmpty()) "true" else "false")
+        // Gemini API key for the voice assistant, same rules: local.properties GEMINI_API_KEY=...
+        // or the GEMINI_API_KEY environment variable, never committed. Without it the mic says the key is missing.
+        val geminiKey = (rootProject.file("local.properties").takeIf { it.exists() }
+            ?.readLines()?.firstOrNull { it.startsWith("GEMINI_API_KEY=") }?.substringAfter("=")?.trim()
+            ?: System.getenv("GEMINI_API_KEY") ?: "").trim()
+        buildConfigField("String", "GEMINI_API_KEY", "\"$geminiKey\"")
     }
 
     signingConfigs {

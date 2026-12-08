@@ -58,11 +58,15 @@ class ScreenshotTest {
     @get:Rule
     val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5, maxPercentDifference = 0.1)
 
-    private fun portrait(tab: Tab, u: UnitPrefs = UnitPrefs(), theme: ThemeMode = ThemeMode.DARK, ev: Boolean = false) {
+    private fun portrait(tab: Tab, u: UnitPrefs = UnitPrefs(), theme: ThemeMode = ThemeMode.DARK, ev: Boolean = false,
+                         assistant: com.dreyev.vlink.data.Assistant.State? = null) {
         val s = TestStates.simulated().let { if (ev) TestStates.ev(it) else it }
         val now = System.currentTimeMillis()
         paparazzi.snapshot {
             VLinkTheme(theme) {
+              androidx.compose.runtime.CompositionLocalProvider(com.dreyev.vlink.ui.LocalAssistantButton provides
+                  if (assistant == null) null else ({ com.dreyev.vlink.ui.MicButton(assistant) {} })) {
+              Box(Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxSize().background(C.bg)) {
                     val (title, dot) = linkTitle(s)
                     ScreenHeader(if (tab == Tab.DRIVE) title else tab.title, linkSubtitle(s), dot, {}) { EnginePill(s) }
@@ -80,11 +84,17 @@ class ScreenshotTest {
                     }
                     BottomTabs(Tab.entries, tab) {}
                 }
+                if (assistant != null) com.dreyev.vlink.ui.AssistantPanel(assistant, {}, {})
+              }
+              }
             }
         }
     }
 
     @Test fun drivePortrait() = portrait(Tab.DRIVE)
+    @Test fun assistantAnswer() = portrait(Tab.VEHICLE, ev = true, assistant = com.dreyev.vlink.data.Assistant.State.Answer(
+        "What's the battery temperature?", "The battery averages 77 °F, with the hottest module at 79 °F. That's a comfortable range."))
+    @Test fun assistantListening() = portrait(Tab.TIRES, theme = ThemeMode.LIGHT, assistant = com.dreyev.vlink.data.Assistant.State.Listening("show me the"))
     @Test fun tiresPortrait() = portrait(Tab.TIRES)
     @Test fun vehiclePortrait() = portrait(Tab.VEHICLE)
     @Test fun dynamicsPortrait() = portrait(Tab.DYNAMICS)

@@ -51,6 +51,8 @@ class VLinkApp : Application() {
     lateinit var camera: com.dreyev.vlink.data.CameraHub; private set
     lateinit var vision: com.dreyev.vlink.data.LiveDetector; private set
     lateinit var finder: com.dreyev.vlink.diag.SignalFinder; private set
+    /** Voice assistant (Gemini); created on first use. */
+    val assistant by lazy { com.dreyev.vlink.data.Assistant(this) }
     private lateinit var connection: ObdConnection
     private var simulated = false
     private var demoElectric = false

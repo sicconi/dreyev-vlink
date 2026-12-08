@@ -134,6 +134,7 @@ fun ScreenHeader(
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             trailing()
+            LocalAssistantButton.current?.invoke()
             if (onSettings != null) SettingsButton(onSettings)
         }
     }
