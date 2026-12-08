@@ -112,6 +112,12 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
             if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) app.vision.start(rotation)
             onDispose { owner.lifecycle.removeObserver(obs); app.vision.stop() }
         }
+        // Watching the camera isn't touching the screen: keep it on while this page is open
+        // (elsewhere the phone's own screen timeout applies).
+        DisposableEffect(view) {
+            view.keepScreenOn = true
+            onDispose { view.keepScreenOn = false }
+        }
         // The app handles rotation itself (no restart), so tell the camera when the phone turns.
         val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
         androidx.compose.runtime.LaunchedEffect(orientation) { view.display?.rotation?.let { app.vision.setRotation(it) } }
@@ -125,7 +131,8 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
         val scope = androidx.compose.runtime.rememberCoroutineScope()
         CameraView(frame, error, modifier, settings.units.temp == com.dreyev.vlink.obd.TempUnit.F,
             gpuNote = gpuCrashed?.let { "The GPU crashed the app last time, so the camera is back on CPU." },
-            gpuOn = settings.visionGpu && gpuCrashed == null, lanesOn = settings.visionLanes, onLanes = { v -> scope.launch { app.settingsRepo.setVisionLanes(v) } },
+            gpuOn = settings.visionGpu && gpuCrashed == null, lanesOn = settings.visionLanes, lanesDraw = settings.visionLanesDraw,
+            onLanes = { on, draw -> scope.launch { app.settingsRepo.setVisionLanes(on); if (on) app.settingsRepo.setVisionLanesDraw(draw) } },
             onGpu = { v -> if (v) app.vision.retryGpu(); scope.launch { app.settingsRepo.setVisionGpu(v) } }) { v ->
             scope.launch { app.settingsRepo.setVisionAccurate(v) }
         }
@@ -139,7 +146,7 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
 
 /** The camera frame with a box, type, distance and time to collision on each vehicle. */
 @Composable
-fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, gpuNote: String? = null, gpuOn: Boolean = false, lanesOn: Boolean = true, onLanes: ((Boolean) -> Unit)? = null,
+fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, gpuNote: String? = null, gpuOn: Boolean = false, lanesOn: Boolean = true, lanesDraw: Boolean = true, onLanes: ((on: Boolean, draw: Boolean) -> Unit)? = null,
     onGpu: ((Boolean) -> Unit)? = null, onAccurate: ((Boolean) -> Unit)? = null) {
     val tm = rememberTextMeasurer()
     Box(modifier.fillMaxSize().background(Color.Black)) {
@@ -153,13 +160,14 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                 val ox = (size.width - dw) / 2; val oy = (size.height - dh) / 2
                 drawImage(img.asImageBitmap(), dstOffset = IntOffset(ox.toInt(), oy.toInt()), dstSize = IntSize(dw.toInt(), dh.toInt()))
                 // The lane model's own view: every marking it sees (yellow) and the road (faint blue).
-                val ov = frame.laneOverlay; val rc = frame.laneRect
+                // "Hidden": the lanes still decide what's in our path and what cuts in, they just aren't drawn.
+                val ov = frame.laneOverlay.takeIf { lanesDraw }; val rc = frame.laneRect
                 if (ov != null && rc != null) drawImage(
                     ov.asImageBitmap(), dstOffset = IntOffset((ox + rc.left * k).toInt(), (oy + rc.top * k).toInt()),
                     dstSize = IntSize((rc.width() * k).toInt(), (rc.height() * k).toInt()),
                 )
                 // Our lane: a light fill between the lines, solid where seen, dashed where guessed.
-                frame.lanes?.let { ln ->
+                frame.lanes?.takeIf { lanesDraw }?.let { ln ->
                     val p = { x: Float, y: Float -> Offset(ox + x * k, oy + y * k) }
                     val l = ln.left; val rt = ln.right
                     val ys = (0..16).map { ln.yTop + (ln.yBottom - ln.yTop) * it / 16f }
@@ -213,7 +221,7 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                     drawText(m, topLeft = Offset(tx + 4.dp.toPx(), ty))
                 }
             }
-            Column(Modifier.align(Alignment.TopStart).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.align(Alignment.TopStart).padding(12.dp).widthIn(max = 175.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val card = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000)).padding(horizontal = 14.dp, vertical = 8.dp)
                 vehicleAhead(frame)?.let { v ->
                     Column(card) {
@@ -225,15 +233,11 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                 // The soonest vehicle moving into our lane: side, time until it's in, and its gap.
                 val soonest = frame.vehicles.mapNotNull { v -> frame.cutIns[v.id]?.let { v to it } }.minByOrNull { it.second.enterS }
                 soonest?.let { (v, c) ->
-                    val side = if ((v.box.left + v.box.right) / 2 < frame.image.width / 2f) "from the left" else "from the right"
+                    val side = if ((v.box.left + v.box.right) / 2 < frame.image.width / 2f) "left" else "right"
                     Column(card) {
-                        Text("Cutting in $side", color = cutInColor(c), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Cut-in from $side", color = cutInColor(c), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                         Text(if (c.enterS < 0.2f) "now" else "in %.1f s".format(c.enterS), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                        Text(buildString {
-                            append(v.box.label)
-                            v.distanceM?.let { append(" · %.0f m".format(it)) }
-                            append(" · %.1f m/s sideways".format(c.speedMs))
-                        }, color = Color(0xFFB8C2CC), fontSize = 14.sp)
+                        Text(v.box.label + (v.distanceM?.let { " · %.0f m".format(it) } ?: "") + " · %.1f m/s".format(c.speedMs), color = Color(0xFFB8C2CC), fontSize = 14.sp, maxLines = 1)
                     }
                 }
                 // During a cut-in its card takes the lane card's place (no room for three on a landscape phone).
@@ -266,7 +270,9 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                 Column(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
                     Segmented(listOf(false to "Fast", true to "Accurate"), frame.accurate, onAccurate)
                     if (onGpu != null) Segmented(listOf(false to "Lanes CPU", true to "Lanes GPU"), gpuOn, onGpu)
-                    if (onLanes != null) Segmented(listOf(false to "No lanes", true to "Lanes"), lanesOn, onLanes)
+                    if (onLanes != null) Segmented(listOf(0 to "Lanes off", 1 to "Hidden", 2 to "Shown"), if (!lanesOn) 0 else if (lanesDraw) 2 else 1) {
+                        onLanes(it > 0, it == 2)
+                    }
                     gpuNote?.let {
                         Text(it, color = TtcAmber, fontSize = 13.sp, modifier = Modifier.widthIn(max = 220.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xCC000000)).padding(6.dp))
                     }
@@ -277,13 +283,13 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
 }
 
 @Composable
-private fun Segmented(options: List<Pair<Boolean, String>>, current: Boolean, onPick: (Boolean) -> Unit) {
+private fun <T> Segmented(options: List<Pair<T, String>>, current: T, onPick: (T) -> Unit) {
     androidx.compose.foundation.layout.Row(Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xCC000000)).padding(3.dp)) {
         options.forEach { (v, name) ->
             val sel = v == current
             Box(
                 Modifier.clip(RoundedCornerShape(999.dp)).background(if (sel) Color(0xFF2A3A4A) else Color.Transparent)
-                    .clickable { onPick(v) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                    .clickable { onPick(v) }.padding(horizontal = 11.dp, vertical = 10.dp),
             ) { Text(name, color = if (sel) Color(0xFF4CC9F0) else Color(0xFFDDE3E9), fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
         }
     }

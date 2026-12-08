@@ -74,12 +74,23 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     private var detector: ObjectDetector? = null          // exec thread only
     private val tracker = VehicleTracker()                // exec thread only
     private val laneFinder = com.dreyev.vlink.obd.LaneFinder()   // exec thread only: fallback without the model
-    private val laneModel = LaneModel(context)                    // exec thread only
     private val cutIn = com.dreyev.vlink.obd.CutInEstimator()     // exec thread only
-    private var laneModelFailed = false
-    private var laneError: String? = null
-    private var lastLane: LaneModel.Result? = null
-    private var lastLaneT = 0L
+    /**
+     * The lane model is much heavier than the vehicle detector, so it runs on its own thread
+     * ([laneExec]) a few times a second, and the detector uses its latest result without waiting.
+     */
+    private val laneExec = Executors.newSingleThreadExecutor()
+    private val laneModel = LaneModel(context)                    // laneExec thread only (GPU delegate is bound to it)
+    @Volatile private var laneModelFailed = false
+    @Volatile private var laneError: String? = null
+    @Volatile private var lastLane: LaneModel.Result? = null
+    @Volatile private var laneBusy = false
+    /** Bumped when lanes are reset (rotation, stop), so a result from before is dropped. */
+    @Volatile private var laneGen = 0
+    private var laneStartT = 0L                                   // exec thread only
+    @Volatile private var laneRate = 0f
+    private var laneDoneT = 0L                                    // laneExec thread only
+    private var laneGpuGood = 0                                   // laneExec thread only
     private var lum = IntArray(0)
     /** Focal length / sensor long side; ~65° horizontal view until the camera tells us. */
     @Volatile private var focalRatio = (0.5 / tan(Math.toRadians(32.5))).toFloat()
@@ -115,7 +126,6 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     private val _gpuCrashed = MutableStateFlow<String?>(null)
     /** Set when the GPU crashed the app last time: what was starting on it ("detector" or "lanes"). */
     val gpuCrashed: StateFlow<String?> = _gpuCrashed
-    private var gpuGoodFrames = 0                          // exec thread only
 
     init {
         if (gpuMarker.exists()) {
@@ -145,7 +155,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     /** The phone turned: frames keep coming out upright. Main thread. */
     fun setRotation(rotation: Int) {
         val ia = analysis ?: return
-        if (ia.targetRotation != rotation) { ia.targetRotation = rotation; exec.execute { laneFinder.reset(); laneModel.reset(); lastLane = null; tracker.clear(); cutIn.clear() } }
+        if (ia.targetRotation != rotation) { ia.targetRotation = rotation; resetLanes(); exec.execute { laneFinder.reset(); tracker.clear(); cutIn.clear() } }
     }
 
     /** Main thread. [rotation] is the display rotation, so frames come out upright. */
@@ -174,9 +184,36 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         analysis = null
         ia.clearAnalyzer()
         hub.detach(KEY)
-        exec.execute { tracker.clear(); cutIn.clear(); laneFinder.reset(); laneModel.close(); lastLane = null; detector?.close(); detector = null; lastT = 0; fps = 0f; lastCpuMs = -1 }
+        resetLanes(close = true)
+        exec.execute { tracker.clear(); cutIn.clear(); laneFinder.reset(); detector?.close(); detector = null; lastT = 0; fps = 0f; lastCpuMs = -1 }
         _frame.value = null
         AppLog.event("vision: stopped")
+    }
+
+    private fun resetLanes(close: Boolean = false) {
+        laneGen++; lastLane = null
+        laneExec.execute { if (close) laneModel.close() else laneModel.reset(); laneRate = 0f; laneDoneT = 0 }
+    }
+
+    /** Starts the lane model on [bmp] on its own thread. Detector thread. */
+    private fun startLanes(bmp: Bitmap, gpuNow: Boolean, t: Long) {
+        laneBusy = true; laneStartT = t
+        val gen = laneGen
+        laneExec.execute {
+            try {
+                if (gpuNow && laneGpuGood < GPU_OK_FRAMES) markGpu("lanes")
+                if (!gpuNow) laneGpuGood = 0
+                val res = laneModel.run(bmp, gpuNow)
+                if (gpuNow && laneGpuGood < GPU_OK_FRAMES && ++laneGpuGood == GPU_OK_FRAMES) { markGpu(null); AppLog.event("lanes: GPU running fine") }
+                val now = SystemClock.uptimeMillis()
+                if (laneDoneT > 0) { val inst = 1000f / (now - laneDoneT).coerceAtLeast(1); laneRate = if (laneRate == 0f) inst else laneRate + (inst - laneRate) * 0.2f }
+                laneDoneT = now
+                if (gen == laneGen && lanesOn) lastLane = res
+            } catch (e: Throwable) {
+                AppLog.error("lanes: model failed, using the simple lane finder", e)
+                laneError = (e.message ?: e.javaClass.simpleName).take(80); laneModelFailed = true
+            } finally { laneBusy = false }
+        }
     }
 
     @OptIn(ExperimentalCamera2Interop::class)
@@ -228,24 +265,18 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
             if (b.bottom >= h - 2f && b.width > w * 0.7f) null else b
         }
         val vehicles = tracker.update(boxes, t, focalPx, h)
-        // The lane model runs about 6 times a second; lanes move slowly, so reuse in between.
-        var laneRes: LaneModel.Result? = null
-        if (!lanesOn) { lastLane = null }
-        else if (!laneModelFailed) {
-            laneRes = lastLane?.takeIf { t - lastLaneT < LANE_EVERY_MS && it.overlay.width > 0 }
-            if (laneRes == null) {
-                if (gpuNow && gpuGoodFrames < GPU_OK_FRAMES) markGpu("lanes")
-                laneRes = try { laneModel.run(bmp, gpuNow) } catch (e: Throwable) {
-                    AppLog.error("lanes: model failed, using the simple lane finder", e)
-                    laneModelFailed = true; laneError = (e.message ?: e.javaClass.simpleName).take(80); null
-                }
-                if (laneRes != null) { lastLane = laneRes; lastLaneT = t }
-            }
+        // The lane model runs on its own thread, at most every LANE_EVERY_MS; vehicles don't wait
+        // for it, they use its latest lanes (lanes move slowly).
+        if (!lanesOn) lastLane = null
+        else if (!laneModelFailed && !laneBusy && t - laneStartT >= LANE_EVERY_MS) startLanes(bmp, gpuNow, t)
+        val laneRes = if (lanesOn) lastLane else null
+        val lanes = when {
+            !lanesOn -> null
+            laneRes != null -> laneRes.lanes
+            laneModelFailed -> findLanes(bmp)
+            else -> null                                             // the model's first result is on its way
         }
-        val lanes = if (!lanesOn) null else laneRes?.lanes ?: findLanes(bmp)
         val cutIns = cutIn.update(vehicles, lanes, t)
-        if (gpuNow && gpuGoodFrames < GPU_OK_FRAMES && ++gpuGoodFrames == GPU_OK_FRAMES) { markGpu(null); AppLog.event("vision: GPU running fine") }
-        if (!gpuNow) gpuGoodFrames = 0
         if (lastT > 0) { val inst = 1000f / (t - lastT).coerceAtLeast(1); fps = if (fps == 0f) inst else fps + (inst - fps) * 0.1f }
         lastT = t
         if (t - loadAt >= 2_000) { load = sampleLoad(t); loadAt = t }
@@ -253,7 +284,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
             when { !loadedGpu -> "CPU"; gpuFailed -> "CPU (no GPU)"; else -> "GPU" }, lanes,
             laneRes?.overlay, laneRes?.rect, when {
                 !lanesOn -> "lanes off"
-                laneRes != null -> "lanes ${laneModel.processor} ${laneRes.ms} ms"
+                laneRes != null -> "lanes ${laneModel.processor} ${laneRes.ms} ms" + (if (laneRate > 0f) ", %.0f/s".format(laneRate) else "")
+                !laneModelFailed -> "lanes: starting"
                 else -> "lanes: simple finder" + (laneError?.let { " (model error: $it)" } ?: "")
             }, cutIns)
         if (_error.value != null) _error.value = null
@@ -324,7 +356,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         const val KEY = "vision"
         const val MODEL = "efficientdet_lite0.tflite"
         const val MODEL_ACCURATE = "efficientdet_lite2.tflite"
-        const val LANE_EVERY_MS = 150L
+        const val LANE_EVERY_MS = 200L
         const val GPU_OK_FRAMES = 30
         const val MODEL_GPU = "efficientdet_lite0_fp16.tflite"
         const val MODEL_ACCURATE_GPU = "efficientdet_lite2_fp16.tflite"

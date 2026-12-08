@@ -41,6 +41,8 @@ data class AppSettings(
     val visionGpu: Boolean = false,
     /** Camera page: lane lines on. */
     val visionLanes: Boolean = true,
+    /** Draw the lane lines (when off, lanes are still found and used, just not shown). */
+    val visionLanesDraw: Boolean = true,
 )
 
 /** Persisted settings (DataStore). First launch = Imperial + °F. */
@@ -62,6 +64,7 @@ class SettingsRepository(private val context: Context) {
         val visionAccurate = booleanPreferencesKey("vision_accurate")
         val visionGpu = booleanPreferencesKey("vision_gpu")
         val visionLanes = booleanPreferencesKey("vision_lanes")
+        val visionLanesDraw = booleanPreferencesKey("vision_lanes_draw")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p -> p.toSettings() }
@@ -86,6 +89,7 @@ class SettingsRepository(private val context: Context) {
             visionAccurate = this[K.visionAccurate] ?: false,
             visionGpu = this[K.visionGpu] ?: false,
             visionLanes = this[K.visionLanes] ?: true,
+            visionLanesDraw = this[K.visionLanesDraw] ?: true,
         )
     }
 
@@ -107,6 +111,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setVisionAccurate(v: Boolean) = context.dataStore.edit { it[K.visionAccurate] = v }
     suspend fun setVisionGpu(v: Boolean) = context.dataStore.edit { it[K.visionGpu] = v }
     suspend fun setVisionLanes(v: Boolean) = context.dataStore.edit { it[K.visionLanes] = v }
+    suspend fun setVisionLanesDraw(v: Boolean) = context.dataStore.edit { it[K.visionLanesDraw] = v }
     suspend fun setKeepScreenOn(v: Boolean) = context.dataStore.edit { it[K.screenOn] = v }
     suspend fun setMountCalibration(v: String?) = context.dataStore.edit {
         if (v == null) it.remove(K.mount) else it[K.mount] = v

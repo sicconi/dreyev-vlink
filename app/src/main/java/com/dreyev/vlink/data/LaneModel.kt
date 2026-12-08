@@ -20,7 +20,7 @@ import java.nio.channels.FileChannel
  * [LaneMaskFitter] turns the marking mask into the two lines of our lane.
  * Note: the published weights were trained on BDD100K (non-commercial license): fine for
  * testing, a product needs retraining on licensed data.
- * One thread only (the camera analysis thread): the GPU delegate is bound to it.
+ * One thread only (the detector's lane thread): the GPU delegate is bound to it.
  */
 class LaneModel(private val context: Context) {
     class Result(
@@ -43,6 +43,8 @@ class LaneModel(private val context: Context) {
     private val outB = ByteBuffer.allocateDirect(4 * 2 * W * H).order(ByteOrder.nativeOrder())
     private var laneOut = 1
     private val px = IntArray(W * H)
+    private val inF = FloatArray(W * H * 3)
+    private val outF = FloatArray(2 * W * H)
     private val laneMask = BooleanArray(W * H)
     private val roadMask = BooleanArray(W * H)
     private val overlayPx = IntArray(OW * OH)
@@ -85,10 +87,12 @@ class LaneModel(private val context: Context) {
         scaled.getPixels(px, 0, W, 0, 0, W, H)
         if (scaled !== crop) scaled.recycle()
         if (crop !== bmp) crop.recycle()
-        input.rewind()
+        // Fill a plain array, then copy it in one go (per-value ByteBuffer calls are ~10x slower).
+        var j = 0
         for (c in px) {
-            input.putFloat(((c shr 16) and 0xFF) / 255f); input.putFloat(((c shr 8) and 0xFF) / 255f); input.putFloat((c and 0xFF) / 255f)
+            inF[j++] = ((c shr 16) and 0xFF) * INV255; inF[j++] = ((c shr 8) and 0xFF) * INV255; inF[j++] = (c and 0xFF) * INV255
         }
+        input.rewind(); input.asFloatBuffer().put(inF)
         input.rewind(); outA.rewind(); outB.rewind()
         interp!!.runForMultipleInputsOutputs(arrayOf<Any>(input), mapOf(0 to outA, 1 to outB))
         // Outputs are [1, 2, 360, 640]: channel 1 > channel 0 means "yes".
@@ -113,7 +117,8 @@ class LaneModel(private val context: Context) {
 
     private fun decide(f: java.nio.FloatBuffer, out: BooleanArray) {
         val n = W * H
-        for (i in 0 until n) out[i] = f.get(n + i) > f.get(i)
+        f.get(outF)
+        for (i in 0 until n) out[i] = outF[n + i] > outF[i]
     }
 
     fun reset() { fitter.reset() }
@@ -130,5 +135,6 @@ class LaneModel(private val context: Context) {
         const val H = 360
         const val OW = 320
         const val OH = 180
+        private const val INV255 = 1f / 255f
     }
 }
