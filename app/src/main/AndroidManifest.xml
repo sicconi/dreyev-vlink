@@ -44,6 +44,12 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.VLink">
 
+        <!-- The GPU delegate runs on the phone's OpenCL driver. From Android 12 an app only
+             sees vendor libraries it names here; without them the GPU can't be used. -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-car.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL-pixel.so" android:required="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

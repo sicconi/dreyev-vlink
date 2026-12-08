@@ -9,6 +9,7 @@ import com.dreyev.vlink.obd.LaneResult
 import org.tensorflow.lite.Interpreter
 import org.tensorflow.lite.gpu.CompatibilityList
 import org.tensorflow.lite.gpu.GpuDelegate
+import org.tensorflow.lite.gpu.GpuDelegateFactory
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -37,6 +38,8 @@ class LaneModel(private val context: Context) {
     private var loadedGpu: Boolean? = null
     /** "GPU", "CPU", or "CPU (no GPU)". */
     var processor = "CPU"; private set
+    /** Why the GPU couldn't be used, shown on the page. */
+    var gpuError: String? = null; private set
     private val fitter = LaneMaskFitter()
     private val input = ByteBuffer.allocateDirect(4 * W * H * 3).order(ByteOrder.nativeOrder())
     private val outA = ByteBuffer.allocateDirect(4 * 2 * W * H).order(ByteOrder.nativeOrder())
@@ -54,25 +57,45 @@ class LaneModel(private val context: Context) {
         val fd = context.assets.openFd(MODEL)
         val model = FileInputStream(fd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength)
         fun cpu() = Interpreter(model, Interpreter.Options().setNumThreads(4).setUseXNNPACK(true))
-        interp = if (gpu) {
-            try {
-                val compat = CompatibilityList()
-                if (!compat.isDelegateSupportedOnThisDevice) error("GPU not supported for LiteRT on this phone")
-                val d = GpuDelegate(compat.bestOptionsForThisDevice)
-                delegate = d
-                Interpreter(model, Interpreter.Options().addDelegate(d)).also { processor = "GPU" }
-            } catch (e: Throwable) {
-                AppLog.error("lanes: GPU not available, using the CPU", e)
-                delegate?.close(); delegate = null
-                processor = "CPU (no GPU)"
-                cpu()
-            }
-        } else { processor = "CPU"; cpu() }
+        gpuError = null
+        interp = if (gpu) gpuInterpreter(model) ?: run { processor = "CPU (no GPU)"; cpu() } else { processor = "CPU"; cpu() }
         val i = interp!!
         laneOut = (0 until i.outputTensorCount).firstOrNull { i.getOutputTensor(it).name().contains("lane", ignoreCase = true) } ?: 1
         loadedGpu = gpu
         fitter.reset()
         AppLog.event("lanes: TwinLiteNet on $processor (outputs ${(0 until i.outputTensorCount).joinToString { i.getOutputTensor(it).name() }})")
+    }
+
+    /**
+     * Tries the GPU: the phone's recommended settings first, then OpenCL, then OpenGL (the
+     * compatibility list is conservative, and some drivers fail one backend but not the other).
+     */
+    private fun gpuInterpreter(model: java.nio.MappedByteBuffer): Interpreter? {
+        val tries = ArrayList<Pair<String, () -> GpuDelegate>>()
+        val compat = try { CompatibilityList() } catch (e: Throwable) { gpuError = "GPU library: ${e.message ?: e.javaClass.simpleName}"; AppLog.error("lanes: GPU library", e); return null }
+        if (compat.isDelegateSupportedOnThisDevice) tries += "recommended" to { GpuDelegate(compat.bestOptionsForThisDevice) }
+        val base = { b: GpuDelegateFactory.Options.GpuBackend -> GpuDelegate(GpuDelegate.Options().setPrecisionLossAllowed(true).setForceBackend(b)) }
+        tries += "OpenCL" to { base(GpuDelegateFactory.Options.GpuBackend.OPENCL) }
+        tries += "OpenGL" to { base(GpuDelegateFactory.Options.GpuBackend.OPENGL) }
+        val errs = ArrayList<String>()
+        if (!compat.isDelegateSupportedOnThisDevice) errs += "not on the compatibility list"
+        for ((name, make) in tries) {
+            var d: GpuDelegate? = null
+            try {
+                d = make()
+                val i = Interpreter(model, Interpreter.Options().addDelegate(d))
+                delegate = d
+                processor = if (name == "recommended") "GPU" else "GPU ($name)"
+                return i
+            } catch (e: Throwable) {
+                d?.close()
+                errs += "$name: ${(e.message ?: e.javaClass.simpleName).lineSequence().first().take(60)}"
+                AppLog.error("lanes: GPU ($name) failed", e)
+            }
+        }
+        gpuError = errs.joinToString("; ")
+        AppLog.event("lanes: GPU not available, using the CPU ($gpuError)")
+        return null
     }
 
     /** Lane lines for an upright camera frame [bmp]. */

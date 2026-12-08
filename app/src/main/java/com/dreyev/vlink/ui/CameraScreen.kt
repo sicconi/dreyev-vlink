@@ -51,13 +51,15 @@ import com.dreyev.vlink.data.LiveDetector
 import com.dreyev.vlink.obd.TrackedVehicle
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 private val TtcRed = Color(0xFFFF4D4D)
 private val TtcAmber = Color(0xFFFFB020)
 private val TtcGreen = Color(0xFF3DDC84)
 private val SignBlue = Color(0xFF7FD3FF)
-private val LaneFill = Color(0x143DDC84)
+/** The area where objects count as "in our path" (TTC colors, Ahead): a light green tint. */
+private val PathFill = Color(0x383DDC84)
 private val LaneLineColor = Color(0xFF7CFFB2)
 
 /** Box color: traffic lights and stop signs blue; anything else by its time to collision. */
@@ -131,8 +133,8 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
         val scope = androidx.compose.runtime.rememberCoroutineScope()
         CameraView(frame, error, modifier, settings.units.temp == com.dreyev.vlink.obd.TempUnit.F,
             gpuNote = gpuCrashed?.let { "The GPU crashed the app last time, so the camera is back on CPU." },
-            gpuOn = settings.visionGpu && gpuCrashed == null, lanesOn = settings.visionLanes, lanesDraw = settings.visionLanesDraw,
-            onLanes = { on, draw -> scope.launch { app.settingsRepo.setVisionLanes(on); if (on) app.settingsRepo.setVisionLanesDraw(draw) } },
+            gpuOn = settings.visionGpu && gpuCrashed == null, lanesOn = settings.visionLanes, lanesDraw = settings.visionLanesDraw, laneArea = settings.visionLaneArea,
+            onLanes = { on, lines, area -> scope.launch { app.settingsRepo.setVisionLanes(on); app.settingsRepo.setVisionLanesDraw(lines); app.settingsRepo.setVisionLaneArea(area) } },
             onGpu = { v -> if (v) app.vision.retryGpu(); scope.launch { app.settingsRepo.setVisionGpu(v) } }) { v ->
             scope.launch { app.settingsRepo.setVisionAccurate(v) }
         }
@@ -146,7 +148,8 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
 
 /** The camera frame with a box, type, distance and time to collision on each vehicle. */
 @Composable
-fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, gpuNote: String? = null, gpuOn: Boolean = false, lanesOn: Boolean = true, lanesDraw: Boolean = true, onLanes: ((on: Boolean, draw: Boolean) -> Unit)? = null,
+fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, gpuNote: String? = null, gpuOn: Boolean = false, lanesOn: Boolean = true, lanesDraw: Boolean = true, laneArea: Boolean = true,
+    onLanes: ((on: Boolean, lines: Boolean, area: Boolean) -> Unit)? = null,
     onGpu: ((Boolean) -> Unit)? = null, onAccurate: ((Boolean) -> Unit)? = null) {
     val tm = rememberTextMeasurer()
     Box(modifier.fillMaxSize().background(Color.Black)) {
@@ -160,26 +163,32 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                 val ox = (size.width - dw) / 2; val oy = (size.height - dh) / 2
                 drawImage(img.asImageBitmap(), dstOffset = IntOffset(ox.toInt(), oy.toInt()), dstSize = IntSize(dw.toInt(), dh.toInt()))
                 // The lane model's own view: every marking it sees (yellow) and the road (faint blue).
-                // "Hidden": the lanes still decide what's in our path and what cuts in, they just aren't drawn.
+                // Lines and area can each be hidden: the lanes still decide what's in our path and
+                // what cuts in, they just aren't drawn.
                 val ov = frame.laneOverlay.takeIf { lanesDraw }; val rc = frame.laneRect
                 if (ov != null && rc != null) drawImage(
                     ov.asImageBitmap(), dstOffset = IntOffset((ox + rc.left * k).toInt(), (oy + rc.top * k).toInt()),
                     dstSize = IntSize((rc.width() * k).toInt(), (rc.height() * k).toInt()),
                 )
-                // Our lane: a light fill between the lines, solid where seen, dashed where guessed.
-                frame.lanes?.takeIf { lanesDraw }?.let { ln ->
+                frame.lanes?.let { ln ->
                     val p = { x: Float, y: Float -> Offset(ox + x * k, oy + y * k) }
                     val l = ln.left; val rt = ln.right
-                    val ys = (0..16).map { ln.yTop + (ln.yBottom - ln.yTop) * it / 16f }
-                    if (l != null && rt != null) {
+                    // The "in our path" area: exactly what [LaneResult.inLane] tests (the lane plus
+                    // a 10 % margin each side, below the horizon).
+                    if (laneArea && l != null && rt != null) {
+                        val y0 = max(ln.yTop, ln.horizonY)
+                        val ya = (0..16).map { y0 + (ln.yBottom - y0) * it / 16f }
+                        val m = { y: Float -> (ln.xAt(rt, y) - ln.xAt(l, y)) * 0.1f }
                         val path = androidx.compose.ui.graphics.Path().apply {
-                            ys.forEachIndexed { i, y -> p(ln.xAt(l, y), y).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
-                            ys.reversed().forEach { y -> p(ln.xAt(rt, y), y).let { lineTo(it.x, it.y) } }
+                            ya.forEachIndexed { i, y -> p(ln.xAt(l, y) - m(y), y).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
+                            ya.reversed().forEach { y -> p(ln.xAt(rt, y) + m(y), y).let { lineTo(it.x, it.y) } }
                             close()
                         }
-                        drawPath(path, LaneFill)
+                        drawPath(path, PathFill)
                     }
-                    for (line in listOfNotNull(l, rt)) {
+                    // Our lane's lines: solid where seen, dashed where guessed.
+                    val ys = (0..16).map { ln.yTop + (ln.yBottom - ln.yTop) * it / 16f }
+                    if (lanesDraw) for (line in listOfNotNull(l, rt)) {
                         val path = androidx.compose.ui.graphics.Path().apply {
                             ys.forEachIndexed { i, y -> p(ln.xAt(line, y), y).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
                         }
@@ -270,14 +279,31 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                 Column(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
                     Segmented(listOf(false to "Fast", true to "Accurate"), frame.accurate, onAccurate)
                     if (onGpu != null) Segmented(listOf(false to "Lanes CPU", true to "Lanes GPU"), gpuOn, onGpu)
-                    if (onLanes != null) Segmented(listOf(0 to "Lanes off", 1 to "Hidden", 2 to "Shown"), if (!lanesOn) 0 else if (lanesDraw) 2 else 1) {
-                        onLanes(it > 0, it == 2)
+                    if (onLanes != null) {
+                        Segmented(listOf(false to "Lanes off", true to "Lanes on"), lanesOn) { onLanes(it, lanesDraw, laneArea) }
+                        // What to draw (the lanes are used either way): the lines, the "in our path" area.
+                        if (lanesOn) Toggles(listOf("Lines" to lanesDraw, "Path area" to laneArea)) { i, v ->
+                            if (i == 0) onLanes(true, v, laneArea) else onLanes(true, lanesDraw, v)
+                        }
                     }
                     gpuNote?.let {
                         Text(it, color = TtcAmber, fontSize = 13.sp, modifier = Modifier.widthIn(max = 220.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xCC000000)).padding(6.dp))
                     }
                 }
             }
+        }
+    }
+}
+
+/** Independent on/off pills in one bar. */
+@Composable
+private fun Toggles(items: List<Pair<String, Boolean>>, onToggle: (Int, Boolean) -> Unit) {
+    androidx.compose.foundation.layout.Row(Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xCC000000)).padding(3.dp)) {
+        items.forEachIndexed { i, (name, on) ->
+            Box(
+                Modifier.clip(RoundedCornerShape(999.dp)).background(if (on) Color(0xFF2A3A4A) else Color.Transparent)
+                    .clickable { onToggle(i, !on) }.padding(horizontal = 11.dp, vertical = 10.dp),
+            ) { Text((if (on) "✓ " else "") + name, color = if (on) Color(0xFF4CC9F0) else Color(0xFFDDE3E9), fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
         }
     }
 }

@@ -91,6 +91,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     @Volatile private var laneRate = 0f
     private var laneDoneT = 0L                                    // laneExec thread only
     private var laneGpuGood = 0                                   // laneExec thread only
+    /** Lanes run ~3 a second on a steady straight, as fast as they can in bends or when unsteady. */
+    private val lanePacer = com.dreyev.vlink.obd.LanePacer()     // written on laneExec, read anywhere
     private var lum = IntArray(0)
     /** Focal length / sensor long side; ~65° horizontal view until the camera tells us. */
     @Volatile private var focalRatio = (0.5 / tan(Math.toRadians(32.5))).toFloat()
@@ -192,7 +194,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
 
     private fun resetLanes(close: Boolean = false) {
         laneGen++; lastLane = null
-        laneExec.execute { if (close) laneModel.close() else laneModel.reset(); laneRate = 0f; laneDoneT = 0 }
+        laneExec.execute { if (close) laneModel.close() else laneModel.reset(); lanePacer.reset(); laneRate = 0f; laneDoneT = 0 }
     }
 
     /** Starts the lane model on [bmp] on its own thread. Detector thread. */
@@ -208,6 +210,9 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
                 val now = SystemClock.uptimeMillis()
                 if (laneDoneT > 0) { val inst = 1000f / (now - laneDoneT).coerceAtLeast(1); laneRate = if (laneRate == 0f) inst else laneRate + (inst - laneRate) * 0.2f }
                 laneDoneT = now
+                val before = lanePacer.reason
+                lanePacer.update(res.lanes, now)
+                if (lanePacer.reason != before) AppLog.event("lanes: " + (lanePacer.reason?.let { "faster ($it, bend %.2f, moved %.2f)".format(lanePacer.bend, lanePacer.jitter) } ?: "back to ~3/s"))
                 if (gen == laneGen && lanesOn) lastLane = res
             } catch (e: Throwable) {
                 AppLog.error("lanes: model failed, using the simple lane finder", e)
@@ -265,10 +270,10 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
             if (b.bottom >= h - 2f && b.width > w * 0.7f) null else b
         }
         val vehicles = tracker.update(boxes, t, focalPx, h)
-        // The lane model runs on its own thread, at most every LANE_EVERY_MS; vehicles don't wait
+        // The lane model runs on its own thread, paced by [lanePacer]; vehicles don't wait
         // for it, they use its latest lanes (lanes move slowly).
         if (!lanesOn) lastLane = null
-        else if (!laneModelFailed && !laneBusy && t - laneStartT >= LANE_EVERY_MS) startLanes(bmp, gpuNow, t)
+        else if (!laneModelFailed && !laneBusy && t - laneStartT >= lanePacer.intervalMs) startLanes(bmp, gpuNow, t)
         val laneRes = if (lanesOn) lastLane else null
         val lanes = when {
             !lanesOn -> null
@@ -284,7 +289,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
             when { !loadedGpu -> "CPU"; gpuFailed -> "CPU (no GPU)"; else -> "GPU" }, lanes,
             laneRes?.overlay, laneRes?.rect, when {
                 !lanesOn -> "lanes off"
-                laneRes != null -> "lanes ${laneModel.processor} ${laneRes.ms} ms" + (if (laneRate > 0f) ", %.0f/s".format(laneRate) else "")
+                laneRes != null -> "lanes ${laneModel.processor} ${laneRes.ms} ms" + (if (laneRate > 0f) ", %.0f/s".format(laneRate) else "") + (lanePacer.reason?.let { " ($it)" } ?: "") +
+                    (laneModel.gpuError?.takeIf { gpu }?.let { " · GPU: $it" } ?: "")
                 !laneModelFailed -> "lanes: starting"
                 else -> "lanes: simple finder" + (laneError?.let { " (model error: $it)" } ?: "")
             }, cutIns)
@@ -356,7 +362,6 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         const val KEY = "vision"
         const val MODEL = "efficientdet_lite0.tflite"
         const val MODEL_ACCURATE = "efficientdet_lite2.tflite"
-        const val LANE_EVERY_MS = 200L
         const val GPU_OK_FRAMES = 30
         const val MODEL_GPU = "efficientdet_lite0_fp16.tflite"
         const val MODEL_ACCURATE_GPU = "efficientdet_lite2_fp16.tflite"
