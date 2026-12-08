@@ -62,9 +62,12 @@ class Assistant(private val app: VLinkApp) {
     private val _speaking = MutableStateFlow(false)
     /** The answer is being read aloud (the wake word waits, so the phone doesn't hear itself). */
     val speaking: StateFlow<Boolean> = _speaking
-    private val wake by lazy { WakeWord(app) { onWakeHeard() } }
-    /** This build includes the "Hey Drive" model. */
-    val wakeAvailable by lazy { WakeWord.available(app) }
+    /** "Hey Drive": the phone's on-device speech recognizer when there is one, else the small model. */
+    private val speechWake by lazy { SpeechWake(app) { rest -> onWakeHeard(rest) } }
+    private val modelWake by lazy { WakeWord(app) { onWakeHeard("") } }
+    private val useSpeech by lazy { SpeechWake.available(app) }
+    val wakeAvailable by lazy { useSpeech || WakeWord.available(app) }
+    private val wakeRunning get() = if (useSpeech) speechWake.isRunning else modelWake.isRunning
     private val _wakeOn = MutableStateFlow(false)
     /** "Hey Drive" detector is listening right now. */
     val wakeOn: StateFlow<Boolean> = _wakeOn
@@ -78,14 +81,18 @@ class Assistant(private val app: VLinkApp) {
         val want = allowed && hasKey && wakeAvailable && app.settings.value.wakeWord &&
             androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
             st !is State.Listening && st !is State.Thinking && !_speaking.value
-        if (want) wake.start() else if (wake.isRunning) wake.stop()
-        _wakeOn.value = wake.isRunning
+        if (want) { if (useSpeech) speechWake.start() else modelWake.start() }
+        else if (wakeRunning) { if (useSpeech) speechWake.stop() else modelWake.stop() }
+        _wakeOn.value = wakeRunning
     }
 
-    private fun onWakeHeard() {
+    /** [rest]: what was said after "Hey Drive" in the same breath, asked right away; else listen for it. */
+    private fun onWakeHeard(rest: String) {
         _wakeOn.value = false
         tts?.stop()
-        listen()
+        if (rest.length > 2) { warmUpTts(); ask(rest) }
+        // Give the wake recognizer a moment to let go of the microphone.
+        else { _state.value = State.Listening(); android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (_state.value is State.Listening) listen() }, 300) }
     }
 
     /** Mic button: start listening, or stop (listening, thinking or speaking). Main thread. */

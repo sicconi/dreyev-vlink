@@ -261,7 +261,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                 if (app.assistant.wakeAvailable) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("“Hey Drive”", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Say “Hey Drive” instead of tapping the mic. The phone listens for it only while the car is on and the app is open; that audio never leaves the phone.", color = C.textFaint, fontSize = 11.sp)
+                        Text("Say “Hey Drive” instead of tapping the mic, or ask in one go: “Hey Drive, show the tires”. The phone's offline speech recognition listens for it only while the car is on and the app is open; that audio never leaves the phone. A green dot on the mic shows it is listening.", color = C.textFaint, fontSize = 11.sp)
                     }
                     Switch(settings.wakeWord, { v -> scope.launch { app.settingsRepo.setWakeWord(v) } },
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))

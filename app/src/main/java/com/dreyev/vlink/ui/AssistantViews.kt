@@ -87,7 +87,7 @@ val VoiceHelp = listOf(
     "Settings" to "Units (metric or imperial), °C or °F, theme (dark, light, system), keep screen on, satellite map, event clips. Camera page: lanes, lane lines, lane fill, path area, lanes on GPU, accurate detector.",
     "Actions" to "\"Mark this moment\", \"Start / stop the trip log\"",
     "Questions" to "Any value the app reads from the car or phone, even if no card shows it: cell and module temperatures, motor RPM and power, wheel speeds, 12 V battery, seat belts, GPS altitude and heading, efficiency, this drive's maneuvers. It can also say whether a value is normal.",
-    "Hands-free" to "Say \"Hey Drive\" while the car is on and the app is open (switch above).",
+    "Hands-free" to "Say \"Hey Drive\" while the car is on and the app is open, or ask in one go: \"Hey Drive, show the tires\" (switch above).",
     "Tip" to "Ask \"What can you do?\" any time. It answers in the language you speak.",
 )
 
