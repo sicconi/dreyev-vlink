@@ -76,6 +76,12 @@ class MainActivity : ComponentActivity() {
         app.autoConnect()
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Opening the app at the start of a trip: don't wait for the retry timer.
+        app.retryLink()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)

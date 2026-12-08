@@ -159,9 +159,13 @@ class ObdPoller(
         val out = mutableSetOf<Int>()
         var base = 0x00
         while (base <= 0xA0) {
-            val r = elm.query("01" + StandardPids.hex(base))
-            if (r !is ObdResult.Data) break
-            val s = StandardPids.supported(base, r.bytes)
+            // Several ECUs answer a broadcast; the Ioniq's gateway often answers first with
+            // PID 01 alone. Union every ECU's list, or the car looks asleep while driving.
+            val req = "01" + StandardPids.hex(base)
+            val raw = elm.queryRaw(req)
+            val all = Elm327.parseEach(raw.raw, "41" + StandardPids.hex(base))
+            if (all.isEmpty()) break
+            val s = all.flatMap { StandardPids.supported(base, it) }.toSet()
             out += s
             if (base + 0x20 !in s) break
             base += 0x20

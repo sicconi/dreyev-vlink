@@ -343,7 +343,7 @@ class ScreenshotTest {
         paparazzi.snapshot {
             VLinkTheme {
                 Column(Modifier.fillMaxSize().background(C.bg)) {
-                    Box(Modifier.fillMaxWidth().weight(1f)) { com.dreyev.vlink.ui.CameraView(f, null, onGpu = {}, onAccurate = {}) }
+                    Box(Modifier.fillMaxWidth().weight(1f)) { com.dreyev.vlink.ui.CameraView(f, null, onLanes = {}, onGpu = {}, onAccurate = {}) }
                     BottomTabs(Tab.entries, Tab.CAMERA) {}
                 }
             }
@@ -358,7 +358,7 @@ class ScreenshotTest {
             VLinkTheme {
                 Box(Modifier.fillMaxSize().background(C.bg)) {
                     com.dreyev.vlink.ui.LandscapeDashboard(s, UnitPrefs(), Tab.CAMERA, {}, TestStates.trail, System.currentTimeMillis(), false, {}, {}, {}, {}, {},
-                        camera = { com.dreyev.vlink.ui.CameraView(f, null, onGpu = {}, onAccurate = {}) })
+                        camera = { com.dreyev.vlink.ui.CameraView(f, null, onLanes = {}, onGpu = {}, onAccurate = {}) })
                 }
             }
         }

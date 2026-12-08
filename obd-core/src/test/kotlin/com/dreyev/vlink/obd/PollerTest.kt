@@ -115,6 +115,25 @@ class PollerTest {
         assertNotNull(s.socPct)
     }
 
+    /** The gateway answers 0100 first with PID 01 alone even when the car is on: still connects. */
+    @Test fun gatewayAnsweringFirstStillConnects(): Unit = runBlocking {
+        ObdPoller.CAR_WAIT_MS = 300
+        val store = VehicleStore()
+        val sim = SimulatedElm327(latencyMs = 2, electric = true, gatewayFirst = true)
+        val demoEv = ManufacturerProfile.fromJson(SimulatedElm327.DEMO_EV_PROFILE_JSON)
+        val job = launch(Dispatchers.Default) { ObdPoller(Elm327(sim), store, sim.name, sim.kind, true, { _ -> demoEv }).run() }
+        withContext(Dispatchers.Default) { delay(2_500) }
+        job.cancel()
+        assertEquals(LinkState.CONNECTED, store.state.value.link.state)
+        assertNotNull(store.state.value.speedKmh)
+    }
+
+    @Test fun eachEcuReplyIsParsed() {
+        val all = Elm327.parseEach("410080000000\r4100182B8013\r\r>", "4100")
+        assertEquals(2, all.size)
+        assertEquals(0x18, all[1][0])
+    }
+
     /** Link stays up but the car stops answering: the poller gives up so the connection starts over. */
     @Test fun silentCarEndsTheSession() = runBlocking {
         ObdPoller.SILENT_MS = 1_000

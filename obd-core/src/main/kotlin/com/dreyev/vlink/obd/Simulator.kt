@@ -23,6 +23,8 @@ class SimulatedElm327(
     private val wakingUntil: Long = 0L,
     /** Tests: from this time no ECU answers any more, though the adapter still does. */
     private val carSilentAt: Long = Long.MAX_VALUE,
+    /** Tests: the gateway keeps answering 0100 (PID 01 alone) before the real ECU, even when awake. */
+    private val gatewayFirst: Boolean = false,
 ) : ObdTransport() {
     override val name = "VLink simulator"
     override val kind = "Simulator"
@@ -91,7 +93,7 @@ class SimulatedElm327(
         val pid = cmd.drop(2)
         if (header == "7DF" && mode == "01") {
             return when (pid) {
-                "00" -> if (electric) "4100182B8013" else "4100183B8013"   // 04,05,(0C),0D,0F,10,11,1C,1F,20
+                "00" -> (if (gatewayFirst) "410080000000\r" else "") + if (electric) "4100182B8013" else "4100183B8013"   // 04,05,(0C),0D,0F,10,11,1C,1F,20
                 "51" -> if (electric) "415108" else "415101"
                 "0C" -> if (electric) "NO DATA" else "410C" + hx(*u16((s.rpm * 4).roundToInt()))
                 "20" -> "412080000001"   // 21 … 40

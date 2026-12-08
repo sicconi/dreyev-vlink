@@ -10,6 +10,6 @@ only. Fine for testing; a product needs weights trained on licensed data.
 How it was made:
 1. `export_onnx.py <best.pth> twinlite.onnx` (model code from the repo's `model/TwinLite.py`,
    weights loaded with `weights_only=True`), opset 17.
-2. `onnx2tf -i twinlite.onnx -o tfl -osd` and keep `twinlite_float32.tflite` (the float16 file from
+2. With `onnxsim` on PATH (folds the Shape/Fill ops into a static graph for the GPU), `onnx2tf -i twinlite.onnx -o tfl -osd` and keep `twinlite_float32.tflite` (the float16 file from
    onnx2tf has fp16 inputs to CONV_2D that the CPU interpreter rejects).
 3. Checked against PyTorch on a sample frame: both masks agree on 100% of pixels.

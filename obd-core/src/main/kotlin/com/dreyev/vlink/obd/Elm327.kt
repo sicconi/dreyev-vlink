@@ -324,6 +324,18 @@ class Elm327(
             return ObdResult.NoData("unexpected reply: ${lines.joinToString("|")}")
         }
 
+        /**
+         * Every ECU's single-frame answer to [prefix] (e.g. all "4100…" lines when several ECUs
+         * reply to a broadcast). Multi-frame replies fall back to [parse].
+         */
+        fun parseEach(raw: String, prefix: String): List<IntArray> {
+            val pfx = prefix.uppercase()
+            val lines = raw.split('\r', '\n', '|').map { it.trim().replace(" ", "").uppercase() }
+            if (lines.any { Regex("^[0-9A-F]:").containsMatchIn(it) }) return listOfNotNull((parse(raw.replace('|', '\r'), prefix) as? ObdResult.Data)?.bytes)
+            return lines.filter { it.matches(Regex("^[0-9A-F]+$")) && it.length % 2 == 0 && it.startsWith(pfx) }
+                .map { hexToInts(it.substring(pfx.length)).toIntArray() }
+        }
+
         /** CAN frames in a reply: 1 for a single frame, else the number of "n:" segments. */
         fun frameCount(raw: String): Int {
             val lines = raw.split('\r', '\n').map { it.trim().replace(" ", "") }.filter { it.isNotEmpty() && !it.startsWith("SEARCHING", true) }

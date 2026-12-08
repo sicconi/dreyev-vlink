@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,7 +57,7 @@ private val TtcRed = Color(0xFFFF4D4D)
 private val TtcAmber = Color(0xFFFFB020)
 private val TtcGreen = Color(0xFF3DDC84)
 private val SignBlue = Color(0xFF7FD3FF)
-private val LaneFill = Color(0x333DDC84)
+private val LaneFill = Color(0x143DDC84)
 private val LaneLineColor = Color(0xFF7CFFB2)
 
 /** Box color: traffic lights and stop signs blue; anything else by its time to collision. */
@@ -114,9 +115,15 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
         val settings by app.settings.collectAsState()
         androidx.compose.runtime.LaunchedEffect(settings.visionAccurate) { app.vision.setAccurate(settings.visionAccurate) }
         androidx.compose.runtime.LaunchedEffect(settings.visionGpu) { app.vision.setGpu(settings.visionGpu) }
+        androidx.compose.runtime.LaunchedEffect(settings.visionLanes) { app.vision.setLanes(settings.visionLanes) }
+        val gpuCrashed by app.vision.gpuCrashed.collectAsState()
+        // After a GPU crash the setting goes back to CPU, so the page opens without crashing again.
+        androidx.compose.runtime.LaunchedEffect(gpuCrashed) { if (gpuCrashed != null) app.settingsRepo.setVisionGpu(false) }
         val scope = androidx.compose.runtime.rememberCoroutineScope()
         CameraView(frame, error, modifier, settings.units.temp == com.dreyev.vlink.obd.TempUnit.F,
-            onGpu = { v -> scope.launch { app.settingsRepo.setVisionGpu(v) } }) { v ->
+            gpuNote = gpuCrashed?.let { "The GPU crashed the app last time, so the camera is back on CPU." },
+            lanesOn = settings.visionLanes, onLanes = { v -> scope.launch { app.settingsRepo.setVisionLanes(v) } },
+            onGpu = { v -> if (v) app.vision.retryGpu(); scope.launch { app.settingsRepo.setVisionGpu(v) } }) { v ->
             scope.launch { app.settingsRepo.setVisionAccurate(v) }
         }
     } else {
@@ -129,7 +136,8 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
 
 /** The camera frame with a box, type, distance and time to collision on each vehicle. */
 @Composable
-fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, onGpu: ((Boolean) -> Unit)? = null, onAccurate: ((Boolean) -> Unit)? = null) {
+fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, gpuNote: String? = null, lanesOn: Boolean = true, onLanes: ((Boolean) -> Unit)? = null,
+    onGpu: ((Boolean) -> Unit)? = null, onAccurate: ((Boolean) -> Unit)? = null) {
     val tm = rememberTextMeasurer()
     Box(modifier.fillMaxSize().background(Color.Black)) {
         if (frame == null) {
@@ -234,6 +242,10 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                 Column(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
                     Segmented(listOf(false to "Fast", true to "Accurate"), frame.accurate, onAccurate)
                     if (onGpu != null) Segmented(listOf(false to "CPU", true to "GPU"), frame.processor == "GPU", onGpu)
+                    if (onLanes != null) Segmented(listOf(false to "No lanes", true to "Lanes"), lanesOn, onLanes)
+                    gpuNote?.let {
+                        Text(it, color = TtcAmber, fontSize = 13.sp, modifier = Modifier.widthIn(max = 220.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xCC000000)).padding(6.dp))
+                    }
                 }
             }
         }

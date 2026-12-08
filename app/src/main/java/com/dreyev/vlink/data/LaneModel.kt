@@ -100,8 +100,8 @@ class LaneModel(private val context: Context) {
         for (y in 0 until OH) for (x in 0 until OW) {
             val i = (y * 2) * W + x * 2
             overlayPx[y * OW + x] = when {
-                laneMask[i] || laneMask[i + 1] -> 0xE6FFE066.toInt()
-                roadMask[i] -> 0x3C3DA5FF
+                laneMask[i] || laneMask[i + 1] -> 0xA0FFE066.toInt()
+                roadMask[i] -> 0x1E3DA5FF
                 else -> 0
             }
         }

@@ -82,6 +82,19 @@ class VLinkApp : Application() {
         efficiency = com.dreyev.vlink.data.EfficiencyMonitor(this, store, scope)
         finder = com.dreyev.vlink.diag.SignalFinder(this)
         motion.onCalibrated = { c -> scope.launch { settingsRepo.setMountCalibration(c.encode()) } }
+        // The adapter powers up with the car: when Bluetooth comes on or a device connects at the
+        // radio level, try the saved adapter right away instead of waiting out the retry timer.
+        val btFilter = android.content.IntentFilter().apply {
+            addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
+        }
+        ContextCompat.registerReceiver(this, object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context, i: Intent) {
+                if (i.action == android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED &&
+                    i.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, 0) != android.bluetooth.BluetoothAdapter.STATE_ON) return
+                retryLink()
+            }
+        }, btFilter, ContextCompat.RECEIVER_EXPORTED)
         // Keep a copy of today's app log in Downloads/dreyev-vlink, next to the trip and maneuver
         // files, so everything can be found and sent from one folder.
         scope.launch(Dispatchers.IO) {
@@ -158,6 +171,7 @@ class VLinkApp : Application() {
 
     fun connect(device: SavedDevice) {
         val factory = transportFor(device) ?: return
+        userDisconnected = false
         simulated = false
         _demo.value = null
         scope.launch { settingsRepo.setDevice(device) }
@@ -168,6 +182,13 @@ class VLinkApp : Application() {
             // Android 12+ can refuse a foreground start from the background; the link still runs.
             Log.w("VLink", "foreground service not started", e)
         }
+    }
+
+    /** Try the adapter now: start the saved connection, or skip the wait before its next attempt. */
+    fun retryLink() {
+        if (simulated || userDisconnected) return
+        if (isConnectionRunning) { if (store.state.value.link.state != com.dreyev.vlink.obd.LinkState.CONNECTED) connection.retryNow() }
+        else autoConnect()
     }
 
     /** Connect to the last used adapter, if any, unless a connection is already running. */
@@ -198,7 +219,11 @@ class VLinkApp : Application() {
         autoConnect()
     }
 
+    /** The person pressed Disconnect: don't reconnect on our own until they connect again. */
+    private var userDisconnected = false
+
     fun disconnect() {
+        userDisconnected = true
         _demo.value = null
         connection.stop()
         stopService(Intent(this, ObdService::class.java))

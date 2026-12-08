@@ -74,11 +74,16 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     private val laneFinder = com.dreyev.vlink.obd.LaneFinder()   // exec thread only: fallback without the model
     private val laneModel = LaneModel(context)                    // exec thread only
     private var laneModelFailed = false
+    private var laneError: String? = null
     private var lastLane: LaneModel.Result? = null
     private var lastLaneT = 0L
     private var lum = IntArray(0)
     /** Focal length / sensor long side; ~65° horizontal view until the camera tells us. */
     @Volatile private var focalRatio = (0.5 / tan(Math.toRadians(32.5))).toFloat()
+    @Volatile private var focalMm = 0f
+    @Volatile private var activeW = 0f
+    @Volatile private var activeH = 0f
+    private var opticsLogged = false
     private var analysis: ImageAnalysis? = null
     private var lastT = 0L
     private var fps = 0f
@@ -93,8 +98,43 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     private var loadedGpu = false                         // exec thread only: what was asked when loaded
     private var gpuFailed = false                         // exec thread only
 
-    /** Run the detector on the GPU (falls back to the CPU if the phone can't). Takes effect on the next frame. */
-    fun setGpu(v: Boolean) { gpu = v }
+    @Volatile private var lanesOn = true
+    /** Lane lines on or off (off saves the lane model's work). */
+    fun setLanes(v: Boolean) { lanesOn = v }
+
+    /**
+     * A GPU driver can take the whole app down (a native crash Java can't catch). So before the
+     * GPU is first used a marker file is written, and it is removed after [GPU_OK_FRAMES] good
+     * frames. If the app starts and finds it, the GPU crashed last time: it stays off until the
+     * person picks it again, and the page says why.
+     */
+    private val gpuMarker = java.io.File(context.filesDir, "vision-gpu-trial")
+    private val _gpuCrashed = MutableStateFlow<String?>(null)
+    /** Set when the GPU crashed the app last time: what was starting on it ("detector" or "lanes"). */
+    val gpuCrashed: StateFlow<String?> = _gpuCrashed
+    private var gpuGoodFrames = 0                          // exec thread only
+
+    init {
+        if (gpuMarker.exists()) {
+            val what = try { gpuMarker.readText().trim() } catch (_: Exception) { "" }.ifEmpty { "detector" }
+            gpuMarker.delete()
+            _gpuCrashed.value = what
+            AppLog.event("vision: the GPU crashed the app last time (while starting the $what): GPU kept off")
+        }
+    }
+
+    private fun markGpu(stage: String?) {
+        try { if (stage == null) gpuMarker.delete() else gpuMarker.writeText(stage) } catch (_: Exception) {}
+    }
+
+    /** Run the models on the GPU (falls back to the CPU if the phone can't). Takes effect on the next frame. */
+    fun setGpu(v: Boolean) {
+        if (v && _gpuCrashed.value != null) return   // until the person picks GPU again: [retryGpu]
+        gpu = v
+    }
+
+    /** The person picked GPU again after a crash: try it once more. */
+    fun retryGpu() { _gpuCrashed.value = null; gpu = true }
 
     /** Fast (Lite0, 320 px) or accurate (Lite2, 448 px, ~2-3x slower). Takes effect on the next frame. */
     fun setAccurate(v: Boolean) { accurate = v }
@@ -120,7 +160,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setTargetRotation(rotation)
             .build()
-        ia.setAnalyzer(exec) { img -> try { analyze(img) } catch (e: Exception) { onError(e) } finally { img.close() } }
+        ia.setAnalyzer(exec) { img -> try { analyze(img) } catch (e: Throwable) { onError(e) } finally { img.close() } }
         analysis = ia
         hub.attach(KEY, ia) { cam -> if (cam == null) _error.value = "Camera could not start" else readOptics(cam) }
         AppLog.event("vision: started")
@@ -142,24 +182,35 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
             val info = Camera2CameraInfo.from(cam.cameraInfo)
             val f = info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
             val sz = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+            val pix = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)
+            val act = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
             if (f != null && sz != null && f > 0f) {
-                focalRatio = f / max(sz.width, sz.height)
-                AppLog.event("vision: lens %.2f mm, sensor %.2fx%.2f mm (%.0f° wide)".format(f, sz.width, sz.height, Math.toDegrees(2 * kotlin.math.atan(0.5 / focalRatio))))
+                // The physical size is the whole pixel array; pictures come from the active area only.
+                val kx = if (pix != null && act != null && pix.width > 0) act.width().toFloat() / pix.width else 1f
+                val ky = if (pix != null && act != null && pix.height > 0) act.height().toFloat() / pix.height else 1f
+                focalMm = f; activeW = sz.width * kx; activeH = sz.height * ky
+                AppLog.event("vision: lens %.2f mm, active sensor area %.2fx%.2f mm (pixel array %s, active %s)".format(f, activeW, activeH, pix, act))
             }
         } catch (e: Exception) { AppLog.error("vision: optics", e) }
     }
 
     private var errors = 0
-    private fun onError(e: Exception) {
+    private fun onError(e: Throwable) {
         if (errors++ < 3) AppLog.error("vision: frame", e)
         _error.value = e.message ?: e.javaClass.simpleName
     }
 
     private fun analyze(img: ImageProxy) {
         if (detector != null && (loadedAccurate != accurate || loadedGpu != gpu)) { detector?.close(); detector = null; tracker.clear(); lastT = 0 }
+        val gpuNow = gpu
+        if (gpuNow && gpuGoodFrames < GPU_OK_FRAMES && detector == null) markGpu("detector")
         val det = detector ?: createDetector(img)
-        // The focal length in pixels doesn't depend on the rotation: use the unrotated long side.
-        val focalPx = focalRatio * max(img.width, img.height)
+        // Focal length in pixels: the frame's long side spans the part of the sensor it was cut
+        // from (a 4:3 frame from a wider sensor drops the sides). Doesn't depend on rotation.
+        val long = max(img.width, img.height).toFloat(); val short = kotlin.math.min(img.width, img.height).toFloat()
+        val usedMm = if (focalMm > 0f) kotlin.math.min(max(activeW, activeH), kotlin.math.min(activeW, activeH) * long / short) else 0f
+        val focalPx = if (usedMm > 0f) focalMm / usedMm * long else focalRatio * long
+        if (!opticsLogged && focalMm > 0f) { opticsLogged = true; AppLog.event("vision: %.0f° wide in the %dx%d frames (focal %.0f px)".format(Math.toDegrees(2 * kotlin.math.atan(long / 2.0 / focalPx)), img.width, img.height, focalPx)) }
         val raw = img.toBitmap()
         val deg = img.imageInfo.rotationDegrees
         val bmp = if (deg == 0) raw else Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(deg.toFloat()) }, true)
@@ -177,22 +228,31 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         val vehicles = tracker.update(boxes, t, focalPx, h)
         // The lane model runs about 6 times a second; lanes move slowly, so reuse in between.
         var laneRes: LaneModel.Result? = null
-        if (!laneModelFailed) {
+        if (!lanesOn) { lastLane = null }
+        else if (!laneModelFailed) {
             laneRes = lastLane?.takeIf { t - lastLaneT < LANE_EVERY_MS && it.overlay.width > 0 }
             if (laneRes == null) {
-                laneRes = try { laneModel.run(bmp, gpu) } catch (e: Throwable) {
-                    AppLog.error("lanes: model failed, using the simple lane finder", e); laneModelFailed = true; null
+                if (gpuNow && gpuGoodFrames < GPU_OK_FRAMES) markGpu("lanes")
+                laneRes = try { laneModel.run(bmp, gpuNow) } catch (e: Throwable) {
+                    AppLog.error("lanes: model failed, using the simple lane finder", e)
+                    laneModelFailed = true; laneError = (e.message ?: e.javaClass.simpleName).take(80); null
                 }
                 if (laneRes != null) { lastLane = laneRes; lastLaneT = t }
             }
         }
-        val lanes = laneRes?.lanes ?: findLanes(bmp)
+        val lanes = if (!lanesOn) null else laneRes?.lanes ?: findLanes(bmp)
+        if (gpuNow && gpuGoodFrames < GPU_OK_FRAMES && ++gpuGoodFrames == GPU_OK_FRAMES) { markGpu(null); AppLog.event("vision: GPU running fine") }
+        if (!gpuNow) gpuGoodFrames = 0
         if (lastT > 0) { val inst = 1000f / (t - lastT).coerceAtLeast(1); fps = if (fps == 0f) inst else fps + (inst - fps) * 0.1f }
         lastT = t
         if (t - loadAt >= 2_000) { load = sampleLoad(t); loadAt = t }
         _frame.value = Frame(bmp, vehicles, fps, inferMs, img.width, img.height, if (loadedAccurate) 448 else 320, loadedAccurate, load,
             when { !loadedGpu -> "CPU"; gpuFailed -> "CPU (no GPU)"; else -> "GPU" }, lanes,
-            laneRes?.overlay, laneRes?.rect, laneRes?.let { "lanes ${laneModel.processor} ${it.ms} ms" } ?: "lanes: simple finder")
+            laneRes?.overlay, laneRes?.rect, when {
+                !lanesOn -> "lanes off"
+                laneRes != null -> "lanes ${laneModel.processor} ${laneRes.ms} ms"
+                else -> "lanes: simple finder" + (laneError?.let { " (model error: $it)" } ?: "")
+            })
         if (_error.value != null) _error.value = null
     }
 
@@ -236,7 +296,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         val wantGpu = gpu
         val d = if (wantGpu) {
             try { make(true).also { loadedGpu = true; gpuFailed = false } }
-            catch (e: Exception) { AppLog.error("vision: GPU not available, using the CPU", e); loadedGpu = true; gpuFailed = true; make(false) }
+            catch (e: Throwable) { AppLog.error("vision: GPU not available, using the CPU", e); loadedGpu = true; gpuFailed = true; make(false) }
         } else make(false).also { loadedGpu = false; gpuFailed = false }
         detector = d
         return d
@@ -260,6 +320,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         const val MODEL = "efficientdet_lite0.tflite"
         const val MODEL_ACCURATE = "efficientdet_lite2.tflite"
         const val LANE_EVERY_MS = 150L
+        const val GPU_OK_FRAMES = 30
         const val MODEL_GPU = "efficientdet_lite0_fp16.tflite"
         const val MODEL_ACCURATE_GPU = "efficientdet_lite2_fp16.tflite"
         const val MIN_SCORE = 0.35f

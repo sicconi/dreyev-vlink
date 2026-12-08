@@ -22,6 +22,7 @@ class ObdConnection(
     private val fastMode: () -> Boolean = { true },
 ) {
     private var job: Job? = null
+    private val kick = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
     @Volatile private var current: ObdTransport? = null
 
     val isRunning get() = job?.isActive == true
@@ -51,10 +52,17 @@ class ObdConnection(
                     current = null
                 }
                 attempt++
-                delay(minOf(30_000L, 2_000L * attempt))
+                // Retry quickly: at the start of a trip the adapter powers up with the car, and a
+                // long back-off left the app "disconnected" for a minute after it was ready.
+                // Bluetooth coming on or the adapter connecting cuts the wait short ([retryNow]).
+                val wait = if (attempt <= FAST_TRIES) RETRY_MS else SLOW_RETRY_MS
+                kotlinx.coroutines.withTimeoutOrNull(wait) { kick.receive() }
             }
         }
     }
+
+    /** Skip the wait before the next connection attempt (the adapter just appeared). */
+    fun retryNow() { kick.trySend(Unit) }
 
     fun stop() {
         job?.cancel()
@@ -74,5 +82,12 @@ class ObdConnection(
         try { current?.close() } catch (_: Exception) {}
         j?.join()
         store.clearCarData(LinkInfo(LinkState.DISCONNECTED))
+    }
+
+    companion object {
+        var RETRY_MS = 3_000L
+        var SLOW_RETRY_MS = 10_000L
+        /** About 3 minutes of quick retries (each try also waits for Bluetooth to give up). */
+        var FAST_TRIES = 20
     }
 }
