@@ -294,7 +294,7 @@ class ScreenshotTest {
             v(3, 420f, 235f, 460f, 268f, "car", 23.7f, null),
             v(4, 560f, 215f, 580f, 275f, "person", 14.2f, null),
             v(5, 395f, 60f, 410f, 102f, "traffic light", 23.8f, null),
-        ), 14.6f, 38, 640, 480, 320, false, com.dreyev.vlink.data.LiveDetector.Load(11.5f, 42f, 33.5f), "GPU", model.lanes, model.overlay, model.rect, "lanes GPU 21 ms")
+        ), 14.6f, 38, 640, 480, 320, false, com.dreyev.vlink.data.LiveDetector.Load(11.5f, 42f, 33.5f), "CPU", model.lanes, model.overlay, model.rect, "lanes GPU 21 ms")
     }
 
     /**
@@ -343,7 +343,7 @@ class ScreenshotTest {
         paparazzi.snapshot {
             VLinkTheme {
                 Column(Modifier.fillMaxSize().background(C.bg)) {
-                    Box(Modifier.fillMaxWidth().weight(1f)) { com.dreyev.vlink.ui.CameraView(f, null, onLanes = {}, onGpu = {}, onAccurate = {}) }
+                    Box(Modifier.fillMaxWidth().weight(1f)) { com.dreyev.vlink.ui.CameraView(f, null, gpuOn = true, onLanes = {}, onGpu = {}, onAccurate = {}) }
                     BottomTabs(Tab.entries, Tab.CAMERA) {}
                 }
             }
@@ -358,7 +358,7 @@ class ScreenshotTest {
             VLinkTheme {
                 Box(Modifier.fillMaxSize().background(C.bg)) {
                     com.dreyev.vlink.ui.LandscapeDashboard(s, UnitPrefs(), Tab.CAMERA, {}, TestStates.trail, System.currentTimeMillis(), false, {}, {}, {}, {}, {},
-                        camera = { com.dreyev.vlink.ui.CameraView(f, null, onLanes = {}, onGpu = {}, onAccurate = {}) })
+                        camera = { com.dreyev.vlink.ui.CameraView(f, null, gpuOn = true, onLanes = {}, onGpu = {}, onAccurate = {}) })
                 }
             }
         }

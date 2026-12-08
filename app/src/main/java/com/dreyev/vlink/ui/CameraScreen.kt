@@ -122,7 +122,7 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
         val scope = androidx.compose.runtime.rememberCoroutineScope()
         CameraView(frame, error, modifier, settings.units.temp == com.dreyev.vlink.obd.TempUnit.F,
             gpuNote = gpuCrashed?.let { "The GPU crashed the app last time, so the camera is back on CPU." },
-            lanesOn = settings.visionLanes, onLanes = { v -> scope.launch { app.settingsRepo.setVisionLanes(v) } },
+            gpuOn = settings.visionGpu && gpuCrashed == null, lanesOn = settings.visionLanes, onLanes = { v -> scope.launch { app.settingsRepo.setVisionLanes(v) } },
             onGpu = { v -> if (v) app.vision.retryGpu(); scope.launch { app.settingsRepo.setVisionGpu(v) } }) { v ->
             scope.launch { app.settingsRepo.setVisionAccurate(v) }
         }
@@ -136,7 +136,7 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
 
 /** The camera frame with a box, type, distance and time to collision on each vehicle. */
 @Composable
-fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, gpuNote: String? = null, lanesOn: Boolean = true, onLanes: ((Boolean) -> Unit)? = null,
+fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, gpuNote: String? = null, gpuOn: Boolean = false, lanesOn: Boolean = true, onLanes: ((Boolean) -> Unit)? = null,
     onGpu: ((Boolean) -> Unit)? = null, onAccurate: ((Boolean) -> Unit)? = null) {
     val tm = rememberTextMeasurer()
     Box(modifier.fillMaxSize().background(Color.Black)) {
@@ -241,7 +241,7 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
             if (onAccurate != null) {
                 Column(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
                     Segmented(listOf(false to "Fast", true to "Accurate"), frame.accurate, onAccurate)
-                    if (onGpu != null) Segmented(listOf(false to "CPU", true to "GPU"), frame.processor == "GPU", onGpu)
+                    if (onGpu != null) Segmented(listOf(false to "Lanes CPU", true to "Lanes GPU"), gpuOn, onGpu)
                     if (onLanes != null) Segmented(listOf(false to "No lanes", true to "Lanes"), lanesOn, onLanes)
                     gpuNote?.let {
                         Text(it, color = TtcAmber, fontSize = 13.sp, modifier = Modifier.widthIn(max = 220.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xCC000000)).padding(6.dp))

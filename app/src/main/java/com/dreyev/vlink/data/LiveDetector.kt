@@ -201,9 +201,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     }
 
     private fun analyze(img: ImageProxy) {
-        if (detector != null && (loadedAccurate != accurate || loadedGpu != gpu)) { detector?.close(); detector = null; tracker.clear(); lastT = 0 }
+        if (detector != null && loadedAccurate != accurate) { detector?.close(); detector = null; tracker.clear(); lastT = 0 }
         val gpuNow = gpu
-        if (gpuNow && gpuGoodFrames < GPU_OK_FRAMES && detector == null) markGpu("detector")
         val det = detector ?: createDetector(img)
         // Focal length in pixels: the frame's long side spans the part of the sensor it was cut
         // from (a 4:3 frame from a wider sensor drops the sides). Doesn't depend on rotation.
@@ -293,7 +292,9 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
                     .build(),
             ).also { AppLog.event("vision: model $model on ${if (onGpu) "GPU" else "CPU"}, frames ${img.width}x${img.height}") }
         }
-        val wantGpu = gpu
+        // MediaPipe's GPU path crashed the app on Samsung S24+, S25+ and A55 (Dec 2026), so the
+        // detector always runs on the CPU; the GPU switch moves the lane model only.
+        val wantGpu = false
         val d = if (wantGpu) {
             try { make(true).also { loadedGpu = true; gpuFailed = false } }
             catch (e: Throwable) { AppLog.error("vision: GPU not available, using the CPU", e); loadedGpu = true; gpuFailed = true; make(false) }
