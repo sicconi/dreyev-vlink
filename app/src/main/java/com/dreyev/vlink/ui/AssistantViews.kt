@@ -113,7 +113,10 @@ fun AssistantPanel(state: State, onDismiss: () -> Unit, onRetry: (String) -> Uni
                 State.Idle -> "" to C.text
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, color = labelColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(label, color = labelColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                // Which Gemini model answered and how long it took, so a slow answer has an explanation.
+                if (state is State.Answer && state.via.isNotEmpty()) Text("  ·  ${state.via}", color = C.textFaint, fontSize = 13.sp, maxLines = 1)
+                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                 Text("✕", color = C.textFaint, fontSize = 16.sp)
             }
             val question = when (state) {

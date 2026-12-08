@@ -39,7 +39,7 @@ class Assistant(private val app: VLinkApp) {
         data object Idle : State
         data class Listening(val heard: String = "") : State
         data class Thinking(val question: String) : State
-        data class Answer(val question: String, val answer: String) : State
+        data class Answer(val question: String, val answer: String, val via: String = "") : State
         data class Error(val message: String, val question: String? = null) : State
     }
 
@@ -124,7 +124,8 @@ class Assistant(private val app: VLinkApp) {
             try {
                 val answer = gemini.ask(question, snapshot())
                 AppLog.event("assistant (${gemini.modelName}, ${System.currentTimeMillis() - t0} ms): \"$question\" -> \"$answer\"")
-                _state.value = State.Answer(question, answer)
+                val ms = System.currentTimeMillis() - t0
+                _state.value = State.Answer(question, answer, "${prettyModel(gemini.modelName)} · ${"%.1f".format(Locale.US, ms / 1000.0)} s")
                 withContext(Dispatchers.Main) { speak(answer) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -153,6 +154,10 @@ class Assistant(private val app: VLinkApp) {
         extra += "Phone time: ${SimpleDateFormat("EEE HH:mm", Locale.US).format(Date())}"
         return VehicleSnapshot.describe(app.store.state.value, st.units, extra = extra)
     }
+
+    /** "gemini-3.5-flash-lite" -> "3.5 Flash Lite". */
+    private fun prettyModel(id: String) = id.removePrefix("gemini-").split('-')
+        .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
 
     private fun onOff(v: Boolean) = if (v) "on" else "off"
 

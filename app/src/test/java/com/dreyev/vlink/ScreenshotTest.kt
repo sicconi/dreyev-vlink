@@ -93,7 +93,7 @@ class ScreenshotTest {
 
     @Test fun drivePortrait() = portrait(Tab.DRIVE)
     @Test fun assistantAnswer() = portrait(Tab.VEHICLE, ev = true, assistant = com.dreyev.vlink.data.Assistant.State.Answer(
-        "What's the battery temperature?", "The battery averages 77 °F, with the hottest module at 79 °F. That's a comfortable range."))
+        "What's the battery temperature?", "The battery averages 77 °F, with the hottest module at 79 °F. That's a comfortable range.", "3.6 Flash · 2.4 s"))
     @Test fun assistantListening() = portrait(Tab.TIRES, theme = ThemeMode.LIGHT, assistant = com.dreyev.vlink.data.Assistant.State.Listening("show me the"))
     @Test fun tiresPortrait() = portrait(Tab.TIRES)
     @Test fun vehiclePortrait() = portrait(Tab.VEHICLE)
