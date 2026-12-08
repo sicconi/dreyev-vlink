@@ -19,13 +19,17 @@ class GeminiAssistant(
     private val post: suspend (url: String, body: String, headers: Map<String, String>) -> Pair<Int, String>,
     private val onTool: suspend (name: String, args: JSONObject) -> JSONObject,
     private val models: List<String> = MODELS,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    /** Models that were overloaded, timed out or out of quota, until when they are skipped. */
+    private val busyUntil = HashMap<String, Long>()
     private val history = JSONArray()
     private var model = 0
+    private var used = 0
     private var thinkingOk = true
 
     /** Model that answered last (for the log). */
-    val modelName get() = models[model]
+    val modelName get() = models[used]
 
     fun reset() { while (history.length() > 0) history.remove(history.length() - 1) }
 
@@ -75,9 +79,24 @@ class GeminiAssistant(
 
     private suspend fun generate(): JSONObject {
         var lastErr = ""
-        while (model < models.size) {
-            val body = request(models[model], thinkingOk)
-            val (code, text) = post("$BASE${models[model]}:generateContent", body.toString(), mapOf("x-goog-api-key" to apiKey))
+        var busy = false
+        var offline: Exception? = null
+        // [model] is the first model known to exist. Models that were busy a moment ago are
+        // tried last, so an overloaded newest model doesn't cost a timeout on every question.
+        val now = clock()
+        val order = (model until models.size).sortedBy { if ((busyUntil[models[it]] ?: 0) > now) 1 else 0 }
+        var k = 0
+        while (k < order.size) {
+            val i = order[k]
+            val name = models[i]
+            val body = request(name, thinkingOk)
+            val (code, text) = try {
+                post("$BASE$name:generateContent", body.toString(), mapOf("x-goog-api-key" to apiKey))
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) {
+                // Timed out or no connection: treat like a busy model and try the next.
+                offline = e; busyUntil[name] = clock() + BUSY_MS; k++; continue
+            }
             when {
                 code in 200..299 -> {
                     val cand = JSONObject(text).optJSONArray("candidates")?.optJSONObject(0)
@@ -88,19 +107,24 @@ class GeminiAssistant(
                     }
                     if (!content.has("role")) content.put("role", "model")
                     if (!content.has("parts")) content.put("parts", JSONArray())
+                    busyUntil.remove(name)
+                    used = i
                     return content
                 }
-                // Unknown model id (retired or not yet on this key): try the next one.
-                code == 404 -> { lastErr = errorText(text); model++ }
+                // Unknown model id (retired or not yet on this key): skip it from now on.
+                code == 404 -> { lastErr = errorText(text); if (i == model) model++; k++ }
                 // An option this model doesn't take: retry without the thinking setting.
                 code == 400 && thinkingOk && text.contains("thinking", ignoreCase = true) -> thinkingOk = false
                 code == 400 && text.contains("API key", ignoreCase = true) -> throw AssistantException("The Gemini API key was refused. Check it in the build settings.")
                 code == 403 -> throw AssistantException("Gemini refused the key (${errorText(text)}).")
-                code == 429 -> throw AssistantException("Gemini is busy or the free quota is used up. Try again in a minute.")
+                // Overloaded or out of quota on this model: try the next one.
+                code == 429 || code >= 500 -> { lastErr = errorText(text); busy = true; busyUntil[name] = clock() + BUSY_MS; k++ }
                 else -> throw AssistantException("Gemini error $code: ${errorText(text)}")
             }
         }
-        model = 0
+        if (model >= models.size) model = 0
+        if (busy) throw AssistantException("Gemini is busy right now. Try again in a minute.")
+        offline?.let { throw AssistantException("Couldn't reach Gemini (${it.message ?: it.javaClass.simpleName}).") }
         throw AssistantException("No Gemini model answered: $lastErr")
     }
 
@@ -120,8 +144,10 @@ class GeminiAssistant(
 
     companion object {
         const val BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
-        /** Newest Flash first; the next is tried if a model id is unknown to the API. */
-        val MODELS = listOf("gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-flash")
+        /** Newest Flash first; the next is tried if a model is unknown, overloaded or too slow. */
+        val MODELS = listOf("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite")
+        /** How long an overloaded model goes to the back of the line. */
+        const val BUSY_MS = 5 * 60_000L
         const val MAX_STEPS = 5
         const val KEEP_EXCHANGES = 4
 

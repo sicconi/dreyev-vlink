@@ -212,8 +212,8 @@ class Assistant(private val app: VLinkApp) {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"
-            c.connectTimeout = 10_000
-            c.readTimeout = 30_000
+            c.connectTimeout = 6_000
+            c.readTimeout = 12_000 // an overloaded model can hang; the next one is tried
             c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             // Lets a key restricted to this Android app work (Cloud console: Android apps restriction).

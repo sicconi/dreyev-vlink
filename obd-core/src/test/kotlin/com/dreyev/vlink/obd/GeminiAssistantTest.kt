@@ -50,6 +50,37 @@ class GeminiAssistantTest {
         assertEquals(3, urls.size) // remembers the working model
     }
 
+    @Test fun busyModelGoesToTheBackForAWhile() = runTest {
+        val urls = ArrayList<String>()
+        var busy = true
+        var t = 0L
+        val a = GeminiAssistant("k", post = { u, _, _ ->
+            urls += u
+            if (u.contains("model-a") && busy) 503 to """{"error":{"message":"high demand"}}""" else 200 to reply(text("Hi."))
+        }, onTool = { _, _ -> JSONObject() }, models = listOf("model-a", "model-b"), clock = { t })
+        assertEquals("Hi.", a.ask("hello", ""))
+        assertEquals("model-b", a.modelName)
+        busy = false
+        urls.clear()
+        a.ask("again", "")
+        assertEquals(1, urls.size) // model-a is skipped while it cools down
+        assertTrue(urls[0].contains("model-b"))
+        t += GeminiAssistant.BUSY_MS + 1
+        a.ask("later", "")
+        assertTrue(urls.last().contains("model-a")) // and tried first again afterwards
+        assertEquals("model-a", a.modelName)
+    }
+
+    @Test fun timeoutTriesNextModel() = runTest {
+        val a = GeminiAssistant("k", post = { u, _, _ ->
+            if (u.contains("model-a")) throw java.net.SocketTimeoutException("Read timed out") else 200 to reply(text("Hi."))
+        }, onTool = { _, _ -> JSONObject() }, models = listOf("model-a", "model-b"))
+        assertEquals("Hi.", a.ask("hello", ""))
+        val b = GeminiAssistant("k", post = { _, _, _ -> throw java.net.UnknownHostException("generativelanguage.googleapis.com") },
+            onTool = { _, _ -> JSONObject() }, models = listOf("model-a", "model-b"))
+        assertTrue(assertFailsWith<GeminiAssistant.AssistantException> { b.ask("q", "") }.message!!.contains("Couldn't reach"))
+    }
+
     @Test fun retriesWithoutThinking() = runTest {
         val bodies = ArrayList<String>()
         val a = GeminiAssistant("k", post = { _, b, _ ->
@@ -64,7 +95,7 @@ class GeminiAssistantTest {
     @Test fun friendlyErrors() = runTest {
         val a = GeminiAssistant("k", post = { _, _, _ -> 429 to "{}" }, onTool = { _, _ -> JSONObject() })
         val e = assertFailsWith<GeminiAssistant.AssistantException> { a.ask("q", "") }
-        assertTrue(e.message!!.contains("quota"))
+        assertTrue(e.message!!.contains("busy"))
         val b = GeminiAssistant("k", post = { _, _, _ -> 400 to """{"error":{"message":"API key not valid"}}""" }, onTool = { _, _ -> JSONObject() })
         assertTrue(assertFailsWith<GeminiAssistant.AssistantException> { b.ask("q", "") }.message!!.contains("API key"))
     }
