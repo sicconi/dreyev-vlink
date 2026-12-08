@@ -294,7 +294,8 @@ class ScreenshotTest {
             v(3, 420f, 235f, 460f, 268f, "car", 23.7f, null),
             v(4, 560f, 215f, 580f, 275f, "person", 14.2f, null),
             v(5, 395f, 60f, 410f, 102f, "traffic light", 23.8f, null),
-        ), 14.6f, 38, 640, 480, 320, false, com.dreyev.vlink.data.LiveDetector.Load(11.5f, 42f, 33.5f), "CPU", model.lanes, model.overlay, model.rect, "lanes GPU 21 ms")
+        ), 14.6f, 38, 640, 480, 320, false, com.dreyev.vlink.data.LiveDetector.Load(11.5f, 42f, 33.5f), "CPU", model.lanes, model.overlay, model.rect, "lanes GPU 21 ms",
+            mapOf(2 to com.dreyev.vlink.obd.CutInEstimator.CutIn(1.2f, 1.1f, 0.6f)))
     }
 
     /**

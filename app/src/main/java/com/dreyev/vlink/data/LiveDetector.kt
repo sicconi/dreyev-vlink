@@ -58,6 +58,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         val laneRect: android.graphics.RectF? = null,
         /** "TwinLiteNet · GPU · 24 ms", or the fallback finder. */
         val laneInfo: String? = null,
+        /** Vehicles moving into our lane, by track id. */
+        val cutIns: Map<Int, com.dreyev.vlink.obd.CutInEstimator.CutIn> = emptyMap(),
     ) {
         /** Whether the object's box (its bottom center) is in our lane; null when the lane isn't known. */
         fun inLane(v: TrackedVehicle): Boolean? = lanes?.inLane((v.box.left + v.box.right) / 2, v.box.bottom)
@@ -73,6 +75,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     private val tracker = VehicleTracker()                // exec thread only
     private val laneFinder = com.dreyev.vlink.obd.LaneFinder()   // exec thread only: fallback without the model
     private val laneModel = LaneModel(context)                    // exec thread only
+    private val cutIn = com.dreyev.vlink.obd.CutInEstimator()     // exec thread only
     private var laneModelFailed = false
     private var laneError: String? = null
     private var lastLane: LaneModel.Result? = null
@@ -142,7 +145,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     /** The phone turned: frames keep coming out upright. Main thread. */
     fun setRotation(rotation: Int) {
         val ia = analysis ?: return
-        if (ia.targetRotation != rotation) { ia.targetRotation = rotation; exec.execute { laneFinder.reset(); laneModel.reset(); lastLane = null; tracker.clear() } }
+        if (ia.targetRotation != rotation) { ia.targetRotation = rotation; exec.execute { laneFinder.reset(); laneModel.reset(); lastLane = null; tracker.clear(); cutIn.clear() } }
     }
 
     /** Main thread. [rotation] is the display rotation, so frames come out upright. */
@@ -171,7 +174,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         analysis = null
         ia.clearAnalyzer()
         hub.detach(KEY)
-        exec.execute { tracker.clear(); laneFinder.reset(); laneModel.close(); lastLane = null; detector?.close(); detector = null; lastT = 0; fps = 0f; lastCpuMs = -1 }
+        exec.execute { tracker.clear(); cutIn.clear(); laneFinder.reset(); laneModel.close(); lastLane = null; detector?.close(); detector = null; lastT = 0; fps = 0f; lastCpuMs = -1 }
         _frame.value = null
         AppLog.event("vision: stopped")
     }
@@ -240,6 +243,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
             }
         }
         val lanes = if (!lanesOn) null else laneRes?.lanes ?: findLanes(bmp)
+        val cutIns = cutIn.update(vehicles, lanes, t)
         if (gpuNow && gpuGoodFrames < GPU_OK_FRAMES && ++gpuGoodFrames == GPU_OK_FRAMES) { markGpu(null); AppLog.event("vision: GPU running fine") }
         if (!gpuNow) gpuGoodFrames = 0
         if (lastT > 0) { val inst = 1000f / (t - lastT).coerceAtLeast(1); fps = if (fps == 0f) inst else fps + (inst - fps) * 0.1f }
@@ -251,7 +255,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
                 !lanesOn -> "lanes off"
                 laneRes != null -> "lanes ${laneModel.processor} ${laneRes.ms} ms"
                 else -> "lanes: simple finder" + (laneError?.let { " (model error: $it)" } ?: "")
-            })
+            }, cutIns)
         if (_error.value != null) _error.value = null
     }
 

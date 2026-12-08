@@ -71,6 +71,9 @@ fun ttcColor(ttc: Float?): Color = when {
     else -> TtcGreen
 }
 
+/** Cut-in: red when the vehicle will be in our lane within 1.5 s, amber otherwise. */
+fun cutInColor(c: com.dreyev.vlink.obd.CutInEstimator.CutIn): Color = if (c.enterS < 1.5f) TtcRed else TtcAmber
+
 /** In our path: in our lane when the lane lines are known, else in the middle third of the frame. */
 fun inPath(f: LiveDetector.Frame, v: TrackedVehicle): Boolean =
     f.inLane(v) ?: (abs((v.box.left + v.box.right) / 2 - f.image.width / 2f) < f.image.width / 6f)
@@ -188,13 +191,19 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                     val b = v.box
                     // Outside our path (next lane, sidewalk): thinner and faded, never red.
                     val mine = v.group == com.dreyev.vlink.obd.ObjectGroup.SIGN || inPath(frame, v)
-                    val col = if (mine) boxColor(v) else Color(0xFFB8C2CC).copy(alpha = 0.75f)
+                    val cut = if (mine) null else frame.cutIns[v.id]
+                    val col = when {
+                        cut != null -> cutInColor(cut)
+                        mine -> boxColor(v)
+                        else -> Color(0xFFB8C2CC).copy(alpha = 0.75f)
+                    }
                     val tl = Offset(ox + b.left * k, oy + b.top * k)
-                    drawRect(col, tl, Size(b.width * k, b.height * k), style = Stroke(if (mine) 3.dp.toPx() else 1.5.dp.toPx()))
+                    drawRect(col, tl, Size(b.width * k, b.height * k), style = Stroke(if (mine || cut != null) 3.dp.toPx() else 1.5.dp.toPx()))
                     val text = buildString {
                         append(b.label)
                         v.distanceM?.let { append(" · %.0f m".format(it)) }
-                        v.ttcS?.let { append(" · TTC %.1f s".format(it)) }
+                        if (cut != null) append(" · cutting in %.1f s".format(cut.enterS))
+                        else v.ttcS?.let { append(" · TTC %.1f s".format(it)) }
                     }
                     val m = tm.measure(text, label)
                     val ty = (tl.y - m.size.height - 2.dp.toPx()).coerceAtLeast(oy)
@@ -213,7 +222,22 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                         Text(v.ttcS?.let { "TTC %.1f s".format(it) } ?: "not closing", color = ttcColor(v.ttcS), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                frame.lanes?.offsetM?.let { off ->
+                // The soonest vehicle moving into our lane: side, time until it's in, and its gap.
+                val soonest = frame.vehicles.mapNotNull { v -> frame.cutIns[v.id]?.let { v to it } }.minByOrNull { it.second.enterS }
+                soonest?.let { (v, c) ->
+                    val side = if ((v.box.left + v.box.right) / 2 < frame.image.width / 2f) "from the left" else "from the right"
+                    Column(card) {
+                        Text("Cutting in $side", color = cutInColor(c), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (c.enterS < 0.2f) "now" else "in %.1f s".format(c.enterS), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                        Text(buildString {
+                            append(v.box.label)
+                            v.distanceM?.let { append(" · %.0f m".format(it)) }
+                            append(" · %.1f m/s sideways".format(c.speedMs))
+                        }, color = Color(0xFFB8C2CC), fontSize = 14.sp)
+                    }
+                }
+                // During a cut-in its card takes the lane card's place (no room for three on a landscape phone).
+                if (soonest == null) frame.lanes?.offsetM?.let { off ->
                     Column(card) {
                         Text("Lane", color = Color(0xFFB8C2CC), fontSize = 14.sp)
                         Text(laneText(off), color = if (abs(off) > 0.8f) TtcAmber else Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
