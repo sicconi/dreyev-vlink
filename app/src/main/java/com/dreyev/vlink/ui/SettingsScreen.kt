@@ -64,6 +64,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
     }
 
     var showFinder by remember { mutableStateOf(false) }
+    var showLicenses by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         app.scanner.refreshBonded()
@@ -71,6 +72,10 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
     }
     if (showFinder) {
         SignalFinderScreen(app) { showFinder = false }
+        return
+    }
+    if (showLicenses) {
+        LicensesScreen { showLicenses = false }
         return
     }
 
@@ -266,6 +271,14 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                 state.link.adapterNote?.let { Text(it, color = C.textDim, fontSize = 11.sp) }
             }
 
+            // ---- About ----
+            DashCard(Modifier.fillMaxWidth()) {
+                SectionLabel("About")
+                Text("dreyev VLink ${com.dreyev.vlink.BuildConfig.VERSION_NAME}", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Built with open-source software (Apache 2.0, MIT, BSD) and the Google Maps SDK.", color = C.textFaint, fontSize = 11.sp)
+                ActionButton("Open-source licenses", C.textDim) { showLicenses = true }
+            }
+
             // ---- Close ----
             DashCard(Modifier.fillMaxWidth()) {
                 SectionLabel("Close app")
@@ -349,4 +362,55 @@ fun ActionButton(label: String, color: Color, filled: Boolean = false, onClick: 
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, color = if (filled) C.bg else color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+}
+
+/** The third-party notices (assets/third_party_notices.txt, made by tools/licenses). */
+@Composable
+internal fun LicensesScreen(onBack: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.activity.compose.BackHandler { onBack() }
+    val text = remember {
+        try { context.assets.open("third_party_notices.txt").bufferedReader().use { it.readText() } }
+        catch (e: Exception) { "Could not open the license list: ${e.message}" }
+    }
+    Column(Modifier.fillMaxSize().background(C.bg)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).background(C.card).border(1.dp, C.border, RoundedCornerShape(22.dp)).clickable(role = Role.Button, onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) { Text("‹", color = C.text, fontSize = 26.sp) }
+            Text("Open-source licenses", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        }
+        // Long and plain: a lazy list of blocks keeps scrolling smooth. "== x ==" lines are headings.
+        val blocks = remember(text) { licenseBlocks(text) }
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(blocks.size) { i ->
+                val (heading, t) = blocks[i]
+                Text(
+                    t, color = if (heading) C.text else C.textDim, fontSize = if (heading) 15.sp else 11.sp,
+                    fontWeight = if (heading) FontWeight.SemiBold else FontWeight.Normal,
+                    fontFamily = if (heading) null else androidx.compose.ui.text.font.FontFamily.Monospace,
+                    modifier = if (heading) Modifier.padding(top = 8.dp) else Modifier,
+                )
+            }
+            item { Box(Modifier.padding(bottom = 24.dp)) }
+        }
+    }
+}
+
+/** (heading?, text) blocks of the notices file. */
+internal fun licenseBlocks(text: String): List<Pair<Boolean, String>> {
+    val out = ArrayList<Pair<Boolean, String>>()
+    val buf = StringBuilder()
+    fun flush() { if (buf.isNotBlank()) out += false to buf.toString().trimEnd(); buf.clear() }
+    for (line in text.lines()) {
+        val t = line.trim()
+        when {
+            t.startsWith("==") && t.endsWith("==") -> { flush(); out += true to t.trim('=', ' ') }
+            t.isNotEmpty() && t.all { it == '-' } -> flush()
+            else -> { if (t.isEmpty()) { flush() } else buf.appendLine(line) }
+        }
+    }
+    flush()
+    return out
 }

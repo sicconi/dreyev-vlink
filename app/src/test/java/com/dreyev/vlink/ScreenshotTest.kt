@@ -339,6 +339,10 @@ class ScreenshotTest {
         return r!!.scaled(2f)
     }
 
+    @Test fun licensesPage() {
+        paparazzi.snapshot { VLinkTheme { com.dreyev.vlink.ui.LicensesScreen {} } }
+    }
+
     @Test fun cameraPage() {
         val f = cameraFrame()
         paparazzi.snapshot {
