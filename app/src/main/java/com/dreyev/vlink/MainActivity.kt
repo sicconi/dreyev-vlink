@@ -68,6 +68,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    /** Last time the person touched the screen (keeps it on for a while with the car off). */
+    @Volatile private var lastTouchMs = System.currentTimeMillis()
+    override fun onUserInteraction() { super.onUserInteraction(); lastTouchMs = System.currentTimeMillis() }
+    private companion object { const val IDLE_KEEP_ON_MS = 120_000L }
+
     private val app get() = application as VLinkApp
 
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -114,8 +119,12 @@ class MainActivity : ComponentActivity() {
                         kotlinx.coroutines.delay(2_000)
                     }
                 }
-                LaunchedEffect(settings.keepScreenOn, carOn) {
-                    if (settings.keepScreenOn && carOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                // With the car off, stay on for 2 minutes after the last touch, then the phone's own timeout applies.
+                val recentTouch by androidx.compose.runtime.produceState(true) {
+                    while (true) { value = System.currentTimeMillis() - lastTouchMs < IDLE_KEEP_ON_MS; kotlinx.coroutines.delay(2_000) }
+                }
+                LaunchedEffect(settings.keepScreenOn, carOn, recentTouch) {
+                    if (settings.keepScreenOn && (carOn || recentTouch)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
                 Box(Modifier.fillMaxSize().background(C.bg).safeDrawingPadding()) { AssistantHost(app) { Dashboard(app) } }
@@ -160,7 +169,7 @@ private fun AssistantHost(app: VLinkApp, content: @Composable () -> Unit) {
             kotlinx.coroutines.delay(2_000)
         }
     }
-    val wakeAllowed = carOn && started.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    val wakeAllowed = (carOn || appSettings.wakeWordAlways) && started.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
     LaunchedEffect(wakeAllowed, state, speaking, appSettings.wakeWord) { a.updateWake(wakeAllowed) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { a.updateWake(false) } }
     val wakeOn by a.wakeOn.collectAsState()

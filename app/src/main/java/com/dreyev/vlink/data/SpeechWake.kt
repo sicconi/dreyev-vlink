@@ -32,17 +32,51 @@ class SpeechWake(private val context: Context, private val onWake: (rest: String
         isRunning = false
         main.removeCallbacksAndMessages(null)
         rec?.cancel(); rec?.destroy(); rec = null
+        mute(false)
+    }
+
+    private val audio = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+    private var muted = false
+
+    /**
+     * The recognizer plays a short tone each time it starts. One long "segmented" session (Android 13+)
+     * avoids most restarts, and the system and notification sounds are muted for the moment of each
+     * restart (music and navigation are left alone).
+     */
+    private fun mute(on: Boolean) {
+        if (on == muted) return
+        muted = on
+        for (s in intArrayOf(android.media.AudioManager.STREAM_SYSTEM, android.media.AudioManager.STREAM_NOTIFICATION)) try {
+            audio.adjustStreamVolume(s, if (on) android.media.AudioManager.ADJUST_MUTE else android.media.AudioManager.ADJUST_UNMUTE, 0)
+        } catch (_: Exception) {}
     }
 
     private fun listen() {
         if (!isRunning) return
         heard = false
         val r = rec ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { rec = it; it.setRecognitionListener(listener) }
-        r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3))
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        if (Build.VERSION.SDK_INT >= 33) intent
+            .putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 10 * 60_000L)
+        mute(true)
+        main.postDelayed({ mute(false) }, 1_500)
+        r.startListening(intent)
+    }
+
+    /** One phrase from a segmented session (Android 13+): check it, keep the session going. */
+    private fun segment(b: Bundle?) {
+        val rest = texts(b).firstNotNullOfOrNull { match(it) }
+        if (rest != null) {
+            AppLog.event("wake phrase heard (speech recognizer, segment)")
+            stop()
+            onWake(rest)
+        }
     }
 
     private fun again(delayMs: Long) { if (isRunning) main.postDelayed({ listen() }, delayMs) }
@@ -74,6 +108,8 @@ class SpeechWake(private val context: Context, private val onWake: (rest: String
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
+        override fun onSegmentResults(segmentResults: Bundle) { segment(segmentResults) }
+        override fun onEndOfSegmentedSession() { failures = 0; again(50) }
     }
 
     private fun texts(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()

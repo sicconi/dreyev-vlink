@@ -266,6 +266,14 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                     Switch(settings.wakeWord, { v -> scope.launch { app.settingsRepo.setWakeWord(v) } },
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
                 }
+                if (app.assistant.wakeAvailable && settings.wakeWord) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Also when the car is off", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Listen for “Hey Drive” whenever the app is open, e.g. to try it at a desk.", color = C.textFaint, fontSize = 11.sp)
+                    }
+                    Switch(settings.wakeWordAlways, { v -> scope.launch { app.settingsRepo.setWakeWordAlways(v) } },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
                 Text("Tap the mic next to Settings and speak. Answers are read aloud and shown at the top. Questions go to Google Gemini with the car's current readings.", color = C.textFaint, fontSize = 12.sp)
                 VoiceHelp.forEach { (title, body) ->
                     Column {
