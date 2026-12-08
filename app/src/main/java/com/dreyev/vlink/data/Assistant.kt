@@ -68,6 +68,8 @@ class Assistant(private val app: VLinkApp) {
     private val useSpeech by lazy { SpeechWake.available(app) }
     val wakeAvailable by lazy { useSpeech || WakeWord.available(app) }
     private val wakeRunning get() = if (useSpeech) speechWake.isRunning else modelWake.isRunning
+    /** Another screen uses the microphone (voice samples): "Hey Drive" pauses. */
+    val wakeHold = MutableStateFlow(false)
     private val _wakeOn = MutableStateFlow(false)
     /** "Hey Drive" detector is listening right now. */
     val wakeOn: StateFlow<Boolean> = _wakeOn
@@ -78,7 +80,7 @@ class Assistant(private val app: VLinkApp) {
      */
     fun updateWake(allowed: Boolean) {
         val st = _state.value
-        val want = allowed && hasKey && wakeAvailable && app.settings.value.wakeWord &&
+        val want = allowed && hasKey && wakeAvailable && app.settings.value.wakeWord && !wakeHold.value &&
             androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
             st !is State.Listening && st !is State.Thinking && !_speaking.value
         if (want) { if (useSpeech) speechWake.start() else modelWake.start() }

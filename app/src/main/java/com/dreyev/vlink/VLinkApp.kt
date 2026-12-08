@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -198,8 +199,12 @@ class VLinkApp : Application() {
     /** Connect to the last used adapter, if any, unless a connection is already running. */
     fun autoConnect() {
         if (isConnectionRunning) return
-        val saved = settings.value.device ?: return
-        if (scanner.isEnabled) connect(saved)
+        // Read the saved adapter from storage, not the in-memory copy: right after a fresh start (an app
+        // update, a reboot) that copy is still the empty default for a moment, and the adapter was skipped.
+        scope.launch(Dispatchers.Main) {
+            val saved = settingsRepo.settings.first().device ?: return@launch
+            if (!isConnectionRunning && !simulated && scanner.isEnabled) connect(saved)
+        }
     }
 
     private val _demo = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)

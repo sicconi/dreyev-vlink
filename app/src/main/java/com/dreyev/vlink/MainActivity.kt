@@ -170,7 +170,8 @@ private fun AssistantHost(app: VLinkApp, content: @Composable () -> Unit) {
         }
     }
     val wakeAllowed = (carOn || appSettings.wakeWordAlways) && started.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
-    LaunchedEffect(wakeAllowed, state, speaking, appSettings.wakeWord) { a.updateWake(wakeAllowed) }
+    val wakeHold by a.wakeHold.collectAsState()
+    LaunchedEffect(wakeAllowed, state, speaking, appSettings.wakeWord, wakeHold) { a.updateWake(wakeAllowed) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { a.updateWake(false) } }
     val wakeOn by a.wakeOn.collectAsState()
     val tpms by app.tpms.info.collectAsState()

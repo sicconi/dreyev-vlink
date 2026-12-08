@@ -65,6 +65,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
 
     var showFinder by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
+    var showVoice by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         app.scanner.refreshBonded()
@@ -76,6 +77,10 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
     }
     if (showLicenses) {
         LicensesScreen { showLicenses = false }
+        return
+    }
+    if (showVoice) {
+        VoiceSamplesScreen(app) { showVoice = false }
         return
     }
 
@@ -275,6 +280,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
                 }
                 Text("Tap the mic next to Settings and speak. Answers are read aloud and shown at the top. Questions go to Google Gemini with the car's current readings.", color = C.textFaint, fontSize = 12.sp)
+                ActionButton("Teach “Hey Drive” your voice (3 min)", C.obd) { showVoice = true }
                 VoiceHelp.forEach { (title, body) ->
                     Column {
                         Text(title, color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
