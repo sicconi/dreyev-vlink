@@ -45,6 +45,8 @@ class LaneModel(private val context: Context) {
     private val outA = ByteBuffer.allocateDirect(4 * 2 * W * H).order(ByteOrder.nativeOrder())
     private val outB = ByteBuffer.allocateDirect(4 * 2 * W * H).order(ByteOrder.nativeOrder())
     private var laneOut = 1
+    /** Outputs 1×360×640×2 (channel last, the GPU-friendly file) rather than 1×2×360×640. */
+    private var channelLast = true
     private val px = IntArray(W * H)
     private val inF = FloatArray(W * H * 3)
     private val outF = FloatArray(2 * W * H)
@@ -60,6 +62,7 @@ class LaneModel(private val context: Context) {
         gpuError = null
         interp = if (gpu) gpuInterpreter(model) ?: run { processor = "CPU (no GPU)"; cpu() } else { processor = "CPU"; cpu() }
         val i = interp!!
+        channelLast = i.getOutputTensor(0).shape().last() == 2
         laneOut = (0 until i.outputTensorCount).firstOrNull { i.getOutputTensor(it).name().contains("lane", ignoreCase = true) } ?: 1
         loadedGpu = gpu
         fitter.reset()
@@ -132,7 +135,7 @@ class LaneModel(private val context: Context) {
         input.rewind(); input.asFloatBuffer().put(inF)
         input.rewind(); outA.rewind(); outB.rewind()
         interp!!.runForMultipleInputsOutputs(arrayOf<Any>(input), mapOf(0 to outA, 1 to outB))
-        // Outputs are [1, 2, 360, 640]: channel 1 > channel 0 means "yes".
+        // Two channels per pixel: channel 1 > channel 0 means "yes".
         val lane = if (laneOut == 0) outA else outB
         val road = if (laneOut == 0) outB else outA
         // The interpreter leaves each buffer's position at its end: rewind, or the float view is empty.
@@ -155,7 +158,8 @@ class LaneModel(private val context: Context) {
     private fun decide(f: java.nio.FloatBuffer, out: BooleanArray) {
         val n = W * H
         f.get(outF)
-        for (i in 0 until n) out[i] = outF[n + i] > outF[i]
+        if (channelLast) for (i in 0 until n) out[i] = outF[2 * i + 1] > outF[2 * i]
+        else for (i in 0 until n) out[i] = outF[n + i] > outF[i]
     }
 
     fun reset() { fitter.reset() }
