@@ -94,6 +94,8 @@ class LaneModel(private val context: Context) {
         // Outputs are [1, 2, 360, 640]: channel 1 > channel 0 means "yes".
         val lane = if (laneOut == 0) outA else outB
         val road = if (laneOut == 0) outB else outA
+        // The interpreter leaves each buffer's position at its end: rewind, or the float view is empty.
+        lane.rewind(); road.rewind()
         decide(lane.asFloatBuffer(), laneMask); decide(road.asFloatBuffer(), roadMask)
         val k = bmp.width / W.toFloat()
         val lanes = fitter.update(laneMask, W, H).mapped(k, top.toFloat())
