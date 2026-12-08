@@ -15,5 +15,6 @@ How it was made:
 3. `gpu_layout.py twinlite_float32.tflite twinlite_lanes.tflite`: onnx2tf leaves channel-first
    islands (TRANSPOSE, PRELU/MUL/ADD with [1,C,1,1] constants, TRANSPOSE back) that the LiteRT GPU
    delegate rejects ("PRELU: Alpha shape does not match input shape"). The pass makes them
-   channel-last (53 -> 5 transposes); outputs become NHWC. Outputs are identical to before.
+   channel-last (53 -> 5 transposes); outputs become NHWC. It also gives an op that reads one
+   tensor twice a copy for the second read (the GPU refuses that). Outputs are identical to before.
 4. Checked against PyTorch on a sample frame: both masks agree on 100% of pixels.

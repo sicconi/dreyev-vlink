@@ -174,6 +174,29 @@ for op in g.operators:
 g.operators = ops2
 print('PRELUs wrapped:', wrapped)
 
+# An op that reads one tensor twice (x @ xᵀ in the channel attention) is refused by the GPU
+# ("BATCH_MATMUL: Node is already a consumer of the value"): feed the second read from a copy.
+RS = opcode_index(BO.RESHAPE)
+ops3, copies = [], 0
+for op in g.operators:
+    seen_in = set()
+    for k, t in enumerate(list(op.inputs)):
+        if t < 0: continue
+        if t in seen_in:
+            shp = shape(t)
+            b2 = S.BufferT(); b2.data = np.array(shp, dtype=np.int32).tobytes(); m.buffers.append(b2)
+            st = S.TensorT(); st.shape = np.array([len(shp)], dtype=np.int32); st.type = S.TensorType.INT32; st.buffer = len(m.buffers) - 1; st.name = 'gpu_layout_copy_shape_%d' % copies
+            g.tensors.append(st); si = len(g.tensors) - 1
+            ct = new_tensor(t, shp, 'gpu_layout_copy_%d' % copies); copies += 1
+            r = S.OperatorT(); r.opcodeIndex = RS; r.inputs = [t, si]; r.outputs = [ct]
+            r.builtinOptionsType = S.BuiltinOptions.ReshapeOptions; ro = S.ReshapeOptionsT(); ro.newShape = list(shp); r.builtinOptions = ro
+            ops3.append(r)
+            op.inputs = [ct if j == k else x for j, x in enumerate(op.inputs)]
+        seen_in.add(t)
+    ops3.append(op)
+g.operators = ops3
+print('duplicate inputs copied:', copies)
+
 b = S.flatbuffers.Builder(1024) if hasattr(S, 'flatbuffers') else None
 import flatbuffers
 fb = flatbuffers.Builder(1024)
