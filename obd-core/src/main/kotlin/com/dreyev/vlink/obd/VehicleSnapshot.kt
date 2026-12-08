@@ -60,6 +60,7 @@ object VehicleSnapshot {
             add("${c.label} tire temperature", t.tempC) { u.fmtTemp(it) }
             add("${c.label} wheel speed", t.wheelSpeedKmh) { "${n(u.speed(it), 0)} ${u.speedUnit}" }
             add("${c.label} brake caliper force (estimate)", t.caliperForceKn) { u.fmtForce(it) }
+            add("${c.label} TPMS sensor ID", t.sensorId) { TpmsSensors.hex(it) }
             if (t.sensorSilent) out += "${c.label} TPMS sensor: no reading from the sensor"
         }
         add("Longitudinal acceleration (+ = speeding up)", s.longitudinal(now)) { UnitPrefs.signedG(it) }

@@ -14,6 +14,10 @@
     { "signal": "tireTempFR",     "header": "7A0", "request": "22C00B", "formula": "K-50", "unit": "C",   "intervalMs": 5000 },
     { "signal": "tireTempRL",     "header": "7A0", "request": "22C00B", "formula": "P-50", "unit": "C",   "intervalMs": 5000 },
     { "signal": "tireTempRR",     "header": "7A0", "request": "22C00B", "formula": "U-50", "unit": "C",   "intervalMs": 5000 },
+    { "signal": "tpmsIdFL",       "header": "7A0", "request": "22C002", "formula": "E*16777216+F*65536+G*256+H", "unit": "", "intervalMs": 60000 },
+    { "signal": "tpmsIdFR",       "header": "7A0", "request": "22C002", "formula": "I*16777216+J*65536+K*256+L", "unit": "", "intervalMs": 60000 },
+    { "signal": "tpmsIdRL",       "header": "7A0", "request": "22C002", "formula": "M*16777216+N*65536+O*256+P", "unit": "", "intervalMs": 60000 },
+    { "signal": "tpmsIdRR",       "header": "7A0", "request": "22C002", "formula": "Q*16777216+R*65536+S*256+T", "unit": "", "intervalMs": 60000 },
 
     { "signal": "steeringAngle",  "header": "730", "request": "22F010", "formula": "(0-signed(N*256+M,16))/10", "unit": "deg", "intervalMs": 250 },
     { "signal": "steeringAngleAlt", "header": "7D4", "request": "220101", "formula": "(0-signed(H*256+I,16))/10", "unit": "deg", "intervalMs": 2000 },

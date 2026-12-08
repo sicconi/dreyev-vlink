@@ -59,6 +59,34 @@ class Assistant(private val app: VLinkApp) {
     private var ttsReady = false
     private var pendingSpeech: String? = null
     private var job: Job? = null
+    private val _speaking = MutableStateFlow(false)
+    /** The answer is being read aloud (the wake word waits, so the phone doesn't hear itself). */
+    val speaking: StateFlow<Boolean> = _speaking
+    private val wake by lazy { WakeWord(app) { onWakeHeard() } }
+    /** This build includes the "Hey Drive" model. */
+    val wakeAvailable by lazy { WakeWord.available(app) }
+    private val _wakeOn = MutableStateFlow(false)
+    /** "Hey Drive" detector is listening right now. */
+    val wakeOn: StateFlow<Boolean> = _wakeOn
+
+    /**
+     * Start or stop the "Hey Drive" detector. [allowed] = car on and app on screen (from the UI).
+     * It also pauses while the assistant listens, thinks or speaks. Main thread.
+     */
+    fun updateWake(allowed: Boolean) {
+        val st = _state.value
+        val want = allowed && hasKey && wakeAvailable && app.settings.value.wakeWord &&
+            androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            st !is State.Listening && st !is State.Thinking && !_speaking.value
+        if (want) wake.start() else if (wake.isRunning) wake.stop()
+        _wakeOn.value = wake.isRunning
+    }
+
+    private fun onWakeHeard() {
+        _wakeOn.value = false
+        tts?.stop()
+        listen()
+    }
 
     /** Mic button: start listening, or stop (listening, thinking or speaking). Main thread. */
     fun toggle() {
@@ -147,6 +175,10 @@ class Assistant(private val app: VLinkApp) {
             extra += "Maneuver log this drive: ${review.size} events, latest: " + review.takeLast(5).reversed()
                 .joinToString("; ") { "${it.event.type.label} at ${fmt.format(Date(it.event.startMs))}" + if (it.objected) " (marked wrong)" else "" }
         }
+        app.tpms.info.value.let { i ->
+            if (i.ids.size == 4) extra += "TPMS sensor layout known since ${SimpleDateFormat("MMM d", Locale.US).format(Date(i.sinceMs))}" +
+                (i.events.lastOrNull()?.let { e -> "; last change ${SimpleDateFormat("MMM d", Locale.US).format(Date(e.timeMs))}: ${e.text}" } ?: "; no changes seen")
+        }
         val st = app.settings.value
         extra += "Settings: theme ${st.theme.name.lowercase()}, keep screen on ${onOff(st.keepScreenOn)}, lanes ${onOff(st.visionLanes)}, " +
             "lane lines ${onOff(st.visionLanesDraw)}, lane fill ${onOff(st.visionLaneFill)}, path area ${onOff(st.visionLaneArea)}, " +
@@ -198,6 +230,7 @@ class Assistant(private val app: VLinkApp) {
                     "accurate_detector" -> repo.setVisionAccurate(bool())
                     "event_clips" -> repo.setEventClips(bool())
                     "satellite_map" -> repo.setMapSatellite(bool())
+                    "wake_word" -> repo.setWakeWord(bool())
                     else -> throw IllegalArgumentException("Unknown setting $setting")
                 }
                 return ok.put("setting", setting).put("value", value)
@@ -245,6 +278,12 @@ class Assistant(private val app: VLinkApp) {
         if (tts != null) return
         tts = TextToSpeech(app) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
+            tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(id: String?) { _speaking.value = true }
+                override fun onDone(id: String?) { _speaking.value = false }
+                @Deprecated("Deprecated in Java") override fun onError(id: String?) { _speaking.value = false }
+                override fun onStop(id: String?, interrupted: Boolean) { _speaking.value = false }
+            })
             pendingSpeech?.let { pendingSpeech = null; speak(it) }
         }
     }

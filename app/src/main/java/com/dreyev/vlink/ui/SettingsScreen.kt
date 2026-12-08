@@ -258,6 +258,14 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
             // ---- Voice assistant ----
             DashCard(Modifier.fillMaxWidth()) {
                 SectionLabel("Voice assistant · what can I ask?")
+                if (app.assistant.wakeAvailable) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("“Hey Drive”", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Say “Hey Drive” instead of tapping the mic. The phone listens for it only while the car is on and the app is open; that audio never leaves the phone.", color = C.textFaint, fontSize = 11.sp)
+                    }
+                    Switch(settings.wakeWord, { v -> scope.launch { app.settingsRepo.setWakeWord(v) } },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
                 Text("Tap the mic next to Settings and speak. Answers are read aloud and shown at the top. Questions go to Google Gemini with the car's current readings.", color = C.textFaint, fontSize = 12.sp)
                 VoiceHelp.forEach { (title, body) ->
                     Column {

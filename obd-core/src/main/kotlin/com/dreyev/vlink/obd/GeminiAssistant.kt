@@ -80,6 +80,7 @@ class GeminiAssistant(
     private suspend fun generate(): JSONObject {
         var lastErr = ""
         var busy = false
+        var dailyLimit = false
         var offline: Exception? = null
         // [model] is the first model known to exist. Models that were busy a moment ago are
         // tried last, so an overloaded newest model doesn't cost a timeout on every question.
@@ -118,12 +119,15 @@ class GeminiAssistant(
                 code == 400 && text.contains("API key", ignoreCase = true) -> throw AssistantException("The Gemini API key was refused. Check it in the build settings.")
                 code == 403 -> throw AssistantException("Gemini refused the key (${errorText(text)}).")
                 // Overloaded or out of quota on this model: try the next one.
+                // The free tier allows a few requests per model per day: skip that model for an hour.
+                code == 429 && text.contains("PerDay") -> { lastErr = errorText(text); dailyLimit = true; busyUntil[name] = clock() + DAY_LIMIT_MS; k++ }
                 code == 429 || code >= 500 -> { lastErr = errorText(text); busy = true; busyUntil[name] = clock() + BUSY_MS; k++ }
                 else -> throw AssistantException("Gemini error $code: ${errorText(text)}")
             }
         }
         if (model >= models.size) model = 0
         if (busy) throw AssistantException("Gemini is busy right now. Try again in a minute.")
+        if (dailyLimit) throw AssistantException("Gemini's free daily limit is used up. It resets at midnight Pacific time; turning on billing for the key removes the limit.")
         offline?.let { throw AssistantException("Couldn't reach Gemini (${it.message ?: it.javaClass.simpleName}).") }
         throw AssistantException("No Gemini model answered: $lastErr")
     }
@@ -145,9 +149,11 @@ class GeminiAssistant(
     companion object {
         const val BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
         /** Newest Flash first; the next is tried if a model is unknown, overloaded or too slow. */
-        val MODELS = listOf("gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite")
+        val MODELS = listOf("gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
         /** How long an overloaded model goes to the back of the line. */
         const val BUSY_MS = 5 * 60_000L
+        /** A model whose free daily quota is used up is skipped this long. */
+        const val DAY_LIMIT_MS = 60 * 60_000L
         const val MAX_STEPS = 5
         const val KEEP_EXCHANGES = 4
 
@@ -165,6 +171,7 @@ class GeminiAssistant(
             "accurate_detector" to "on or off (slower, more accurate vehicle detector)",
             "event_clips" to "on or off (rear camera clip around each maneuver)",
             "satellite_map" to "on or off",
+            "wake_word" to "on or off (listen for \"Hey Drive\" while the car is on)",
         )
 
         private fun str(desc: String, enum: List<String>? = null) = JSONObject().put("type", "string").put("description", desc)

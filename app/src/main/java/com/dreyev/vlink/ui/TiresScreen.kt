@@ -81,9 +81,25 @@ fun TiresScreen(s: VehicleState, u: UnitPrefs, now: Long) {
         }
         // Brake pressure and acceleration underneath, as on the landscape Tires page.
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TpmsNote()
             BrakeCard(s, u, gaugeSize = 96.dp)
             AccelCard(s)
         }
+    }
+}
+
+/** What the TPMS sensor tracker says (moved / replaced / unchanged); null on the car screen. */
+val LocalTpmsNote = androidx.compose.runtime.staticCompositionLocalOf<TpmsNoteData?> { null }
+
+/** [changed]: a sensor moved or was replaced recently, shown highlighted. */
+data class TpmsNoteData(val text: String, val changed: Boolean)
+
+@Composable
+fun TpmsNote(modifier: Modifier = Modifier) {
+    val n = LocalTpmsNote.current ?: return
+    DashCard(modifier.fillMaxWidth(), borderColor = if (n.changed) C.mfr else C.border, radius = 14.dp, padding = 10.dp) {
+        Text(if (n.changed) "TPMS SENSORS CHANGED" else "TPMS SENSORS", color = if (n.changed) C.mfr else C.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp)
+        Text(n.text, color = C.text, fontSize = 15.sp)
     }
 }
 
@@ -119,6 +135,7 @@ fun TireCard(c: Corner, t: TireState?, u: UnitPrefs, now: Long, compact: Boolean
         val kv = if (compact) 15 else 13
         RowKV("Wheel", t?.wheelSpeedKmh?.value?.let { u.fmtSpeed(it, 1) + " " + u.speedUnit } ?: "N/A", t?.wheelSpeedKmh, Source.MFR, kv)
         RowKV("Caliper", u.fmtForce(t?.caliperForceKn?.value), t?.caliperForceKn, Source.EST, kv)
+        t?.sensorId?.let { RowKV("Sensor", com.dreyev.vlink.obd.TpmsSensors.hex(it.value), it, Source.MFR, kv) }
     }
 }
 

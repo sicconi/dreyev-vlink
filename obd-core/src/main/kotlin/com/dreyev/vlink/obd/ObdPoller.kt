@@ -361,6 +361,11 @@ class ObdPoller(
             MfrSignal.TIRE_PRESSURE_FR -> store.updateTire(Corner.FR) { it.copy(pressureKpa = tirePressure(), sensorSilent = v < 1.0) }
             MfrSignal.TIRE_PRESSURE_RL -> store.updateTire(Corner.RL) { it.copy(pressureKpa = tirePressure(), sensorSilent = v < 1.0) }
             MfrSignal.TIRE_PRESSURE_RR -> store.updateTire(Corner.RR) { it.copy(pressureKpa = tirePressure(), sensorSilent = v < 1.0) }
+            MfrSignal.TPMS_ID_FL, MfrSignal.TPMS_ID_FR, MfrSignal.TPMS_ID_RL, MfrSignal.TPMS_ID_RR -> {
+                val c = when (p.signal) { MfrSignal.TPMS_ID_FL -> Corner.FL; MfrSignal.TPMS_ID_FR -> Corner.FR; MfrSignal.TPMS_ID_RL -> Corner.RL; else -> Corner.RR }
+                // 0 and FFFFFFFF mean "no sensor learned" for that slot.
+                if (v > 0 && v < 4294967295.0) store.updateTire(c) { it.copy(sensorId = Reading(v.toLong(), Source.MFR, tag, t)) }
+            }
             MfrSignal.TIRE_TEMP_FL -> store.updateTire(Corner.FL) { it.copy(tempC = tireTemp()) }
             MfrSignal.TIRE_TEMP_FR -> store.updateTire(Corner.FR) { it.copy(tempC = tireTemp()) }
             MfrSignal.TIRE_TEMP_RL -> store.updateTire(Corner.RL) { it.copy(tempC = tireTemp()) }

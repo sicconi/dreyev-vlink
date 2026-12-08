@@ -44,7 +44,7 @@ val LocalAssistantButton = staticCompositionLocalOf<(@Composable () -> Unit)?> {
 
 /** Round mic button: red while listening, amber while Gemini thinks. */
 @Composable
-fun MicButton(state: State, onClick: () -> Unit) {
+fun MicButton(state: State, wake: Boolean = false, onClick: () -> Unit) {
     val (bg, fg) = when (state) {
         is State.Listening -> C.red to Color.White
         is State.Thinking -> C.lowAmber to Color.Black
@@ -62,6 +62,8 @@ fun MicButton(state: State, onClick: () -> Unit) {
             drawArc(fg, 0f, 180f, false, Offset(5.5f * k, 6.5f * k), Size(13f * k, 11f * k), style = st)
             drawLine(fg, Offset(12f * k, 17.5f * k), Offset(12f * k, 21f * k), st.width, StrokeCap.Round)
         }
+        // Green dot: listening for "Hey Drive".
+        if (wake) Box(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 7.dp).size(8.dp).clip(RoundedCornerShape(4.dp)).background(C.green))
     }
 }
 
@@ -85,6 +87,7 @@ val VoiceHelp = listOf(
     "Settings" to "Units (metric or imperial), °C or °F, theme (dark, light, system), keep screen on, satellite map, event clips. Camera page: lanes, lane lines, lane fill, path area, lanes on GPU, accurate detector.",
     "Actions" to "\"Mark this moment\", \"Start / stop the trip log\"",
     "Questions" to "Any value the app reads from the car or phone, even if no card shows it: cell and module temperatures, motor RPM and power, wheel speeds, 12 V battery, seat belts, GPS altitude and heading, efficiency, this drive's maneuvers. It can also say whether a value is normal.",
+    "Hands-free" to "Say \"Hey Drive\" while the car is on and the app is open (switch above).",
     "Tip" to "Ask \"What can you do?\" any time. It answers in the language you speak.",
 )
 

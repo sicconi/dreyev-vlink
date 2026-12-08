@@ -7,9 +7,10 @@ import java.net.URL
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-/** Talks to the real Gemini API; runs only when GEMINI_API_KEY is set (skipped otherwise). */
+/** Talks to the real Gemini API; runs only with GEMINI_LIVE_TEST=1 and GEMINI_API_KEY set. */
 class GeminiLiveTest {
     @Test fun realToolCallAndAnswer() = runBlocking {
+        if (System.getenv("GEMINI_LIVE_TEST") != "1") return@runBlocking // uses the free daily quota: opt in
         val key = System.getenv("GEMINI_API_KEY")?.takeIf { it.isNotBlank() } ?: return@runBlocking
         val tools = ArrayList<String>()
         val a = GeminiAssistant(key, post = { url, body, headers ->

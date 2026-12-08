@@ -51,6 +51,7 @@ class VLinkApp : Application() {
     lateinit var camera: com.dreyev.vlink.data.CameraHub; private set
     lateinit var vision: com.dreyev.vlink.data.LiveDetector; private set
     lateinit var finder: com.dreyev.vlink.diag.SignalFinder; private set
+    lateinit var tpms: com.dreyev.vlink.data.TpmsTracker; private set
     /** Voice assistant (Gemini); created on first use. */
     val assistant by lazy { com.dreyev.vlink.data.Assistant(this) }
     private lateinit var connection: ObdConnection
@@ -83,6 +84,7 @@ class VLinkApp : Application() {
         maneuvers.onEvent = { e -> clips.request(e.startMs, e.startMs, e.endMs, e.type.name.lowercase().replace('_', '-')) }
         efficiency = com.dreyev.vlink.data.EfficiencyMonitor(this, store, scope)
         finder = com.dreyev.vlink.diag.SignalFinder(this)
+        tpms = com.dreyev.vlink.data.TpmsTracker(this, store, scope)
         motion.onCalibrated = { c -> scope.launch { settingsRepo.setMountCalibration(c.encode()) } }
         // The adapter powers up with the car: when Bluetooth comes on or a device connects at the
         // radio level, try the saved adapter right away instead of waiting out the retry timer.

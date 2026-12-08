@@ -117,6 +117,7 @@ fun TiresLandscape(s: VehicleState, u: UnitPrefs, now: Long) {
             }
         }
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TpmsNote()
             BrakeCard(s, u, gaugeSize = 104.dp)
             AccelCard(s, Modifier.weight(1f))
         }

@@ -17,6 +17,8 @@ enum class MfrSignal(val id: String) {
     TIRE_PRESSURE_RL("tirePressureRL"), TIRE_PRESSURE_RR("tirePressureRR"),
     TIRE_TEMP_FL("tireTempFL"), TIRE_TEMP_FR("tireTempFR"),               // °C
     TIRE_TEMP_RL("tireTempRL"), TIRE_TEMP_RR("tireTempRR"),
+    TPMS_ID_FL("tpmsIdFL"), TPMS_ID_FR("tpmsIdFR"),                       // sensor ID (32-bit number)
+    TPMS_ID_RL("tpmsIdRL"), TPMS_ID_RR("tpmsIdRR"),
     TURN_LEFT("turnLeft"), TURN_RIGHT("turnRight"),                       // boolean
     BELT_DRIVER("seatbeltDriver"), BELT_PASSENGER("seatbeltPassenger"),   // boolean, non-zero = buckled
     ACCEL_LONG("accelLong"), ACCEL_LAT("accelLat"),                       // g (or m/s² with unit "m/s2")

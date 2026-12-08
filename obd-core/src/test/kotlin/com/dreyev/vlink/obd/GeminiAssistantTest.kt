@@ -71,6 +71,12 @@ class GeminiAssistantTest {
         assertEquals("model-a", a.modelName)
     }
 
+    @Test fun dailyLimitIsExplained() = runTest {
+        val a = GeminiAssistant("k", post = { _, _, _ -> 429 to """{"error":{"code":429,"details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]}]}}""" },
+            onTool = { _, _ -> JSONObject() }, models = listOf("model-a", "model-b"))
+        assertTrue(assertFailsWith<GeminiAssistant.AssistantException> { a.ask("q", "") }.message!!.contains("daily limit"))
+    }
+
     @Test fun timeoutTriesNextModel() = runTest {
         val a = GeminiAssistant("k", post = { u, _, _ ->
             if (u.contains("model-a")) throw java.net.SocketTimeoutException("Read timed out") else 200 to reply(text("Hi."))

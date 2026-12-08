@@ -125,6 +125,16 @@ class MainActivity : ComponentActivity() {
 
 }
 
+/** Tires page line: the latest sensor change in the last 30 days, else "unchanged since". */
+private fun tpmsNote(i: com.dreyev.vlink.data.TpmsTracker.Info): com.dreyev.vlink.ui.TpmsNoteData? {
+    if (i.ids.size < 4) return null
+    val fmt = java.text.SimpleDateFormat("MMM d", java.util.Locale.US)
+    val last = i.events.lastOrNull()
+    return if (last != null && System.currentTimeMillis() - last.timeMs < 30L * 86_400_000L)
+        com.dreyev.vlink.ui.TpmsNoteData("${fmt.format(java.util.Date(last.timeMs))}: ${last.text}.", true)
+    else com.dreyev.vlink.ui.TpmsNoteData("Same sensors at each wheel since ${fmt.format(java.util.Date(i.sinceMs))}.", false)
+}
+
 /** Puts the assistant's mic in the page headers and its answers over the page. */
 @Composable
 private fun AssistantHost(app: VLinkApp, content: @Composable () -> Unit) {
@@ -138,7 +148,28 @@ private fun AssistantHost(app: VLinkApp, content: @Composable () -> Unit) {
         if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) a.toggle()
         else mic.launch(android.Manifest.permission.RECORD_AUDIO)
     }
-    androidx.compose.runtime.CompositionLocalProvider(com.dreyev.vlink.ui.LocalAssistantButton provides { com.dreyev.vlink.ui.MicButton(state, onMic) }) {
+    // "Hey Drive": only while the app is on screen and the car is on (READY), and the assistant is idle.
+    val speaking by a.speaking.collectAsState()
+    val appSettings by app.settings.collectAsState()
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val started by lifecycle.currentStateFlow.collectAsState()
+    val carOn by androidx.compose.runtime.produceState(false) {
+        while (true) {
+            val e = app.store.state.value.engine
+            value = e != null && e.value == com.dreyev.vlink.obd.EngineState.ON && System.currentTimeMillis() - e.timeMs < 10_000
+            kotlinx.coroutines.delay(2_000)
+        }
+    }
+    val wakeAllowed = carOn && started.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    LaunchedEffect(wakeAllowed, state, speaking, appSettings.wakeWord) { a.updateWake(wakeAllowed) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { a.updateWake(false) } }
+    val wakeOn by a.wakeOn.collectAsState()
+    val tpms by app.tpms.info.collectAsState()
+    val tpmsNote = remember(tpms) { tpmsNote(tpms) }
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.dreyev.vlink.ui.LocalAssistantButton provides { com.dreyev.vlink.ui.MicButton(state, wakeOn, onMic) },
+        com.dreyev.vlink.ui.LocalTpmsNote provides tpmsNote,
+    ) {
         Box(Modifier.fillMaxSize()) {
             content()
             com.dreyev.vlink.ui.AssistantPanel(state, { a.dismiss() }, { q -> a.ask(q) })

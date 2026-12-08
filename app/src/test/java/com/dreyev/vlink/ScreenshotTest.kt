@@ -59,13 +59,13 @@ class ScreenshotTest {
     val paparazzi = Paparazzi(deviceConfig = DeviceConfig.PIXEL_5, maxPercentDifference = 0.1)
 
     private fun portrait(tab: Tab, u: UnitPrefs = UnitPrefs(), theme: ThemeMode = ThemeMode.DARK, ev: Boolean = false,
-                         assistant: com.dreyev.vlink.data.Assistant.State? = null) {
+                         assistant: com.dreyev.vlink.data.Assistant.State? = null, tpms: com.dreyev.vlink.ui.TpmsNoteData? = null) {
         val s = TestStates.simulated().let { if (ev) TestStates.ev(it) else it }
         val now = System.currentTimeMillis()
         paparazzi.snapshot {
             VLinkTheme(theme) {
               androidx.compose.runtime.CompositionLocalProvider(com.dreyev.vlink.ui.LocalAssistantButton provides
-                  if (assistant == null) null else ({ com.dreyev.vlink.ui.MicButton(assistant) {} })) {
+                  if (assistant == null) null else ({ com.dreyev.vlink.ui.MicButton(assistant) {} }), com.dreyev.vlink.ui.LocalTpmsNote provides tpms) {
               Box(Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxSize().background(C.bg)) {
                     val (title, dot) = linkTitle(s)
@@ -96,6 +96,7 @@ class ScreenshotTest {
         "What's the battery temperature?", "The battery averages 77 °F, with the hottest module at 79 °F. That's a comfortable range.", "3.6 Flash · 2.4 s"))
     @Test fun assistantListening() = portrait(Tab.TIRES, theme = ThemeMode.LIGHT, assistant = com.dreyev.vlink.data.Assistant.State.Listening("show me the"))
     @Test fun tiresPortrait() = portrait(Tab.TIRES)
+    @Test fun tiresSensorsSwapped() = portrait(Tab.TIRES, ev = true, tpms = com.dreyev.vlink.ui.TpmsNoteData("Dec 8: FL and RR swapped; new sensor at RL.", true))
     @Test fun vehiclePortrait() = portrait(Tab.VEHICLE)
     @Test fun dynamicsPortrait() = portrait(Tab.DYNAMICS)
     @Test fun dynamicsLandscape() {

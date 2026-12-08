@@ -137,6 +137,7 @@ class SimulatedElm327(
                 "F031" -> "62F031" + hx(32 + 40)
                 "F032" -> "62F032" + hx(30 + 40)
                 "F033" -> "62F033" + hx(31 + 40)
+                "F070" -> "62F070" + "1A2B3C4D" + "1A2B3C5E" + "2C7D9E01" + "2C7D9E12"
                 "F040" -> "62F040" + hx((if (s.turnL) 1 else 0) or (if (s.turnR) 2 else 0))
                 "F041" -> "62F041" + hx(1 or (if (s.beltP) 2 else 0))
                 "F050" -> "62F050" + hx(*u16((s.longG * 1000).roundToInt() and 0xFFFF))
@@ -179,6 +180,10 @@ class SimulatedElm327(
     { "signal": "tireTempFR",      "header": "750", "request": "22F031", "formula": "A-40", "unit": "C", "intervalMs": 10000 },
     { "signal": "tireTempRL",      "header": "750", "request": "22F032", "formula": "A-40", "unit": "C", "intervalMs": 10000 },
     { "signal": "tireTempRR",      "header": "750", "request": "22F033", "formula": "A-40", "unit": "C", "intervalMs": 10000 },
+    { "signal": "tpmsIdFL",        "header": "750", "request": "22F070", "formula": "A*16777216+B*65536+C*256+D", "unit": "", "intervalMs": 60000 },
+    { "signal": "tpmsIdFR",        "header": "750", "request": "22F070", "formula": "E*16777216+F*65536+G*256+H", "unit": "", "intervalMs": 60000 },
+    { "signal": "tpmsIdRL",        "header": "750", "request": "22F070", "formula": "I*16777216+J*65536+K*256+L", "unit": "", "intervalMs": 60000 },
+    { "signal": "tpmsIdRR",        "header": "750", "request": "22F070", "formula": "M*16777216+N*65536+O*256+P", "unit": "", "intervalMs": 60000 },
     { "signal": "turnLeft",        "header": "7E0", "request": "22F040", "formula": "bit(A,0)", "intervalMs": 200 },
     { "signal": "turnRight",       "header": "7E0", "request": "22F040", "formula": "bit(A,1)", "intervalMs": 200 },
     { "signal": "seatbeltDriver",  "header": "7E0", "request": "22F041", "formula": "bit(A,0)", "intervalMs": 2000 },
