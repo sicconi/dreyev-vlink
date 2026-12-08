@@ -33,8 +33,14 @@ class LaneModel(private val context: Context) {
         val ms: Int,
     )
 
-    private var interp: Interpreter? = null
-    private var delegate: GpuDelegate? = null
+    /** One piece of the model with its own interpreter (and GPU delegate when on the GPU). */
+    private class Part(val interp: Interpreter, val delegate: GpuDelegate?) {
+        val ins = (0 until interp.inputTensorCount).map { interp.getInputTensor(it).name() }
+        val outs = (0 until interp.outputTensorCount).map { interp.getOutputTensor(it).name() }
+    }
+    private var parts: List<Part> = emptyList()
+    /** Buffers for the tensors passed between parts and the final outputs, by tensor name. */
+    private val bufs = HashMap<String, ByteBuffer>()
     private var loadedGpu: Boolean? = null
     /** "GPU", "CPU", or "CPU (no GPU)". */
     var processor = "CPU"; private set
@@ -42,9 +48,8 @@ class LaneModel(private val context: Context) {
     var gpuError: String? = null; private set
     private val fitter = LaneMaskFitter()
     private val input = ByteBuffer.allocateDirect(4 * W * H * 3).order(ByteOrder.nativeOrder())
-    private val outA = ByteBuffer.allocateDirect(4 * 2 * W * H).order(ByteOrder.nativeOrder())
-    private val outB = ByteBuffer.allocateDirect(4 * 2 * W * H).order(ByteOrder.nativeOrder())
-    private var laneOut = 1
+    private var laneName = "lanes"
+    private var roadName = "drivable"
     /** Outputs 1×360×640×2 (channel last, the GPU-friendly file) rather than 1×2×360×640. */
     private var channelLast = true
     private val px = IntArray(W * H)
@@ -54,26 +59,50 @@ class LaneModel(private val context: Context) {
     private val roadMask = BooleanArray(W * H)
     private val overlayPx = IntArray(OW * OH)
 
-    private fun load(gpu: Boolean) {
-        close()
-        val fd = context.assets.openFd(MODEL)
-        val model = FileInputStream(fd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength)
-        fun cpu() = Interpreter(model, Interpreter.Options().setNumThreads(4).setUseXNNPACK(true))
-        gpuError = null
-        interp = if (gpu) gpuInterpreter(model) ?: run { processor = "CPU (no GPU)"; cpu() } else { processor = "CPU"; cpu() }
-        val i = interp!!
-        channelLast = i.getOutputTensor(0).shape().last() == 2
-        laneOut = (0 until i.outputTensorCount).firstOrNull { i.getOutputTensor(it).name().contains("lane", ignoreCase = true) } ?: 1
-        loadedGpu = gpu
-        fitter.reset()
-        AppLog.event("lanes: TwinLiteNet on $processor (outputs ${(0 until i.outputTensorCount).joinToString { i.getOutputTensor(it).name() }})")
+    private fun map(name: String): java.nio.MappedByteBuffer {
+        val fd = context.assets.openFd(name)
+        return FileInputStream(fd.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength)
     }
 
     /**
-     * Tries the GPU: the phone's recommended settings first, then OpenCL, then OpenGL (the
-     * compatibility list is conservative, and some drivers fail one backend but not the other).
+     * The model comes in three parts (tools/lane-model/split.py): encoder, attention, decoder.
+     * The GPU can't run the attention block, so on the GPU setting the encoder and decoder run
+     * on the GPU and the attention block on the CPU.
      */
-    private fun gpuInterpreter(model: java.nio.MappedByteBuffer): Interpreter? {
+    private fun load(gpu: Boolean) {
+        close()
+        gpuError = null
+        fun cpu(m: java.nio.MappedByteBuffer) = Part(Interpreter(m, Interpreter.Options().setNumThreads(4).setUseXNNPACK(true)), null)
+        val (ma, mb, mc) = MODELS.map { map(it) }
+        val a: Part; val c: Part
+        if (gpu) {
+            val g = gpuPart(ma, null)
+            if (g != null) {
+                a = g.first
+                c = gpuPart(mc, g.second)?.first ?: run { processor += ", decoder on CPU"; cpu(mc) }
+            } else { processor = "CPU (no GPU)"; a = cpu(ma); c = cpu(mc) }
+        } else { processor = "CPU"; a = cpu(ma); c = cpu(mc) }
+        parts = listOf(a, cpu(mb), c)
+        bufs.clear()
+        for (p in parts) for (k in 0 until p.interp.outputTensorCount) {
+            val t = p.interp.getOutputTensor(k)
+            bufs[t.name()] = ByteBuffer.allocateDirect(t.numBytes()).order(ByteOrder.nativeOrder())
+        }
+        val last = parts.last()
+        laneName = last.outs.firstOrNull { it.contains("lane", ignoreCase = true) } ?: last.outs.last()
+        roadName = last.outs.firstOrNull { it != laneName } ?: last.outs.first()
+        channelLast = last.interp.getOutputTensor(0).shape().last() == 2
+        loadedGpu = gpu
+        fitter.reset()
+        AppLog.event("lanes: TwinLiteNet on $processor (parts ${parts.joinToString { "${it.ins} -> ${it.outs}" }})")
+    }
+
+    /**
+     * A part on the GPU: the phone's recommended settings first, then OpenCL, then OpenGL (the
+     * compatibility list is conservative, and some drivers fail one backend but not the other).
+     * [only] repeats the backend that worked for an earlier part. Returns the part and its backend.
+     */
+    private fun gpuPart(model: java.nio.MappedByteBuffer, only: String?): Pair<Part, String>? {
         val tries = ArrayList<Pair<String, () -> GpuDelegate>>()
         val compat = try { CompatibilityList() } catch (e: Throwable) { gpuError = "GPU library: ${e.message ?: e.javaClass.simpleName}"; AppLog.error("lanes: GPU library", e); return null }
         if (compat.isDelegateSupportedOnThisDevice) tries += "recommended" to { GpuDelegate(compat.bestOptionsForThisDevice) }
@@ -81,15 +110,15 @@ class LaneModel(private val context: Context) {
         tries += "OpenCL" to { base(GpuDelegateFactory.Options.GpuBackend.OPENCL) }
         tries += "OpenGL" to { base(GpuDelegateFactory.Options.GpuBackend.OPENGL) }
         val errs = ArrayList<String>()
-        if (!compat.isDelegateSupportedOnThisDevice) errs += "not on the compatibility list"
+        if (!compat.isDelegateSupportedOnThisDevice && only == null) errs += "not on the compatibility list"
         for ((name, make) in tries) {
+            if (only != null && name != only) continue
             var d: GpuDelegate? = null
             try {
                 d = make()
                 val i = Interpreter(model, Interpreter.Options().addDelegate(d))
-                delegate = d
-                processor = if (name == "recommended") "GPU" else "GPU ($name)"
-                return i
+                if (only == null) processor = if (name == "recommended") "GPU" else "GPU ($name)"
+                return Part(i, d) to name
             } catch (e: Throwable) {
                 d?.close()
                 errs += "$name: ${(e.message ?: e.javaClass.simpleName).lineSequence().first().take(60)}"
@@ -102,7 +131,7 @@ class LaneModel(private val context: Context) {
         why.forEach { AppLog.event("lanes: GPU log: $it") }
         val reason = why.lastOrNull { it.contains("Init", true) || it.contains("not supported", true) || it.contains("unsupported", true) || it.contains("error", true) }
         gpuError = reason?.substringAfter(": ")?.take(220) ?: errs.joinToString("; ")
-        AppLog.event("lanes: GPU not available, using the CPU ($gpuError)")
+        AppLog.event("lanes: GPU not available for a part, using the CPU ($gpuError)")
         return null
     }
 
@@ -117,7 +146,7 @@ class LaneModel(private val context: Context) {
 
     /** Lane lines for an upright camera frame [bmp]. */
     fun run(bmp: Bitmap, gpu: Boolean): Result {
-        if (interp == null || loadedGpu != gpu) load(gpu)
+        if (parts.isEmpty() || loadedGpu != gpu) load(gpu)
         val t0 = SystemClock.uptimeMillis()
         // Centered 16:9 crop of the frame, scaled to the model's 640×360.
         val cropH = minOf(bmp.height, bmp.width * H / W)
@@ -133,11 +162,17 @@ class LaneModel(private val context: Context) {
             inF[j++] = ((c shr 16) and 0xFF) * INV255; inF[j++] = ((c shr 8) and 0xFF) * INV255; inF[j++] = (c and 0xFF) * INV255
         }
         input.rewind(); input.asFloatBuffer().put(inF)
-        input.rewind(); outA.rewind(); outB.rewind()
-        interp!!.runForMultipleInputsOutputs(arrayOf<Any>(input), mapOf(0 to outA, 1 to outB))
+        input.rewind()
+        // Each part reads the image or earlier parts' outputs by tensor name.
+        for (p in parts) {
+            val ins = Array<Any>(p.ins.size) { k -> (bufs[p.ins[k]] ?: input).also { it.rewind() } }
+            val outs = HashMap<Int, Any>()
+            p.outs.forEachIndexed { k, n -> outs[k] = bufs.getValue(n).also { it.rewind() } }
+            p.interp.runForMultipleInputsOutputs(ins, outs)
+        }
         // Two channels per pixel: channel 1 > channel 0 means "yes".
-        val lane = if (laneOut == 0) outA else outB
-        val road = if (laneOut == 0) outB else outA
+        val lane = bufs.getValue(laneName)
+        val road = bufs.getValue(roadName)
         // The interpreter leaves each buffer's position at its end: rewind, or the float view is empty.
         lane.rewind(); road.rewind()
         decide(lane.asFloatBuffer(), laneMask); decide(road.asFloatBuffer(), roadMask)
@@ -165,13 +200,13 @@ class LaneModel(private val context: Context) {
     fun reset() { fitter.reset() }
 
     fun close() {
-        interp?.close(); interp = null
-        delegate?.close(); delegate = null
+        parts.forEach { it.interp.close(); it.delegate?.close() }
+        parts = emptyList()
         loadedGpu = null
     }
 
     companion object {
-        const val MODEL = "twinlite_lanes.tflite"
+        val MODELS = listOf("twinlite_lanes_a.tflite", "twinlite_lanes_b.tflite", "twinlite_lanes_c.tflite")
         const val W = 640
         const val H = 360
         const val OW = 320
