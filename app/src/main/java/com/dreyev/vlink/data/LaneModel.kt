@@ -93,10 +93,24 @@ class LaneModel(private val context: Context) {
                 AppLog.error("lanes: GPU ($name) failed", e)
             }
         }
-        gpuError = errs.joinToString("; ")
+        // The exception only says "Failed to apply delegate"; the driver logs the real reason
+        // (which layer, which limit). An app may read its own log lines.
+        val why = gpuLogLines()
+        why.forEach { AppLog.event("lanes: GPU log: $it") }
+        val reason = why.lastOrNull { it.contains("Init", true) || it.contains("not supported", true) || it.contains("unsupported", true) || it.contains("error", true) }
+        gpuError = reason?.substringAfter(": ")?.take(220) ?: errs.joinToString("; ")
         AppLog.event("lanes: GPU not available, using the CPU ($gpuError)")
         return null
     }
+
+    /** Our own process's recent LiteRT / GPU delegate log lines. */
+    private fun gpuLogLines(): List<String> = try {
+        val p = ProcessBuilder("logcat", "-d", "-v", "brief", "-t", "400", "--pid=${android.os.Process.myPid()}").redirectErrorStream(true).start()
+        val lines = p.inputStream.bufferedReader().use { it.readLines() }
+        p.destroy()
+        lines.filter { l -> listOf("tflite", "TfLite", "GpuDelegate", "gpu", "OpenCL", "OpenGL").any { l.contains(it) } }
+            .map { it.trim() }.distinct().takeLast(12)
+    } catch (e: Exception) { listOf("log not readable: ${e.message}") }
 
     /** Lane lines for an upright camera frame [bmp]. */
     fun run(bmp: Bitmap, gpu: Boolean): Result {
