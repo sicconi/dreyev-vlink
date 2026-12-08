@@ -24,8 +24,27 @@ class LaneMaskFitter {
 
     fun reset() { left = null; right = null; leftAge = 99; rightAge = 99; lastWidthFrac = null; horizon = 0.45f }
 
-    /** [mask]: w×h, row by row, true where the model sees a lane marking. */
-    fun update(mask: BooleanArray, w: Int, h: Int): LaneResult {
+    /** Both lines were seen (not kept or guessed) in the last update. */
+    val bothSeen get() = leftAge == 0 && rightAge == 0
+    /** Horizon row as a share of the mask height (smoothed). */
+    val horizonFrac get() = horizon
+
+    /**
+     * The picture moved [dy] mask rows down the scene (the crop window moved up by that much):
+     * keep the remembered lines and horizon where they are in the scene.
+     */
+    fun shift(dy: Float, h: Int) {
+        fun mv(c: FloatArray?) = c?.let { floatArrayOf(it[0] + it[1] * -dy + it[2] * dy * dy, it[1] - 2 * it[2] * dy, it[2]) }
+        // x(y) with the old rows: y_old = y_new − dy.
+        left = mv(left); right = mv(right)
+        horizon = (horizon + dy / h).coerceIn(0.2f, 0.7f)
+    }
+
+    /**
+     * [mask]: w×h, row by row, true where the model sees a lane marking. [road] (same size,
+     * optional): drivable road; a pair of lines with little road between them is dropped.
+     */
+    fun update(mask: BooleanArray, w: Int, h: Int, road: BooleanArray? = null): LaneResult {
         val yBottom = h * 0.97f
         val cx = w / 2f
         val fitL = follow(mask, w, h, yBottom, start(mask, w, h, left, yBottom, cx, leftSide = true))
@@ -34,6 +53,19 @@ class LaneMaskFitter {
         var r = fitR?.takeIf { x(it.coef, yBottom) > cx }
         // Lines that cross below the top of the fit are nonsense: drop the weaker guess (both).
         if (l != null && r != null && (x(r.coef, r.top) - x(l.coef, r.top) < 0 || x(r.coef, yBottom) - x(l.coef, yBottom) < w * 0.15f)) { l = null; r = null }
+        // Our lane is road: lines with mostly non-road between them (a curb, a wall) are wrong.
+        if (l != null && r != null && road != null && roadShare(road, w, h, l.coef, r.coef, yBottom) < MIN_ROAD) { l = null; r = null }
+        // A lane doesn't change width suddenly: if it did, keep the side that moved least.
+        val wf0 = lastWidthFrac
+        if (l != null && r != null && wf0 != null && bothSeen) {
+            val wf = (x(r.coef, yBottom) - x(l.coef, yBottom)) / w
+            if (abs(wf - wf0) > wf0 * MAX_WIDTH_JUMP) {
+                val pl = left; val pr = right
+                val ml = if (pl != null) abs(x(l.coef, yBottom) - x(pl, yBottom)) else 0f
+                val mr = if (pr != null) abs(x(r.coef, yBottom) - x(pr, yBottom)) else 0f
+                if (ml > mr) l = null else r = null
+            }
+        }
         left = smooth(left, l?.coef, leftAge).also { leftAge = if (l != null) 0 else leftAge + 1 }
         right = smooth(right, r?.coef, rightAge).also { rightAge = if (r != null) 0 else rightAge + 1 }
         if (leftAge > KEEP) left = null
@@ -70,6 +102,20 @@ class LaneMaskFitter {
     }
 
     private class Fit(val coef: FloatArray, val top: Float)
+
+    /** Share of road pixels between the two lines, on a few rows near the bottom. */
+    private fun roadShare(road: BooleanArray, w: Int, h: Int, l: FloatArray, r: FloatArray, yBottom: Float): Float {
+        var n = 0; var yes = 0
+        for (f in floatArrayOf(0.0f, 0.06f, 0.12f, 0.18f)) {
+            val y = (yBottom - f * h).toInt().coerceIn(0, h - 1)
+            val a = x(l, y.toFloat()).toInt().coerceIn(0, w - 1); val b = x(r, y.toFloat()).toInt().coerceIn(0, w - 1)
+            // The middle 80 %: the markings themselves aren't road.
+            val m = (b - a) / 10
+            var xx = a + m
+            while (xx <= b - m) { n++; if (road[y * w + xx]) yes++; xx += 4 }
+        }
+        return if (n == 0) 1f else yes.toFloat() / n
+    }
 
     private fun x(c: FloatArray, y: Float) = c[0] + c[1] * y + c[2] * y * y
 
@@ -183,5 +229,9 @@ class LaneMaskFitter {
         /** Lane updates (about 6 a second) a line is kept without being seen. */
         const val KEEP = 4
         const val ALPHA = 0.5f
+        /** Least share of road between our two lines. */
+        const val MIN_ROAD = 0.4f
+        /** Largest width change (share of the last width) between two updates with both lines seen. */
+        const val MAX_WIDTH_JUMP = 0.4f
     }
 }

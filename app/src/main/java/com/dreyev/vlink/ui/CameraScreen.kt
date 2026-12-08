@@ -58,8 +58,10 @@ private val TtcRed = Color(0xFFFF4D4D)
 private val TtcAmber = Color(0xFFFFB020)
 private val TtcGreen = Color(0xFF3DDC84)
 private val SignBlue = Color(0xFF7FD3FF)
-/** The area where objects count as "in our path" (TTC colors, Ahead): a light green tint. */
-private val PathFill = Color(0x383DDC84)
+/** The area where objects count as "in our path" (TTC colors, Ahead): a light amber tint. */
+private val PathFill = Color(0x30FFB020)
+/** Our lane between its two lines: a light green. */
+private val LaneFill = Color(0x243DDC84)
 private val LaneLineColor = Color(0xFF7CFFB2)
 
 /** Box color: traffic lights and stop signs blue; anything else by its time to collision. */
@@ -133,7 +135,8 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
         val scope = androidx.compose.runtime.rememberCoroutineScope()
         CameraView(frame, error, modifier, settings.units.temp == com.dreyev.vlink.obd.TempUnit.F,
             gpuNote = gpuCrashed?.let { "The GPU crashed the app last time, so the camera is back on CPU." },
-            gpuOn = settings.visionGpu && gpuCrashed == null, lanesOn = settings.visionLanes, lanesDraw = settings.visionLanesDraw, laneArea = settings.visionLaneArea,
+            gpuOn = settings.visionGpu && gpuCrashed == null, lanesOn = settings.visionLanes, lanesDraw = settings.visionLanesDraw, laneArea = settings.visionLaneArea, laneFill = settings.visionLaneFill,
+            onLaneFill = { v -> scope.launch { app.settingsRepo.setVisionLaneFill(v) } },
             onLanes = { on, lines, area -> scope.launch { app.settingsRepo.setVisionLanes(on); app.settingsRepo.setVisionLanesDraw(lines); app.settingsRepo.setVisionLaneArea(area) } },
             onGpu = { v -> if (v) app.vision.retryGpu(); scope.launch { app.settingsRepo.setVisionGpu(v) } }) { v ->
             scope.launch { app.settingsRepo.setVisionAccurate(v) }
@@ -148,7 +151,7 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
 
 /** The camera frame with a box, type, distance and time to collision on each vehicle. */
 @Composable
-fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, gpuNote: String? = null, gpuOn: Boolean = false, lanesOn: Boolean = true, lanesDraw: Boolean = true, laneArea: Boolean = true,
+fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, gpuNote: String? = null, gpuOn: Boolean = false, lanesOn: Boolean = true, lanesDraw: Boolean = true, laneArea: Boolean = true, laneFill: Boolean = true, onLaneFill: ((Boolean) -> Unit)? = null,
     onLanes: ((on: Boolean, lines: Boolean, area: Boolean) -> Unit)? = null,
     onGpu: ((Boolean) -> Unit)? = null, onAccurate: ((Boolean) -> Unit)? = null) {
     val tm = rememberTextMeasurer()
@@ -173,6 +176,17 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                 frame.lanes?.let { ln ->
                     val p = { x: Float, y: Float -> Offset(ox + x * k, oy + y * k) }
                     val l = ln.left; val rt = ln.right
+                    // Our lane, line to line.
+                    if (laneFill && l != null && rt != null) {
+                        val y0 = ln.yTop
+                        val ya = (0..16).map { y0 + (ln.yBottom - y0) * it / 16f }
+                        val path = androidx.compose.ui.graphics.Path().apply {
+                            ya.forEachIndexed { i, y -> p(ln.xAt(l, y), y).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
+                            ya.reversed().forEach { y -> p(ln.xAt(rt, y), y).let { lineTo(it.x, it.y) } }
+                            close()
+                        }
+                        drawPath(path, LaneFill)
+                    }
                     // The "in our path" area: exactly what [LaneResult.inLane] tests (the lane plus
                     // a 10 % margin each side, below the horizon).
                     if (laneArea && l != null && rt != null) {
@@ -282,8 +296,11 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                     if (onLanes != null) {
                         Segmented(listOf(false to "Lanes off", true to "Lanes on"), lanesOn) { onLanes(it, lanesDraw, laneArea) }
                         // What to draw (the lanes are used either way): the lines, the "in our path" area.
-                        if (lanesOn) Toggles(listOf("Lines" to lanesDraw, "Path area" to laneArea)) { i, v ->
-                            if (i == 0) onLanes(true, v, laneArea) else onLanes(true, lanesDraw, v)
+                        if (lanesOn) {
+                            Toggles(listOf("Lines" to lanesDraw, "Lane" to laneFill)) { i, v ->
+                                if (i == 0) onLanes(true, v, laneArea) else onLaneFill?.invoke(v)
+                            }
+                            Toggles(listOf("Path area" to laneArea)) { _, v -> onLanes(true, lanesDraw, v) }
                         }
                     }
                     gpuNote?.let {

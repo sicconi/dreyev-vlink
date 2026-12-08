@@ -45,6 +45,8 @@ data class AppSettings(
     val visionLanesDraw: Boolean = true,
     /** Tint the "in our path" area between the lane lines. */
     val visionLaneArea: Boolean = true,
+    /** Light green fill between our lane's lines. */
+    val visionLaneFill: Boolean = true,
 )
 
 /** Persisted settings (DataStore). First launch = Imperial + °F. */
@@ -68,6 +70,7 @@ class SettingsRepository(private val context: Context) {
         val visionLanes = booleanPreferencesKey("vision_lanes")
         val visionLanesDraw = booleanPreferencesKey("vision_lanes_draw")
         val visionLaneArea = booleanPreferencesKey("vision_lane_area")
+        val visionLaneFill = booleanPreferencesKey("vision_lane_fill")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p -> p.toSettings() }
@@ -94,6 +97,7 @@ class SettingsRepository(private val context: Context) {
             visionLanes = this[K.visionLanes] ?: true,
             visionLanesDraw = this[K.visionLanesDraw] ?: true,
             visionLaneArea = this[K.visionLaneArea] ?: true,
+            visionLaneFill = this[K.visionLaneFill] ?: true,
         )
     }
 
@@ -117,6 +121,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setVisionLanes(v: Boolean) = context.dataStore.edit { it[K.visionLanes] = v }
     suspend fun setVisionLanesDraw(v: Boolean) = context.dataStore.edit { it[K.visionLanesDraw] = v }
     suspend fun setVisionLaneArea(v: Boolean) = context.dataStore.edit { it[K.visionLaneArea] = v }
+    suspend fun setVisionLaneFill(v: Boolean) = context.dataStore.edit { it[K.visionLaneFill] = v }
     suspend fun setKeepScreenOn(v: Boolean) = context.dataStore.edit { it[K.screenOn] = v }
     suspend fun setMountCalibration(v: String?) = context.dataStore.edit {
         if (v == null) it.remove(K.mount) else it[K.mount] = v

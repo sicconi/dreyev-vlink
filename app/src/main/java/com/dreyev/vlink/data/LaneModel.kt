@@ -58,6 +58,13 @@ class LaneModel(private val context: Context) {
     private val laneMask = BooleanArray(W * H)
     private val roadMask = BooleanArray(W * H)
     private val overlayPx = IntArray(OW * OH)
+    /**
+     * Top row of the model's 16:9 window in the (taller) camera frame. It follows the horizon,
+     * so the road sits where the model expects it even when the camera aims a bit high or low.
+     */
+    private var cropTop: Float? = null
+    private var cropFrame = 0 to 0
+    private var unseen = 0
 
     private fun map(name: String): java.nio.MappedByteBuffer {
         val fd = context.assets.openFd(name)
@@ -150,7 +157,9 @@ class LaneModel(private val context: Context) {
         val t0 = SystemClock.uptimeMillis()
         // Centered 16:9 crop of the frame, scaled to the model's 640×360.
         val cropH = minOf(bmp.height, bmp.width * H / W)
-        val top = (bmp.height - cropH) / 2
+        val maxTop = (bmp.height - cropH).toFloat()
+        if (cropTop == null || cropFrame != bmp.width to bmp.height) { cropTop = maxTop / 2; cropFrame = bmp.width to bmp.height }
+        val top = cropTop!!.toInt().coerceIn(0, maxTop.toInt())
         val crop = Bitmap.createBitmap(bmp, 0, top, bmp.width, cropH)
         val scaled = Bitmap.createScaledBitmap(crop, W, H, true)
         scaled.getPixels(px, 0, W, 0, 0, W, H)
@@ -177,7 +186,8 @@ class LaneModel(private val context: Context) {
         lane.rewind(); road.rewind()
         decide(lane.asFloatBuffer(), laneMask); decide(road.asFloatBuffer(), roadMask)
         val k = bmp.width / W.toFloat()
-        val lanes = fitter.update(laneMask, W, H).mapped(k, top.toFloat())
+        val lanes = fitter.update(laneMask, W, H, roadMask).mapped(k, top.toFloat())
+        follow(top.toFloat(), maxTop, cropH, bmp.height)
         for (y in 0 until OH) for (x in 0 until OW) {
             val i = (y * 2) * W + x * 2
             overlayPx[y * OW + x] = when {
@@ -190,6 +200,43 @@ class LaneModel(private val context: Context) {
         return Result(lanes, overlay, RectF(0f, top.toFloat(), bmp.width.toFloat(), (top + cropH).toFloat()), (SystemClock.uptimeMillis() - t0).toInt())
     }
 
+    /**
+     * Moves the window so the horizon sits at [HORIZON] of its height, a little each run. The
+     * horizon comes from where the lane lines meet when both are seen, else from the far edge of
+     * the drivable road (which the model finds even when it can't find the lines); with neither
+     * for a while the window drifts back to the middle.
+     */
+    private fun follow(top: Float, maxTop: Float, cropH: Int, frameH: Int) {
+        if (maxTop <= 0f) return
+        val roadHz = roadHorizon()
+        val step = when {
+            fitter.bothSeen -> { unseen = 0; (fitter.horizonFrac - HORIZON) * cropH * 0.3f }
+            roadHz != null -> { unseen = 0; (roadHz - HORIZON) * cropH * 0.15f }
+            ++unseen > 15 -> (maxTop / 2 - top) * 0.1f
+            else -> 0f
+        }
+        val cap = frameH * 0.02f
+        val newTop = (top + step.coerceIn(-cap, cap)).coerceIn(0f, maxTop)
+        val moved = newTop - top
+        if (kotlin.math.abs(moved) < 1f) return
+        cropTop = newTop
+        // The window moved down by [moved] frame rows: the scene moves up in the model's picture.
+        fitter.shift(-moved * H / cropH, H)
+    }
+
+    /** The first row (share of height) from the top where the road fills part of the middle. */
+    private fun roadHorizon(): Float? {
+        val x0 = W / 4; val x1 = W * 3 / 4
+        var run = 0
+        for (y in (H * 0.15f).toInt() until (H * 0.85f).toInt()) {
+            var n = 0
+            for (x in x0 until x1 step 4) if (roadMask[y * W + x]) n++
+            // Three rows in a row with road on 8 %+ of the middle: the road's far edge.
+            if (n >= (x1 - x0) / 4 * 0.08f) { if (++run == 3) return (y - 2) / H.toFloat() } else run = 0
+        }
+        return null
+    }
+
     private fun decide(f: java.nio.FloatBuffer, out: BooleanArray) {
         val n = W * H
         f.get(outF)
@@ -197,7 +244,7 @@ class LaneModel(private val context: Context) {
         else for (i in 0 until n) out[i] = outF[n + i] > outF[i]
     }
 
-    fun reset() { fitter.reset() }
+    fun reset() { fitter.reset(); cropTop = null; unseen = 0 }
 
     fun close() {
         parts.forEach { it.interp.close(); it.delegate?.close() }
@@ -211,6 +258,8 @@ class LaneModel(private val context: Context) {
         const val H = 360
         const val OW = 320
         const val OH = 180
+        /** Where the model expects the horizon: share of its picture height from the top (dashcam-like). */
+        const val HORIZON = 0.45f
         private const val INV255 = 1f / 255f
     }
 }

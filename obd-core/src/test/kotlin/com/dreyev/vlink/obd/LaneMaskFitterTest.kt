@@ -79,4 +79,36 @@ class LaneMaskFitterTest {
         val l = r.left!!; val ml = m.left!!
         assertEquals(r.xAt(l, 300f) * 0.75f, m.xAt(ml, 300f * 0.75f + 185f), 0.5f)
     }
+
+    @Test fun noRoadBetweenTheLinesIsNoLane() {
+        val f = LaneMaskFitter()
+        val m = mask(listOf(160f, 480f))
+        val noRoad = BooleanArray(w * h)
+        var r: LaneResult? = null
+        repeat(4) { r = f.update(m, w, h, noRoad) }
+        assertNull(r!!.left); assertNull(r!!.right)
+        val road = BooleanArray(w * h) { true }
+        repeat(2) { r = f.update(m, w, h, road) }
+        assertNotNull(r!!.left); assertNotNull(r!!.right)
+    }
+
+    @Test fun suddenWidthJumpKeepsTheSteadySide() {
+        val f = LaneMaskFitter()
+        run(mask(listOf(160f, 480f)), f)
+        // The right line jumps far out (a curb or the next lane's line).
+        val r = f.update(mask(listOf(160f, 630f)), w, h)
+        assertTrue(abs(r.left!!.xBottom - 165f) < 20f, "left ${r.left!!.xBottom}")
+        assertTrue(r.right!!.xBottom < 540f, "right ${r.right!!.xBottom}")
+    }
+
+    @Test fun shiftKeepsTheLinesInTheScene() {
+        val f = LaneMaskFitter()
+        val before = run(mask(listOf(160f, 480f)), f)
+        val y = 300f
+        val xl = before.xAt(before.left!!, y)
+        f.shift(20f, h)
+        // The same scene point is now 20 rows lower: the remembered line must say the same x there.
+        val after = f.update(BooleanArray(w * h), w, h)
+        assertEquals(xl, after.xAt(after.left!!, y + 20f), 1f)
+    }
 }
