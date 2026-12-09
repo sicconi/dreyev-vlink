@@ -94,6 +94,8 @@ class ScreenshotTest {
     @Test fun drivePortrait() = portrait(Tab.DRIVE)
     @Test fun assistantAnswer() = portrait(Tab.VEHICLE, ev = true, assistant = com.dreyev.vlink.data.Assistant.State.Answer(
         "What's the battery temperature?", "The battery averages 77 °F, with the hottest module at 79 °F. That's a comfortable range.", "3.6 Flash · 2.4 s"))
+    @Test fun assistantLocal() = portrait(Tab.DYNAMICS, assistant = com.dreyev.vlink.data.Assistant.State.Answer("Mark this moment", "Marked.", "On phone · 0.1 s", local = true))
+    @Test fun assistantThinking() = portrait(Tab.DRIVE, assistant = com.dreyev.vlink.data.Assistant.State.Thinking("What's the hottest battery module?"))
     @Test fun assistantListening() = portrait(Tab.TIRES, theme = ThemeMode.LIGHT, assistant = com.dreyev.vlink.data.Assistant.State.Listening("show me the"))
     @Test fun tiresPortrait() = portrait(Tab.TIRES)
     @Test fun tiresSensorsSwapped() = portrait(Tab.TIRES, ev = true, tpms = com.dreyev.vlink.ui.TpmsNoteData("Dec 8: FL and RR swapped; new sensor at RL.", true))

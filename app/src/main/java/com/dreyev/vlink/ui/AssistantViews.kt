@@ -1,5 +1,6 @@
 package com.dreyev.vlink.ui
 
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,12 +43,47 @@ import kotlinx.coroutines.delay
 /** The mic button drawn in page headers next to Settings; null where there is no assistant (car screen). */
 val LocalAssistantButton = staticCompositionLocalOf<(@Composable () -> Unit)?> { null }
 
-/** Round mic button: red while listening, amber while Gemini thinks. */
+/** Gemini-style colors (blue to violet) for "Gemini is working on it". */
+private val GeminiBrush = listOf(Color(0xFF4F8DF7), Color(0xFF8E6FE8), Color(0xFFD96C9A))
+
+/** Four-point sparkle in Gemini-style colors: the request is handled by Gemini (in the cloud). */
+@Composable
+fun GeminiSparkle(size: androidx.compose.ui.unit.Dp, pulse: Boolean = false) {
+    val scale = if (pulse) {
+        val tr = androidx.compose.animation.core.rememberInfiniteTransition(label = "sparkle")
+        tr.animateFloat(0.78f, 1f, androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(650), androidx.compose.animation.core.RepeatMode.Reverse), label = "s").value
+    } else 1f
+    Canvas(Modifier.size(size).semantics { contentDescription = "Gemini" }) {
+        val c = center; val r = this.size.minDimension / 2f * scale; val w = r * 0.22f
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(c.x, c.y - r)
+            quadraticTo(c.x + w, c.y - w, c.x + r, c.y)
+            quadraticTo(c.x + w, c.y + w, c.x, c.y + r)
+            quadraticTo(c.x - w, c.y + w, c.x - r, c.y)
+            quadraticTo(c.x - w, c.y - w, c.x, c.y - r)
+            close()
+        }
+        drawPath(path, androidx.compose.ui.graphics.Brush.linearGradient(GeminiBrush, Offset(c.x - r, c.y + r), Offset(c.x + r, c.y - r)))
+    }
+}
+
+/** Small green phone: the command was done on the phone, no Gemini. */
+@Composable
+fun PhoneBadge(size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size).semantics { contentDescription = "On phone" }) {
+        val k = this.size.width / 24f
+        drawRoundRect(C.green, Offset(6.5f * k, 2f * k), Size(11f * k, 20f * k), CornerRadius(2.5f * k))
+        drawRoundRect(Color.Black.copy(alpha = 0.55f), Offset(8f * k, 4.5f * k), Size(8f * k, 13f * k), CornerRadius(1f * k))
+        drawCircle(Color.Black.copy(alpha = 0.55f), 1f * k, Offset(12f * k, 19.6f * k))
+    }
+}
+
+/** Round mic button: red while listening, a pulsing Gemini sparkle while Gemini works. */
 @Composable
 fun MicButton(state: State, wake: Boolean = false, onClick: () -> Unit) {
     val (bg, fg) = when (state) {
         is State.Listening -> C.red to Color.White
-        is State.Thinking -> C.lowAmber to Color.Black
         else -> C.card to C.textDim
     }
     Box(
@@ -55,7 +91,7 @@ fun MicButton(state: State, wake: Boolean = false, onClick: () -> Unit) {
             .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = "Ask the assistant" },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.size(20.dp)) {
+        if (state is State.Thinking) GeminiSparkle(24.dp, pulse = true) else Canvas(Modifier.size(20.dp)) {
             val k = size.width / 24f
             val st = Stroke(1.8f * k, cap = StrokeCap.Round)
             drawRoundRect(fg, Offset(9f * k, 3f * k), Size(6f * k, 11f * k), CornerRadius(3f * k), style = st)
@@ -88,6 +124,7 @@ val VoiceHelp = listOf(
     "Actions" to "\"Mark this moment\", \"Start / stop the trip log\"",
     "Questions" to "Any value the app reads from the car or phone, even if no card shows it: cell and module temperatures, motor RPM and power, wheel speeds, 12 V battery, seat belts, GPS altitude and heading, efficiency, this drive's maneuvers. It can also say whether a value is normal.",
     "Hands-free" to "Say \"Hey Drive\" while the car is on and the app is open, or ask in one go: \"Hey Drive, show the tires\" (switch above).",
+    "Fast commands" to "Page switches, on/off settings, units, theme, trip log and \"Mark this moment\" are done right on the phone (green phone icon), in a fraction of a second. Questions go to Gemini (colored sparkle) and take a few seconds.",
     "Tip" to "Ask \"What can you do?\" any time. It answers in the language you speak.",
 )
 
@@ -110,12 +147,19 @@ fun AssistantPanel(state: State, onDismiss: () -> Unit, onRetry: (String) -> Uni
         ) {
             val (label, labelColor) = when (state) {
                 is State.Listening -> "Listening…" to C.red
-                is State.Thinking -> "Thinking…" to C.lowAmber
-                is State.Answer -> "Assistant" to C.greenText
+                is State.Thinking -> "Asking Gemini…" to Color(0xFF8E9CF5)
+                is State.Answer -> (if (state.local) "Done" else "Gemini") to (if (state.local) C.greenText else Color(0xFF8E9CF5))
                 is State.Error -> "Assistant" to C.redSoft
                 State.Idle -> "" to C.text
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // Where the request is handled: green phone = on the phone, instantly; sparkle = Gemini, takes a few seconds.
+                when {
+                    state is State.Thinking -> GeminiSparkle(18.dp, pulse = true)
+                    state is State.Answer && state.local -> PhoneBadge(18.dp)
+                    state is State.Answer -> GeminiSparkle(18.dp)
+                    else -> null
+                }?.let { androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp)) }
                 Text(label, color = labelColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 // Which Gemini model answered and how long it took, so a slow answer has an explanation.
                 if (state is State.Answer && state.via.isNotEmpty()) Text("  ·  ${state.via}", color = C.textFaint, fontSize = 13.sp, maxLines = 1)

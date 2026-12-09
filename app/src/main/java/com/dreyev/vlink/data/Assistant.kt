@@ -9,6 +9,7 @@ import android.speech.tts.TextToSpeech
 import com.dreyev.vlink.BuildConfig
 import com.dreyev.vlink.VLinkApp
 import com.dreyev.vlink.obd.GeminiAssistant
+import com.dreyev.vlink.obd.LocalCommands
 import com.dreyev.vlink.obd.TempUnit
 import com.dreyev.vlink.obd.UnitSystem
 import com.dreyev.vlink.obd.VehicleSnapshot
@@ -39,7 +40,8 @@ class Assistant(private val app: VLinkApp) {
         data object Idle : State
         data class Listening(val heard: String = "") : State
         data class Thinking(val question: String) : State
-        data class Answer(val question: String, val answer: String, val via: String = "") : State
+        /** [local]: handled on the phone (no Gemini). */
+        data class Answer(val question: String, val answer: String, val via: String = "", val local: Boolean = false) : State
         data class Error(val message: String, val question: String? = null) : State
     }
 
@@ -132,7 +134,11 @@ class Assistant(private val app: VLinkApp) {
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) { _state.value = State.Listening() }
             override fun onPartialResults(partial: Bundle?) {
-                best(partial)?.let { if (_state.value is State.Listening) _state.value = State.Listening(it) }
+                val heard = best(partial) ?: return
+                if (_state.value !is State.Listening) return
+                // "Mark this moment" is time-sensitive: act on the partial text, don't wait for the end of speech.
+                if (LocalCommands.isMark(heard)) { recognizer?.cancel(); ask(heard); return }
+                _state.value = State.Listening(heard)
             }
             override fun onResults(results: Bundle?) {
                 val q = best(results)
@@ -165,6 +171,7 @@ class Assistant(private val app: VLinkApp) {
     /** Ask a typed or heard question. */
     fun ask(question: String) {
         job?.cancel()
+        LocalCommands.parse(question)?.let { runLocal(question, it); return }
         _state.value = State.Thinking(question)
         job = app.scope.launch {
             val t0 = System.currentTimeMillis()
@@ -180,6 +187,26 @@ class Assistant(private val app: VLinkApp) {
                 AppLog.event("assistant error: ${e.message}")
                 val msg = if (e is GeminiAssistant.AssistantException) e.message!! else "Couldn't reach Gemini (${e.message ?: e.javaClass.simpleName})."
                 _state.value = State.Error(msg, question)
+            }
+        }
+    }
+
+    /** A simple command, done on the phone right away (no network). */
+    private fun runLocal(question: String, c: LocalCommands.Command) {
+        val t0 = System.currentTimeMillis()
+        if (c.tool == "mark_moment") app.maneuvers.mark()   // first, before anything else
+        job = app.scope.launch(Dispatchers.Main.immediate) {
+            try {
+                if (c.tool != "mark_moment") runTool(c.tool, JSONObject(c.args as Map<*, *>))
+                val ms = System.currentTimeMillis() - t0
+                AppLog.event("assistant (on phone, $ms ms): \"$question\" -> ${c.tool} ${c.args}")
+                _state.value = State.Answer(question, c.reply, "On phone · ${"%.1f".format(Locale.US, ms / 1000.0)} s", local = true)
+                speak(c.reply)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.event("assistant local error: ${e.message}")
+                _state.value = State.Error(e.message ?: "Couldn't do that.", question)
             }
         }
     }
