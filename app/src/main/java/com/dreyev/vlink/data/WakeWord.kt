@@ -2,33 +2,54 @@ package com.dreyev.vlink.data
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import org.tensorflow.lite.Interpreter
 import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.channels.FileChannel
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /**
- * On-device "Hey Drive" detector (openWakeWord pipeline): every 80 ms the last 110 ms of microphone
- * audio becomes 8 mel frames, the last 76 frames become one 96-value speech embedding (Google's
- * speech_embedding model), and the last 16 embeddings (1.3 s) go to the small "Hey Drive"
- * classifier. Audio never leaves the phone. [onWake] runs on the main thread after the microphone
- * has been released, so speech recognition can take it.
+ * Quiet on-device "Hey Drive" (openWakeWord pipeline + a classifier trained on the driver's own
+ * recordings): every 80 ms the last 110 ms of microphone audio becomes 8 mel frames, the last 76
+ * frames one 96-value speech embedding, and the last 16 embeddings (1.3 s) go to the classifier.
+ *
+ * On Android 13+ a hit is only a candidate: the last [BACK_MS] of audio plus a few live seconds are
+ * fed (through a pipe, the microphone stays ours, so no start tone) to the phone's on-device speech
+ * recognizer, and only "Hey Drive" in its text wakes the assistant. Whatever follows in the same
+ * breath ("Hey Drive, show the tires") comes along as [onWake]'s argument. Without that recognizer the
+ * classifier decides alone, with a stricter threshold. Audio never leaves the phone.
  */
-class WakeWord(private val context: Context, private val onWake: () -> Unit) {
+class WakeWord(private val context: Context, private val onWake: (rest: String) -> Unit) {
     @Volatile private var running = false
     private var thread: Thread? = null
     private val main = Handler(Looper.getMainLooper())
-    /** Last detector score (0..1), for the log. */
     @Volatile var lastScore = 0f; private set
     @Volatile var error: String? = null; private set
 
     private val mel by lazy { Interpreter(map("wakeword/melspectrogram.tflite"), Interpreter.Options().setNumThreads(1)).apply { resizeInput(0, intArrayOf(1, RAW)); allocateTensors() } }
     private val emb by lazy { Interpreter(map("wakeword/embedding_model.tflite"), Interpreter.Options().setNumThreads(1)) }
     private val cls by lazy { Interpreter(map("wakeword/hey_drive.tflite"), Interpreter.Options().setNumThreads(1)) }
+
+    /** Candidate check through the recognizer (Android 13+ with on-device recognition). */
+    private var verifyOk = Build.VERSION.SDK_INT >= 33 && SpeechWake.available(context)
+    private var verifyFailures = 0
+    /** Audio for the candidate being checked (null = none). Filled by the detector thread. */
+    @Volatile private var feed: LinkedBlockingQueue<ShortArray>? = null
+    private var checker: SpeechRecognizer? = null
 
     val isRunning get() = running
 
@@ -42,6 +63,7 @@ class WakeWord(private val context: Context, private val onWake: () -> Unit) {
         running = false
         thread?.let { if (it !== Thread.currentThread()) it.join(400) }
         thread = null
+        main.post { endCheck() }
     }
 
     @SuppressLint("MissingPermission") // checked by the caller (Assistant)
@@ -54,7 +76,6 @@ class WakeWord(private val context: Context, private val onWake: () -> Unit) {
             if (r.state != AudioRecord.STATE_INITIALIZED) throw IllegalStateException("microphone busy")
             r.startRecording()
             error = null
-            val chunk = ShortArray(CHUNK)
             val raw = Array(1) { FloatArray(RAW) }
             val melOut = Array(1) { Array(1) { Array(8) { FloatArray(32) } } }
             val frames = ArrayDeque<FloatArray>()
@@ -63,8 +84,12 @@ class WakeWord(private val context: Context, private val onWake: () -> Unit) {
             val feats = ArrayDeque<FloatArray>()
             val clsIn = Array(1) { Array(16) { FloatArray(96) } }
             val clsOut = Array(1) { FloatArray(1) }
+            val back = ArrayDeque<ShortArray>()   // the last BACK_MS of audio, for the recognizer
             var hits = 0
+            var quietUntil = 0L
+            var wasChecking = false
             while (running) {
+                val chunk = ShortArray(CHUNK)
                 var got = 0
                 while (got < CHUNK && running) {
                     val n = r.read(chunk, got, CHUNK - got)
@@ -72,13 +97,18 @@ class WakeWord(private val context: Context, private val onWake: () -> Unit) {
                     got += n
                 }
                 if (!running) break
-                // Keep the last 480 samples (3 hops of overlap) in front of the new 1280.
+                back.addLast(chunk); if (back.size > BACK_MS / 80) back.removeFirst()
+                val f = feed
+                if (f != null) { f.offer(chunk); wasChecking = true; continue }   // a candidate is being checked: just pass audio on
+                if (wasChecking) {   // start fresh after a rejected candidate
+                    wasChecking = false; frames.clear(); feats.clear(); quietUntil = System.currentTimeMillis() + 500
+                }
                 System.arraycopy(raw[0], CHUNK, raw[0], 0, RAW - CHUNK)
                 for (i in 0 until CHUNK) raw[0][RAW - CHUNK + i] = chunk[i].toFloat()
                 mel.run(raw, melOut)
-                for (f in melOut[0][0]) { frames.addLast(FloatArray(32) { f[it] / 10f + 2f }); if (frames.size > 76) frames.removeFirst() }
+                for (m in melOut[0][0]) { frames.addLast(FloatArray(32) { m[it] / 10f + 2f }); if (frames.size > 76) frames.removeFirst() }
                 if (frames.size < 76) continue
-                frames.forEachIndexed { t, f -> for (k in 0 until 32) embIn[0][t][k][0] = f[k] }
+                frames.forEachIndexed { t, m -> for (k in 0 until 32) embIn[0][t][k][0] = m[k] }
                 emb.run(embIn, embOut)
                 feats.addLast(embOut[0][0][0].copyOf()); if (feats.size > 16) feats.removeFirst()
                 if (feats.size < 16) continue
@@ -86,12 +116,21 @@ class WakeWord(private val context: Context, private val onWake: () -> Unit) {
                 cls.run(clsIn, clsOut)
                 val score = clsOut[0][0]
                 lastScore = score
-                hits = if (score >= THRESHOLD) hits + 1 else 0
-                if (hits >= PATIENCE) {
+                val verify = verifyOk
+                hits = if (score >= (if (verify) CANDIDATE else THRESHOLD)) hits + 1 else 0
+                if (hits < PATIENCE || System.currentTimeMillis() < quietUntil) continue
+                hits = 0
+                if (verify) {
+                    val q = LinkedBlockingQueue<ShortArray>()
+                    back.forEach { q.offer(it) }
+                    feed = q
+                    quietUntil = System.currentTimeMillis() + 1_500
+                    main.post { check(q, score) }
+                } else {
                     AppLog.event("wake word heard (score %.2f)".format(score))
                     running = false
                     r.stop(); r.release(); rec = null
-                    main.post(onWake)
+                    main.post { onWake("") }
                 }
             }
         } catch (e: Throwable) {
@@ -101,7 +140,97 @@ class WakeWord(private val context: Context, private val onWake: () -> Unit) {
         } finally {
             try { rec?.stop() } catch (_: Exception) {}
             rec?.release()
+            feed?.offer(END)
         }
+    }
+
+    // ---- candidate check (main thread) ----
+
+    private var checkDone = true
+    private var writer: Thread? = null
+
+    private fun check(q: LinkedBlockingQueue<ShortArray>, score: Float) {
+        if (!running) { feed = null; return }
+        val pipe = try { ParcelFileDescriptor.createPipe() } catch (e: Exception) { giveUp("pipe: ${e.message}"); return }
+        checkDone = false
+        // Writer: buffered audio first, then live audio for up to CHECK_MS, then end of stream.
+        writer = Thread({
+            val out = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
+            val buf = ByteBuffer.allocate(CHUNK * 2).order(ByteOrder.LITTLE_ENDIAN)
+            val endAt = System.currentTimeMillis() + CHECK_MS
+            try {
+                while (System.currentTimeMillis() < endAt) {
+                    val c = q.poll(200, TimeUnit.MILLISECONDS) ?: continue
+                    if (c === END) break
+                    buf.clear(); buf.asShortBuffer().put(c); out.write(buf.array(), 0, CHUNK * 2)
+                }
+            } catch (_: Exception) {
+            } finally { try { out.close() } catch (_: Exception) {} }
+        }, "wake-check-audio").apply { start() }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 800L)
+            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pipe[0])
+            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+            .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16_000)
+        val sr = try {
+            checker ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { checker = it }
+        } catch (e: Exception) { pipe[0].close(); giveUp("recognizer: ${e.message}"); return }
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onResults(b: Bundle?) {
+                if (checkDone) return
+                val texts = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                val rest = texts.firstNotNullOfOrNull { SpeechWake.match(it) }
+                verifyFailures = 0
+                AppLog.event("wake candidate %.2f: \"%s\" -> %s".format(score, texts.firstOrNull().orEmpty().take(40), if (rest != null) "yes" else "no"))
+                finish(rest)
+            }
+            override fun onError(error: Int) {
+                if (checkDone) return
+                if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) verifyFailures = 0
+                else if (++verifyFailures >= 3) { giveUp("recognizer error $error"); return }
+                AppLog.event("wake candidate %.2f: recognizer %d".format(score, error))
+                finish(null)
+            }
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        try { sr.startListening(intent) } catch (e: Exception) { giveUp("start: ${e.message}"); return }
+        pipe[0].close()   // the recognizer holds its own copy
+        main.postDelayed({ if (!checkDone) { AppLog.event("wake candidate: no answer"); finish(null) } }, CHECK_MS + 3_000)
+    }
+
+    private fun finish(rest: String?) {
+        if (checkDone) return
+        endCheck()
+        if (rest != null && running) {
+            running = false   // the detector thread releases the microphone
+            thread?.join(400); thread = null
+            onWake(rest)
+        }
+    }
+
+    private fun endCheck() {
+        checkDone = true
+        feed?.offer(END); feed = null
+        try { checker?.cancel() } catch (_: Exception) {}
+        writer = null
+    }
+
+    /** The recognizer can't take our audio on this phone: the classifier decides alone from now on. */
+    private fun giveUp(why: String) {
+        AppLog.event("wake check unavailable ($why): model alone, threshold $THRESHOLD")
+        verifyOk = false
+        endCheck()
+        checker?.destroy(); checker = null
     }
 
     private fun map(name: String): java.nio.MappedByteBuffer {
@@ -114,7 +243,13 @@ class WakeWord(private val context: Context, private val onWake: () -> Unit) {
         fun available(context: Context) = try { context.assets.open("wakeword/hey_drive.tflite").close(); true } catch (_: Exception) { false }
         const val CHUNK = 1280          // 80 ms at 16 kHz
         const val RAW = CHUNK + 480     // gives 8 mel frames
-        var THRESHOLD = 0.5f
+        const val BACK_MS = 2_400       // audio before the hit given to the recognizer
+        const val CHECK_MS = 6_000L     // live audio after the hit (room for "…, show the tires")
+        /** Score that makes a candidate for the recognizer to confirm. */
+        var CANDIDATE = 0.5f
+        /** Score that wakes on its own (no recognizer to confirm). */
+        var THRESHOLD = 0.9f
         var PATIENCE = 2
+        private val END = ShortArray(0)
     }
 }

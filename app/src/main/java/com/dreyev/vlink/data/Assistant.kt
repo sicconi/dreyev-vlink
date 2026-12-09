@@ -62,12 +62,19 @@ class Assistant(private val app: VLinkApp) {
     private val _speaking = MutableStateFlow(false)
     /** The answer is being read aloud (the wake word waits, so the phone doesn't hear itself). */
     val speaking: StateFlow<Boolean> = _speaking
-    /** "Hey Drive": the phone's on-device speech recognizer when there is one, else the small model. */
+    /**
+     * "Hey Drive": the quiet model trained on the driver's voice (confirmed by the on-device recognizer
+     * on Android 13+) when it ships and the setting is on; else the recognizer listening all the time.
+     */
     private val speechWake by lazy { SpeechWake(app) { rest -> onWakeHeard(rest) } }
-    private val modelWake by lazy { WakeWord(app) { onWakeHeard("") } }
-    private val useSpeech by lazy { SpeechWake.available(app) }
-    val wakeAvailable by lazy { useSpeech || WakeWord.available(app) }
-    private val wakeRunning get() = if (useSpeech) speechWake.isRunning else modelWake.isRunning
+    private val modelWake by lazy { WakeWord(app) { rest -> onWakeHeard(rest) } }
+    private val hasModel by lazy { WakeWord.available(app) }
+    private val hasSpeech by lazy { SpeechWake.available(app) }
+    private val useModel get() = hasModel && (app.settings.value.wakeQuiet || !hasSpeech)
+    val wakeAvailable by lazy { hasSpeech || hasModel }
+    /** The quiet model can be chosen (both ways of listening exist). */
+    val wakeChoice by lazy { hasSpeech && hasModel }
+    private val wakeRunning get() = speechWake.isRunning || modelWake.isRunning
     /** Another screen uses the microphone (voice samples): "Hey Drive" pauses. */
     val wakeHold = MutableStateFlow(false)
     private val _wakeOn = MutableStateFlow(false)
@@ -83,8 +90,11 @@ class Assistant(private val app: VLinkApp) {
         val want = allowed && hasKey && wakeAvailable && app.settings.value.wakeWord && !wakeHold.value &&
             androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
             st !is State.Listening && st !is State.Thinking && !_speaking.value
-        if (want) { if (useSpeech) speechWake.start() else modelWake.start() }
-        else if (wakeRunning) { if (useSpeech) speechWake.stop() else modelWake.stop() }
+        val model = useModel
+        if (want) {
+            if (model) { if (speechWake.isRunning) speechWake.stop(); modelWake.start() }
+            else { if (modelWake.isRunning) modelWake.stop(); speechWake.start() }
+        } else if (wakeRunning) { speechWake.stop(); modelWake.stop() }
         _wakeOn.value = wakeRunning
     }
 

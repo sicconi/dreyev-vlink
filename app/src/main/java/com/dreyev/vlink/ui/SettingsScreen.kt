@@ -266,7 +266,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                 if (app.assistant.wakeAvailable) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("“Hey Drive”", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Say “Hey Drive” instead of tapping the mic, or ask in one go: “Hey Drive, show the tires”. The phone's offline speech recognition listens for it only while the car is on and the app is open; that audio never leaves the phone. A green dot on the mic shows it is listening.", color = C.textFaint, fontSize = 11.sp)
+                        Text("Say “Hey Drive” instead of tapping the mic, or ask in one go: “Hey Drive, show the tires”. It listens only while the car is on and the app is open, on the phone; that audio never leaves the phone. A green dot on the mic shows it is listening.", color = C.textFaint, fontSize = 11.sp)
                     }
                     Switch(settings.wakeWord, { v -> scope.launch { app.settingsRepo.setWakeWord(v) } },
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
@@ -277,6 +277,14 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                         Text("Listen for “Hey Drive” whenever the app is open, e.g. to try it at a desk.", color = C.textFaint, fontSize = 11.sp)
                     }
                     Switch(settings.wakeWordAlways, { v -> scope.launch { app.settingsRepo.setWakeWordAlways(v) } },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
+                if (app.assistant.wakeChoice && settings.wakeWord) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Quiet listening (your voice)", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("A small model trained on your recordings listens without beeping; the phone's speech recognition only double-checks when it thinks it heard “Hey Drive”. Turn off to use the recognizer all the time (works for any voice, but beeps).", color = C.textFaint, fontSize = 11.sp)
+                    }
+                    Switch(settings.wakeQuiet, { v -> scope.launch { app.settingsRepo.setWakeQuiet(v) } },
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
                 }
                 Text("Tap the mic next to Settings and speak. Answers are read aloud and shown at the top. Questions go to Google Gemini with the car's current readings.", color = C.textFaint, fontSize = 12.sp)

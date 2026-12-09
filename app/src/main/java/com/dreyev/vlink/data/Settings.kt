@@ -51,6 +51,8 @@ data class AppSettings(
     val wakeWord: Boolean = true,
     /** "Hey Drive" also when the car is off (app open), e.g. to try it at a desk. */
     val wakeWordAlways: Boolean = false,
+    /** "Hey Drive" through the quiet model trained on the driver's voice (off = the beeping recognizer). */
+    val wakeQuiet: Boolean = true,
 )
 
 /** Persisted settings (DataStore). First launch = Imperial + °F. */
@@ -65,6 +67,7 @@ class SettingsRepository(private val context: Context) {
         val screenOn = booleanPreferencesKey("keep_screen_on")
         val wakeWord = booleanPreferencesKey("wake_word")
         val wakeWordAlways = booleanPreferencesKey("wake_word_always")
+        val wakeQuiet = booleanPreferencesKey("wake_quiet")
         val mount = stringPreferencesKey("mount_calibration")
         val theme = stringPreferencesKey("theme_mode")
         val boot = booleanPreferencesKey("start_at_boot")
@@ -106,6 +109,7 @@ class SettingsRepository(private val context: Context) {
             visionLaneFill = this[K.visionLaneFill] ?: true,
             wakeWord = this[K.wakeWord] ?: true,
             wakeWordAlways = this[K.wakeWordAlways] ?: false,
+            wakeQuiet = this[K.wakeQuiet] ?: true,
         )
     }
 
@@ -132,6 +136,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setVisionLaneFill(v: Boolean) = context.dataStore.edit { it[K.visionLaneFill] = v }
     suspend fun setWakeWord(v: Boolean) = context.dataStore.edit { it[K.wakeWord] = v }
     suspend fun setWakeWordAlways(v: Boolean) = context.dataStore.edit { it[K.wakeWordAlways] = v }
+    suspend fun setWakeQuiet(v: Boolean) = context.dataStore.edit { it[K.wakeQuiet] = v }
     suspend fun setKeepScreenOn(v: Boolean) = context.dataStore.edit { it[K.screenOn] = v }
     suspend fun setMountCalibration(v: String?) = context.dataStore.edit {
         if (v == null) it.remove(K.mount) else it[K.mount] = v
