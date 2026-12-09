@@ -60,6 +60,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         val laneInfo: String? = null,
         /** Vehicles moving into our lane, by track id. */
         val cutIns: Map<Int, com.dreyev.vlink.obd.CutInEstimator.CutIn> = emptyMap(),
+        val timeMs: Long = System.currentTimeMillis(),
     ) {
         /** Whether the object's box (its bottom center) is in our lane; null when the lane isn't known. */
         fun inLane(v: TrackedVehicle): Boolean? = lanes?.inLane((v.box.left + v.box.right) / 2, v.box.bottom)

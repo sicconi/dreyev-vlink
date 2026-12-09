@@ -289,8 +289,24 @@ class Assistant(private val app: VLinkApp) {
         extra += "Settings: theme ${st.theme.name.lowercase()}, keep screen on ${onOff(st.keepScreenOn)}, lanes ${onOff(st.visionLanes)}, " +
             "lane lines ${onOff(st.visionLanesDraw)}, lane fill ${onOff(st.visionLaneFill)}, path area ${onOff(st.visionLaneArea)}, " +
             "lanes GPU ${onOff(st.visionGpu)}, accurate detector ${onOff(st.visionAccurate)}, event clips ${onOff(st.eventClips)}, satellite map ${onOff(st.mapSatellite)}"
+        extra += sceneLines(st.units == UnitSystem.IMPERIAL)
         extra += "Phone time: ${SimpleDateFormat("EEE HH:mm", Locale.US).format(Date())}"
         return VehicleSnapshot.describe(app.store.state.value, st.units, extra = extra)
+    }
+
+    /** What the Camera page sees (vehicles, people, signs, distances, lane), for questions about the road. */
+    private fun sceneLines(imperial: Boolean): List<String> {
+        val f = app.vision.frame.value
+            ?: return listOf("Camera: not running now (the road camera works only while the Camera page is open).")
+        val w = f.image.width.toFloat().coerceAtLeast(1f)
+        val objs = f.vehicles.filter { it.hits >= 2 }.map { v ->
+            val x = (v.box.left + v.box.right) / 2 / w
+            val c = f.cutIns[v.id]
+            com.dreyev.vlink.obd.SceneDescriber.Obj(v.box.label, v.group, v.distanceM, v.ttcS, x, f.inLane(v), c?.enterS, if (c != null) (if (x < 0.5f) "left" else "right") else null)
+        }
+        val lanes = f.lanes
+        return com.dreyev.vlink.obd.SceneDescriber.describe(objs, lanes?.offsetM, lanes?.left != null && lanes.right != null,
+            System.currentTimeMillis() - f.timeMs, imperial, f.fps)
     }
 
     /** "gemini-3.5-flash-lite" -> "3.5 Flash Lite". */
