@@ -123,7 +123,7 @@ val VoiceHelp = listOf(
     "Settings" to "Units (metric or imperial), °C or °F, theme (dark, light, system), keep screen on, satellite map, event clips. Camera page: lanes, lane lines, lane fill, path area, lanes on GPU, accurate detector.",
     "Actions" to "\"Mark this moment\", \"Start / stop the trip log\"",
     "Questions" to "Any value the app reads from the car or phone, even if no card shows it: cell and module temperatures, motor RPM and power, wheel speeds, 12 V battery, seat belts, GPS altitude and heading, efficiency, this drive's maneuvers. It can also say whether a value is normal.",
-    "Hands-free" to "Say \"Hey Drive\" while the car is on and the app is open, or ask in one go: \"Hey Drive, show the tires\" (switch above).",
+    "Hands-free" to "Say \"Hey Drive\" while the car is on and the app is open, or ask in one go: \"Hey Drive, show the tires\" (switch above). After each answer it keeps listening for 8 seconds, so you can give the next command without \"Hey Drive\"; silence closes it.",
     "Fast commands" to "Page switches, on/off settings, units, theme, trip log and \"Mark this moment\" are done right on the phone (green phone icon), in a fraction of a second. Questions go to Gemini (colored sparkle) and take a few seconds.",
     "Tip" to "Ask \"What can you do?\" any time. It answers in the language you speak.",
 )
@@ -134,7 +134,7 @@ fun AssistantPanel(state: State, onDismiss: () -> Unit, onRetry: (String) -> Uni
     if (state is State.Idle) return
     LaunchedEffect(state) {
         when (state) {
-            is State.Answer -> { delay(8_000L + state.answer.length * 60L); onDismiss() }
+            is State.Answer -> { delay(9_000L + state.answer.length * 80L); onDismiss() }
             is State.Error -> { delay(10_000); onDismiss() }
             else -> Unit
         }
@@ -146,7 +146,7 @@ fun AssistantPanel(state: State, onDismiss: () -> Unit, onRetry: (String) -> Uni
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             val (label, labelColor) = when (state) {
-                is State.Listening -> "Listening…" to C.red
+                is State.Listening -> (if (state.followUp) "Still listening…" else "Listening…") to C.red
                 is State.Thinking -> "Asking Gemini…" to Color(0xFF8E9CF5)
                 is State.Answer -> (if (state.local) "Done" else "Gemini") to (if (state.local) C.greenText else Color(0xFF8E9CF5))
                 is State.Error -> "Assistant" to C.redSoft
@@ -173,7 +173,10 @@ fun AssistantPanel(state: State, onDismiss: () -> Unit, onRetry: (String) -> Uni
                 is State.Error -> state.question
                 State.Idle -> null
             }
-            if (state is State.Listening && state.heard.isEmpty()) {
+            if (state is State.Listening && state.previous.isNotEmpty()) Text(state.previous, color = C.textFaint, fontSize = 14.sp, maxLines = 3)
+            if (state is State.Listening && state.heard.isEmpty() && state.followUp) {
+                Text("Say another command, no need for “Hey Drive”. Silence closes this.", color = C.textDim, fontSize = 17.sp)
+            } else if (state is State.Listening && state.heard.isEmpty()) {
                 // Rotate example phrases until speech starts, so the driver learns what to ask.
                 var i by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf((System.currentTimeMillis() / 1000 % VoiceExamples.size).toInt()) }
                 LaunchedEffect(Unit) { while (true) { delay(2_500); i = (i + 1) % VoiceExamples.size } }

@@ -53,6 +53,10 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
 
     val isRunning get() = running
 
+    /** After false wakes: only very sure hits count for a while. */
+    @Volatile private var strictUntil = 0L
+    fun strictFor(ms: Long) { strictUntil = System.currentTimeMillis() + ms; AppLog.event("wake word: stricter for ${ms / 60_000} min after false wakes") }
+
     @Synchronized fun start() {
         if (running) return
         running = true
@@ -117,7 +121,9 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
                 val score = clsOut[0][0]
                 lastScore = score
                 val verify = verifyOk
-                hits = if (score >= (if (verify) CANDIDATE else THRESHOLD)) hits + 1 else 0
+                val strict = System.currentTimeMillis() < strictUntil
+                val need = if (verify) (if (strict) THRESHOLD else CANDIDATE) else (if (strict) STRICT else THRESHOLD)
+                hits = if (score >= need) hits + 1 else 0
                 if (hits < PATIENCE || System.currentTimeMillis() < quietUntil) continue
                 hits = 0
                 if (verify) {
@@ -250,6 +256,8 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
         /** Score that wakes on its own (no recognizer to confirm). */
         var THRESHOLD = 0.9f
         var PATIENCE = 2
+        /** Model alone, after false wakes. */
+        var STRICT = 0.97f
         private val END = ShortArray(0)
     }
 }

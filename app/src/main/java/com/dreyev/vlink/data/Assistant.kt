@@ -38,7 +38,8 @@ import java.util.Locale
 class Assistant(private val app: VLinkApp) {
     sealed interface State {
         data object Idle : State
-        data class Listening(val heard: String = "") : State
+        /** [followUp]: the "Hey Drive" conversation is still open, no need to say it again. */
+        data class Listening(val heard: String = "", val followUp: Boolean = false, val previous: String = "") : State
         data class Thinking(val question: String) : State
         /** [local]: handled on the phone (no Gemini). */
         data class Answer(val question: String, val answer: String, val via: String = "", val local: Boolean = false) : State
@@ -104,20 +105,57 @@ class Assistant(private val app: VLinkApp) {
     private fun onWakeHeard(rest: String) {
         _wakeOn.value = false
         tts?.stop()
+        convo = true; heardInSession = false; wakeSession = true
         if (rest.length > 2) { warmUpTts(); ask(rest) }
         // Give the wake recognizer a moment to let go of the microphone.
-        else { _state.value = State.Listening(); android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (_state.value is State.Listening) listen() }, 300) }
+        else { _state.value = State.Listening(); main.postDelayed({ if (_state.value is State.Listening) listen() }, 300) }
+    }
+
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    /** A "Hey Drive" conversation is open: after each answer the assistant listens again for [FOLLOW_MS]. */
+    private var convo = false
+    /** Something was said since the last start of listening. */
+    private var heardInSession = false
+    /** This listening was opened by "Hey Drive" (not by a follow-up or the mic button). */
+    private var wakeSession = false
+    private val emptyWakes = ArrayDeque<Long>()
+    /** Shown small while listening for a follow-up. */
+    private var lastAnswer = ""
+    private val followTimeout = Runnable {
+        if (_state.value is State.Listening && !heardInSession) { AppLog.event("assistant: follow-up window closed"); endConvo() }
+    }
+
+    /** Close the conversation quietly and go back to waiting for "Hey Drive". */
+    private fun endConvo() {
+        convo = false
+        main.removeCallbacks(followTimeout)
+        recognizer?.cancel()
+        if (_state.value is State.Listening) _state.value = State.Idle
+    }
+
+    /** "Hey Drive" opened listening but nothing was said: likely a false wake. Two in a minute -> stricter for 10 min. */
+    private fun emptyWake() {
+        val now = System.currentTimeMillis()
+        emptyWakes.addLast(now); while (emptyWakes.isNotEmpty() && now - emptyWakes.first() > 60_000) emptyWakes.removeFirst()
+        AppLog.event("assistant: nothing said after the wake (${emptyWakes.size} in the last minute)")
+        if (emptyWakes.size >= 2) { modelWake.strictFor(10 * 60_000L); emptyWakes.clear() }
+    }
+
+    /** After an answer has been read out: listen again while the conversation is open. Main thread. */
+    private fun afterSpeech() {
+        val a = _state.value
+        if (convo && a is State.Answer) { tts?.stop(); lastAnswer = a.answer; listen(followUp = true) }
     }
 
     /** Mic button: start listening, or stop (listening, thinking or speaking). Main thread. */
     fun toggle() {
         when (_state.value) {
             is State.Listening, is State.Thinking -> cancel()
-            else -> { tts?.stop(); listen() }
+            else -> { tts?.stop(); convo = false; listen() }
         }
     }
 
-    fun dismiss() { cancel(); _state.value = State.Idle }
+    fun dismiss() { convo = false; main.removeCallbacks(followTimeout); cancel(); _state.value = State.Idle }
 
     private fun cancel() {
         recognizer?.cancel()
@@ -126,26 +164,37 @@ class Assistant(private val app: VLinkApp) {
         if (_state.value is State.Listening || _state.value is State.Thinking) _state.value = State.Idle
     }
 
-    private fun listen() {
+    private fun listen(followUp: Boolean = false) {
         if (!hasKey) { _state.value = State.Error("The assistant needs a Gemini API key in the build."); return }
         if (!SpeechRecognizer.isRecognitionAvailable(app)) { _state.value = State.Error("Speech recognition isn't available on this phone."); return }
         warmUpTts()
         val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(app).also { recognizer = it }
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { _state.value = State.Listening() }
+            override fun onReadyForSpeech(params: Bundle?) { _state.value = State.Listening(followUp = followUp, previous = if (followUp) lastAnswer else "") }
             override fun onPartialResults(partial: Bundle?) {
                 val heard = best(partial) ?: return
                 if (_state.value !is State.Listening) return
                 // "Mark this moment" is time-sensitive: act on the partial text, don't wait for the end of speech.
+                heardInSession = true; main.removeCallbacks(followTimeout)
                 if (LocalCommands.isMark(heard)) { recognizer?.cancel(); ask(heard); return }
-                _state.value = State.Listening(heard)
+                _state.value = State.Listening(heard, followUp, if (followUp) lastAnswer else "")
             }
             override fun onResults(results: Bundle?) {
+                main.removeCallbacks(followTimeout)
                 val q = best(results)
-                if (q.isNullOrBlank()) _state.value = State.Error("I didn't catch that.") else ask(q)
+                if (!q.isNullOrBlank()) { heardInSession = true; wakeSession = false; ask(q) }
+                else if (convo) { if (wakeSession) emptyWake(); endConvo() }
+                else _state.value = State.Error("I didn't catch that.")
             }
             override fun onError(error: Int) {
                 if (_state.value !is State.Listening) return
+                main.removeCallbacks(followTimeout)
+                // In a "Hey Drive" conversation, silence just closes it (no error card, back to quiet listening).
+                if (convo && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                    if (wakeSession && !heardInSession) emptyWake()
+                    endConvo(); return
+                }
+                convo = false
                 _state.value = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> State.Error("I didn't catch that.")
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> State.Error("Allow the microphone for dreyev VLink to use the assistant.")
@@ -159,11 +208,21 @@ class Assistant(private val app: VLinkApp) {
             override fun onEndOfSpeech() {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        _state.value = State.Listening()
+        _state.value = State.Listening(followUp = followUp, previous = if (followUp) lastAnswer else "")
+        if (followUp) { heardInSession = false; wakeSession = false; main.removeCallbacks(followTimeout); main.postDelayed(followTimeout, FOLLOW_MS); muteBeep() }
         r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1))
+    }
+
+    private val audio by lazy { app.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
+
+    /** The recognizer's start tone: silent for follow-ups (the panel shows it is listening). */
+    private fun muteBeep() {
+        val streams = intArrayOf(android.media.AudioManager.STREAM_SYSTEM, android.media.AudioManager.STREAM_NOTIFICATION)
+        for (st in streams) try { audio.adjustStreamVolume(st, android.media.AudioManager.ADJUST_MUTE, 0) } catch (_: Exception) {}
+        main.postDelayed({ for (st in streams) try { audio.adjustStreamVolume(st, android.media.AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {} }, 1_200)
     }
 
     private fun best(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
@@ -186,6 +245,7 @@ class Assistant(private val app: VLinkApp) {
             } catch (e: Exception) {
                 AppLog.event("assistant error: ${e.message}")
                 val msg = if (e is GeminiAssistant.AssistantException) e.message!! else "Couldn't reach Gemini (${e.message ?: e.javaClass.simpleName})."
+                convo = false
                 _state.value = State.Error(msg, question)
             }
         }
@@ -326,8 +386,8 @@ class Assistant(private val app: VLinkApp) {
             ttsReady = status == TextToSpeech.SUCCESS
             tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
                 override fun onStart(id: String?) { _speaking.value = true }
-                override fun onDone(id: String?) { _speaking.value = false }
-                @Deprecated("Deprecated in Java") override fun onError(id: String?) { _speaking.value = false }
+                override fun onDone(id: String?) { _speaking.value = false; main.post { afterSpeech() } }
+                @Deprecated("Deprecated in Java") override fun onError(id: String?) { _speaking.value = false; main.post { afterSpeech() } }
                 override fun onStop(id: String?, interrupted: Boolean) { _speaking.value = false }
             })
             pendingSpeech?.let { pendingSpeech = null; speak(it) }
@@ -335,8 +395,13 @@ class Assistant(private val app: VLinkApp) {
     }
 
     private fun speak(text: String) {
-        val t = tts ?: return
+        val t = tts ?: run { main.post { afterSpeech() }; return }
         if (!ttsReady) { pendingSpeech = text; return }
         t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "answer")
+    }
+
+    companion object {
+        /** How long a "Hey Drive" conversation waits for the next command before going quiet. */
+        const val FOLLOW_MS = 8_000L
     }
 }
