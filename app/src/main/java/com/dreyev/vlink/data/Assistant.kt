@@ -289,7 +289,7 @@ class Assistant(private val app: VLinkApp) {
         extra += "Settings: theme ${st.theme.name.lowercase()}, keep screen on ${onOff(st.keepScreenOn)}, lanes ${onOff(st.visionLanes)}, " +
             "lane lines ${onOff(st.visionLanesDraw)}, lane fill ${onOff(st.visionLaneFill)}, path area ${onOff(st.visionLaneArea)}, " +
             "lanes GPU ${onOff(st.visionGpu)}, accurate detector ${onOff(st.visionAccurate)}, event clips ${onOff(st.eventClips)}, satellite map ${onOff(st.mapSatellite)}"
-        extra += sceneLines(st.units == UnitSystem.IMPERIAL)
+        extra += sceneLines(st.units.imperial)
         extra += "Phone time: ${SimpleDateFormat("EEE HH:mm", Locale.US).format(Date())}"
         return VehicleSnapshot.describe(app.store.state.value, st.units, extra = extra)
     }
