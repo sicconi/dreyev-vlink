@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -384,9 +385,18 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
                     // Eye points: green = eyes open, red = closed (this frame).
                     val c = when { st?.face != true -> Color(0xFFB0B0B0); st.eyesClosed -> TtcRed; else -> Color(0xFF4CD964) }
                     v.eyes.forEach { (x, y) -> drawCircle(c, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)) }
+                    // Head direction: X sideways (red), Y up (green), Z forward out of the face (blue).
+                    if (v.axes.size == 4) {
+                        val o = androidx.compose.ui.geometry.Offset(v.axes[0].first * size.width, v.axes[0].second * size.height)
+                        listOf(Color(0xFFFF5252), Color(0xFF4CD964), Color(0xFF40A9FF)).forEachIndexed { i, col ->
+                            val e = v.axes[i + 1]
+                            drawLine(col, o, androidx.compose.ui.geometry.Offset(e.first * size.width, e.second * size.height), 2.dp.toPx())
+                        }
+                    }
                 }
             }
         }
+        if (st != null) LookDial(st, Modifier.size(64.dp).align(Alignment.CenterHorizontally))
         if (note != null) Text(note, color = TtcAmber, fontSize = 11.sp)
         else if (st == null) Text("Starting the cabin camera…", color = Color.White, fontSize = 12.sp)
         else {
@@ -394,6 +404,10 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
             st.reason?.takeIf { st.attention == com.dreyev.vlink.obd.Attention.DROWSY || st.attention == com.dreyev.vlink.obd.Attention.TIRED }
                 ?.let { Text(it, color = attentionColor(st.attention), fontSize = 11.sp, lineHeight = 13.sp) }
             val lines = buildList {
+                if (st.yawOffDeg != null && st.pitchOffDeg != null) add(
+                    "Look vs road: %.0f° %s, %.0f° %s".format(kotlin.math.abs(st.yawOffDeg!!), if (st.yawOffDeg!! >= 0) "left" else "right",
+                        kotlin.math.abs(st.pitchOffDeg!!), if (st.pitchOffDeg!! >= 0) "up" else "down"),
+                )
                 st.eyeScore?.let { add((if (st.eyesClosed) "Eyes closed" else "Eyes open") + " · %.0f%% (closed ≥ %.0f%%)".format(it * 100, st.closedLevel * 100)) }
                 if (st.glanceS >= 0.3) add("Looking away %.1f s".format(st.glanceS))
                 st.perclos?.let { add("Eyes closed %.0f%% (1 min)".format(it * 100)) }
@@ -403,6 +417,31 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
             }
             lines.forEach { Text(it, color = Color.White, fontSize = 11.sp, lineHeight = 13.sp) }
             v?.let { Text("face %d ms · %.0f/s".format(it.ms, it.fps), color = Color(0xFF8A8A8A), fontSize = 10.sp) }
+        }
+    }
+}
+
+/**
+ * Where the driver looks (head + eyes) relative to the learned road direction (the center):
+ * the ring is the "off the road" limit. Mirrored like the face view: looking to your left moves
+ * the dot left.
+ */
+@Composable
+fun LookDial(st: com.dreyev.vlink.obd.DriverState, modifier: Modifier = Modifier) {
+    val range = 40f
+    androidx.compose.foundation.Canvas(modifier) {
+        val r = size.minDimension / 2
+        val c = center
+        drawCircle(Color(0x33FFFFFF), r, c)
+        val ring = r * (com.dreyev.vlink.obd.DriverMonitor.OFF_DEG.toFloat() / range)
+        drawCircle(Color(0x994CD964), ring, c, style = androidx.compose.ui.graphics.drawscope.Stroke(1.5.dp.toPx()))
+        drawLine(Color(0x55FFFFFF), androidx.compose.ui.geometry.Offset(c.x - r, c.y), androidx.compose.ui.geometry.Offset(c.x + r, c.y), 1f)
+        drawLine(Color(0x55FFFFFF), androidx.compose.ui.geometry.Offset(c.x, c.y - r), androidx.compose.ui.geometry.Offset(c.x, c.y + r), 1f)
+        val yaw = st.yawOffDeg; val pitch = st.pitchOffDeg
+        if (yaw != null && pitch != null) {
+            val x = (-yaw.toFloat() / range).coerceIn(-1f, 1f) * r
+            val y = (-pitch.toFloat() / range).coerceIn(-1f, 1f) * r
+            drawCircle(if (st.onRoad == true) Color(0xFF4CD964) else TtcAmber, 4.dp.toPx(), androidx.compose.ui.geometry.Offset(c.x + x, c.y + y))
         }
     }
 }

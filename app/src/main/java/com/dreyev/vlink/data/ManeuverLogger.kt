@@ -225,10 +225,10 @@ class ManeuverLogger(
         fun f(v: Double?, digits: Int = 1) = v?.let { "%.${digits}f".format(Locale.US, it) } ?: ""
         val s = driverCam?.last?.value?.takeIf { now - it.timeMs < 500 }
         val st = driverCam?.state?.value?.takeIf { now - it.timeMs < 500 }
-        if (s == null) return ",,,,,,,,,"
+        if (s == null) return ",,,,,,,,,,"
         return "," + listOf(
             if (s.face) "1" else "0", f(s.headYawDeg), f(s.headPitchDeg), f(s.gazeYawDeg), f(s.gazePitchDeg), f(s.eyeClosed, 2),
-            f(st?.yawOffDeg), f(st?.pitchOffDeg), st?.attention?.name ?: "",
+            f(st?.yawOffDeg), f(st?.pitchOffDeg), st?.attention?.name ?: "", f(s.headRollDeg),
         ).joinToString(",")
     }
 
@@ -241,7 +241,7 @@ class ManeuverLogger(
         w.write(
             "time_ms,speed_kmh,speed_src,yaw_dps,lat_g,long_g,vert_g,phone_rot_dps,steer_deg,steer_age_ms,turn_l,turn_r," +
                 "gps_heading,lat,lon,brake_bar,mark,det_time_ms,road_dps,driver_dps,psi_deg,y_m,cam_age_ms,lane_off_m,lead,lead_m,lead_ttc_s," +
-                "drv_face,drv_head_yaw,drv_head_pitch,drv_gaze_yaw,drv_gaze_pitch,drv_eyes_closed,drv_yaw_off,drv_pitch_off,drv_attention\n",
+                "drv_face,drv_head_yaw,drv_head_pitch,drv_gaze_yaw,drv_gaze_pitch,drv_eyes_closed,drv_yaw_off,drv_pitch_off,drv_attention,drv_head_roll\n",
         )
         val ev = events.bufferedWriter()
         ev.write(

@@ -31,7 +31,11 @@ import kotlin.math.atan2
  */
 class DriverCam(private val context: Context, private val hub: CameraHub) {
     /** A small upright copy of the last frame with the eye points, for the Camera page. */
-    class View(val bitmap: Bitmap, val eyes: List<Pair<Float, Float>>, val faceBox: android.graphics.RectF?, val ms: Int, val fps: Float)
+    class View(
+        val bitmap: Bitmap, val eyes: List<Pair<Float, Float>>, val faceBox: android.graphics.RectF?, val ms: Int, val fps: Float,
+        /** Head axes drawn from the nose: origin and the ends of the X (sideways), Y (up) and Z (forward) axes, 0..1 of the frame. */
+        val axes: List<Pair<Float, Float>> = emptyList(),
+    )
 
     private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "driver-cam").apply { priority = Thread.NORM_PRIORITY - 1 } }
     private var analysis: ImageAnalysis? = null
@@ -136,11 +140,12 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
             // driver's left, pitch + = nose up (canonical face model axes). Signs to check in the car.
             val yaw = if (m != null) Math.toDegrees(atan2(m[8].toDouble(), m[10].toDouble())) else 0.0
             val pitch = if (m != null) Math.toDegrees(atan2(m[9].toDouble(), m[10].toDouble())) else 0.0
+            val roll = if (m != null) Math.toDegrees(atan2(m[1].toDouble(), m[0].toDouble())) else 0.0
             val gazeLeft = ((b("eyeLookOutLeft") - b("eyeLookInLeft")) + (b("eyeLookInRight") - b("eyeLookOutRight"))) / 2
             val gazeUp = ((b("eyeLookUpLeft") + b("eyeLookUpRight")) - (b("eyeLookDownLeft") + b("eyeLookDownRight"))) / 2
             FaceSample(
                 now, true, yaw, pitch, GAZE_SIGN * gazeLeft * GAZE_YAW_DEG, gazeUp * GAZE_PITCH_DEG,
-                (b("eyeBlinkLeft") + b("eyeBlinkRight")) / 2, speedKmh(),
+                (b("eyeBlinkLeft") + b("eyeBlinkRight")) / 2, speedKmh(), roll,
             )
         }
         _last.value = sample
@@ -153,7 +158,17 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
             val xs = faces[i].map { it.x() }; val ys = faces[i].map { it.y() }
             android.graphics.RectF(xs.min(), ys.min(), xs.max(), ys.max())
         }
-        _view.value = View(thumb, eyes, box, ms, fps)
+        // Head axes: the rotation's columns are the face's own X, Y, Z in camera space (x right,
+        // y up, z toward the camera); on the image y points down.
+        val axes = idx?.let { i ->
+            val m = result.facialTransformationMatrixes().orElse(null)?.getOrNull(i) ?: return@let null
+            val nose = faces[i].getOrNull(1) ?: return@let null
+            val w = bmp.width.toFloat(); val h = bmp.height.toFloat()
+            val len = 0.12f * minOf(w, h)
+            val ox = nose.x() * w; val oy = nose.y() * h
+            listOf(nose.x() to nose.y()) + listOf(0, 4, 8).map { c -> (ox + len * m[c]) / w to (oy - len * m[c + 1]) / h }
+        } ?: emptyList()
+        _view.value = View(thumb, eyes, box, ms, fps, axes)
         if (_error.value != null) _error.value = null
     }
 

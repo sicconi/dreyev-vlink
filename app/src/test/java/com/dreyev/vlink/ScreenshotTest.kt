@@ -286,14 +286,14 @@ class ScreenshotTest {
 
     @Test fun driverPanel() {
         val st = com.dreyev.vlink.obd.DriverState(
-            0, com.dreyev.vlink.obd.Attention.DISTRACTED, true, false, false, 2.4, 2.4, 3.1, 0.04, 15.0, 160.0, 0, -22.0, -18.0,
+            0, com.dreyev.vlink.obd.Attention.DISTRACTED, true, false, false, 2.4, 2.4, 3.1, 0.04, 15.0, 160.0, 0, -22.0, -18.0, 0.12, 0.55,
         )
         val bmp = android.graphics.Bitmap.createBitmap(180, 240, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF505860.toInt()) }
         val eyes = listOf(0.35f to 0.42f, 0.42f to 0.40f, 0.48f to 0.42f, 0.58f to 0.42f, 0.64f to 0.40f, 0.70f to 0.42f)
         paparazzi.snapshot {
             VLinkTheme {
                 Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
-                    com.dreyev.vlink.ui.DriverPanelContent(st, com.dreyev.vlink.data.DriverCam.View(bmp, eyes, null, 18, 10f), null, Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(8.dp))
+                    com.dreyev.vlink.ui.DriverPanelContent(st, com.dreyev.vlink.data.DriverCam.View(bmp, eyes, null, 18, 10f, listOf(0.5f to 0.55f, 0.68f to 0.57f, 0.52f to 0.38f, 0.42f to 0.62f)), null, Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(8.dp))
                 }
             }
         }

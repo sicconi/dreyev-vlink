@@ -17,6 +17,8 @@ data class FaceSample(
     val gazePitchDeg: Double = 0.0,
     val eyeClosed: Double = 0.0,
     val speedKmh: Double = 0.0,
+    /** Head tilt (roll), + = toward the camera's clockwise; only logged and shown. */
+    val headRollDeg: Double = 0.0,
 )
 
 enum class Attention(val label: String) {
