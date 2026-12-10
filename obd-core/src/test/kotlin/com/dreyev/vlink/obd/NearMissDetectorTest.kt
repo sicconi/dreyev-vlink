@@ -165,7 +165,7 @@ class NearMissDetectorTest {
             w.right = t in 3.0..7.0
             // In the new lane a car is 7 m ahead at our speed (0.25 s gap).
             if (t > 7.0 && t < 12.0) { w.leadGap = 7.0; w.leadV = w.v } else w.leadGap = null
-        }
+        }.filter { it.type != ManeuverType.TAILGATING }   // staying that close is reported separately
         val e = ev.single()
         assertEquals(ManeuverType.UNSAFE_LANE_CHANGE, e.type, "$ev")
         assertEquals(-1, e.side)
@@ -199,6 +199,40 @@ class NearMissDetectorTest {
         })
         assertEquals(ManeuverType.UNSAFE_LANE_CHANGE, upgraded.single().type)
         assertEquals(true, upgraded.single().laneCrossed)
-        assertTrue(ev.isEmpty(), "claimed by the gyro event, not reported twice: $ev")
+        assertTrue(ev.none { it.type != ManeuverType.TAILGATING }, "claimed by the gyro event, not reported twice: $ev")
+    }
+
+    @Test
+    fun harshCorneringFromSpeedAndYaw() {
+        // 60 km/h with 25 deg/s yaw = 0.74 g... use 15 deg/s = 0.44 g for 1.5 s.
+        val ev = run(12.0, World(60 / 3.6)) { t, w -> w.yaw = if (t in 4.0..5.5) 15.0 else 0.0 }
+        val e = ev.single()
+        assertEquals(ManeuverType.HARSH_CORNERING, e.type, "$ev")
+        assertEquals(1, e.side)
+    }
+
+    @Test
+    fun ordinaryBendIsNotHarsh() {
+        val ev = run(12.0, World(60 / 3.6)) { t, w -> w.yaw = if (t in 4.0..8.0) 8.0 else 0.0 }   // 0.24 g
+        assertTrue(ev.isEmpty(), "$ev")
+    }
+
+    @Test
+    fun rapidSteeringReversal() {
+        val ev = run(12.0, World(80 / 3.6)) { t, w ->
+            w.yaw = when { t in 4.0..4.4 -> 10.0; t in 4.4..4.9 -> -10.0; else -> 0.0 }
+        }
+        assertEquals(listOf(ManeuverType.STEERING_REVERSAL), ev.map { it.type }, "$ev")
+    }
+
+    @Test
+    fun tailgatingIsReportedOnce() {
+        // 100 km/h, 12 m behind (0.43 s) for 10 s, then drops back.
+        val ev = run(25.0, World(100 / 3.6)) { t, w ->
+            if (t in 3.0..13.0) { w.leadGap = 12.0; w.leadV = w.v } else w.leadGap = 60.0
+        }
+        val e = ev.single()
+        assertEquals(ManeuverType.TAILGATING, e.type, "$ev")
+        assertTrue(e.minHeadwayS!! < 0.5)
     }
 }

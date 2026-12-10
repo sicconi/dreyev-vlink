@@ -46,6 +46,8 @@ fun maneuverColor(t: ManeuverType): Color = when (t) {
     ManeuverType.ABORTED_LANE_CHANGE -> Color(0xFFFF8C42)
     ManeuverType.DRIFT_CORRECTED -> C.red
     ManeuverType.HARD_BRAKE -> Color(0xFFFF8C42)
+    ManeuverType.HARSH_CORNERING, ManeuverType.TAILGATING -> C.lowAmber
+    ManeuverType.STEERING_REVERSAL -> Color(0xFFFF8C42)
     ManeuverType.UNSAFE_LANE_CHANGE, ManeuverType.CLOSE_CALL, ManeuverType.EVASIVE_SWERVE -> C.red
     ManeuverType.NEAR_MISS, ManeuverType.NEAR_MISS_SWERVE -> Color(0xFFFF2D55)
 }
@@ -57,6 +59,9 @@ fun maneuverShortName(t: ManeuverType): String = when (t) {
     ManeuverType.ABORTED_LANE_CHANGE -> "Aborted change"
     ManeuverType.DRIFT_CORRECTED -> "Drift corrected"
     ManeuverType.HARD_BRAKE -> "Hard braking"
+    ManeuverType.HARSH_CORNERING -> "Harsh cornering"
+    ManeuverType.STEERING_REVERSAL -> "Steering reversal"
+    ManeuverType.TAILGATING -> "Too close"
     ManeuverType.UNSAFE_LANE_CHANGE -> "Tight lane change"
     ManeuverType.CLOSE_CALL -> "Close call"
     ManeuverType.EVASIVE_SWERVE -> "Evasive swerve"
@@ -64,9 +69,10 @@ fun maneuverShortName(t: ManeuverType): String = when (t) {
     ManeuverType.NEAR_MISS_SWERVE -> "Near miss + swerve"
 }
 
-/** Braking and close calls: found with the road camera, no lane-change shape. */
+/** Braking, cornering, close calls and following distance: no lane-change shape. */
 private val ManeuverType.braking get() = this == ManeuverType.HARD_BRAKE || this == ManeuverType.CLOSE_CALL ||
-    this == ManeuverType.NEAR_MISS || this == ManeuverType.NEAR_MISS_SWERVE || this == ManeuverType.EVASIVE_SWERVE
+    this == ManeuverType.NEAR_MISS || this == ManeuverType.NEAR_MISS_SWERVE || this == ManeuverType.EVASIVE_SWERVE ||
+    this == ManeuverType.HARSH_CORNERING || this == ManeuverType.STEERING_REVERSAL || this == ManeuverType.TAILGATING
 
 /** Small pill shown for a few seconds after an event: arrow for the side, short name, color. */
 @Composable
@@ -76,7 +82,7 @@ fun ManeuverChip(e: ManeuverEvent, modifier: Modifier = Modifier, onReject: (() 
     val color = maneuverColor(e.type)
     val arrow = when {
         e.type == ManeuverType.ABORTED_LANE_CHANGE -> "⇄"
-        e.type.braking && (e.side == 0 || !e.swerved) -> "!"
+        e.side == 0 || (e.type.braking && !e.swerved && e.type != ManeuverType.HARSH_CORNERING) -> "!"
         e.side > 0 -> "←"
         else -> "→"
     }
@@ -147,6 +153,8 @@ fun ManeuverReviewDialog(
                                     if (e.type.braking) listOfNotNull(
                                         e.peakDecelG?.let { "braking %.2f g".format(Locale.US, it) },
                                         e.minTtcS?.let { "TTC %.1f s".format(Locale.US, it) },
+                                        e.minHeadwayS?.takeIf { e.type == ManeuverType.TAILGATING }?.let { "gap %.1f s".format(Locale.US, it) },
+                                        e.peakLatG.takeIf { it > 0 && (e.type == ManeuverType.HARSH_CORNERING || e.type == ManeuverType.STEERING_REVERSAL) }?.let { "%.2f g".format(Locale.US, it) },
                                         if (e.swerved) "swerved" else null,
                                     ).joinToString(" · ")
                                     else "%.2f g · %.1f° · ".format(Locale.US, e.peakLatG, kotlin.math.abs(e.peakHeadingDeg)) +
@@ -203,7 +211,9 @@ fun maneuverFacts(e: ManeuverEvent, u: UnitPrefs, t: ManeuverTuning?): List<Pair
         e.minTtcS?.let { add("Shortest time to collision" to secs(it) + (e.leadLabel?.let { l -> " ($l)" } ?: "")) }
         e.minHeadwayS?.let { add("Closest gap ahead" to secs(it) + (e.minDistanceM?.let { m -> " · " + metres(m) } ?: "")) }
         if (e.type.braking) {
-            if (e.swerved) add("Swerved" to e.sideName + (e.swerveM?.let { " · " + metres(it) } ?: ""))
+            if (e.type == ManeuverType.HARSH_CORNERING || e.type == ManeuverType.STEERING_REVERSAL) add("Peak lateral" to "%.2f g".format(Locale.US, e.peakLatG))
+            if (e.type == ManeuverType.TAILGATING) add("Too close for" to secs(e.durationS))
+            if (e.swerved && e.type != ManeuverType.STEERING_REVERSAL) add("Swerved" to e.sideName + (e.swerveM?.let { " · " + metres(it) } ?: ""))
             e.laneCrossed?.let { if (it) add("Lane line" to "crossed") }
             if (e.minTtcS == null && e.peakDecelG != null) add("Road camera" to "no vehicle closing ahead")
             return@buildList

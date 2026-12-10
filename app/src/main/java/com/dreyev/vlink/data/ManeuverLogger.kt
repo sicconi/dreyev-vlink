@@ -263,9 +263,12 @@ class ManeuverLogger(
         // Pinned where the maneuver was halfway through.
         val mid = gpsAt((e.startMs + e.endMs) / 2)
         _review.value = _review.value + Reviewed(e.startMs, e, lat = mid?.first, lon = mid?.second)
-        _live.value = e
-        liveJob?.cancel()
-        liveJob = scope.launch { kotlinx.coroutines.delay(CHIP_MS); if (_live.value === e) _live.value = null }
+        // Following too close is a pattern for the trip summary, not a live alert.
+        if (e.type != com.dreyev.vlink.obd.ManeuverType.TAILGATING) {
+            _live.value = e
+            liveJob?.cancel()
+            liveJob = scope.launch { kotlinx.coroutines.delay(CHIP_MS); if (_live.value === e) _live.value = null }
+        }
         val where = gpsAt(e.startMs)
         fun f(v: Double?, digits: Int = 2) = v?.let { "%.${digits}f".format(Locale.US, it) } ?: ""
         d.ev.write(

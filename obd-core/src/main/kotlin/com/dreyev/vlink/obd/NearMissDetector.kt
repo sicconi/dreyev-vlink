@@ -49,6 +49,13 @@ data class NearMissSample(
  *    makes it a lane change into a tight gap. Gyro events from [ManeuverDetector] are matched to
  *    crossings with [annotate]; crossings the gyro missed are reported on their own.
  *
+ *  - **Harsh cornering**: speed × yaw rate ≥ [CORNER_G] for [CORNER_MS] (the phone's own lateral g
+ *    reads low in banked bends, so it isn't used).
+ *  - **Rapid steering reversal** (SHRP2's yaw trigger): yaw rate swings from ±[REVERSAL_DPS] to the
+ *    opposite ±[REVERSAL_DPS] within [REVERSAL_MS] at ≥ [REVERSAL_MIN_KMH], with no near miss around it.
+ *  - **Following too close**: gap to the vehicle ahead under [TAILGATE_S] for [TAILGATE_MS] at
+ *    ≥ [TAILGATE_MIN_KMH]; for the trip summary, not a live alert.
+ *
  * Times to collision are checked against our speed (a vehicle ahead can't close faster than we
  * drive plus a little), which drops most box-jitter TTCs. Feed [add] at ~20 Hz, in time order.
  */
@@ -91,6 +98,24 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
     }
     private val crossings = ArrayList<Crossing>()
 
+    private class Corner(val startMs: Long, val side: Int, val speedKmh: Double) { var endMs = startMs; var peakG = 0.0; var heldMs = 0L }
+    private var corner: Corner? = null
+    private var cornerQuietUntil = 0L
+
+    /** Last time the yaw rate was beyond +/-[REVERSAL_DPS], per sign. */
+    private var lastPosYawT = Long.MIN_VALUE / 2
+    private var lastNegYawT = Long.MIN_VALUE / 2
+    private class Reversal(val tMs: Long, val side: Int, val speedKmh: Double, val swingDps: Double)
+    private var reversal: Reversal? = null
+    private var reversalQuietUntil = 0L
+    /** Near-miss style events already reported (start, end): a reversal inside one is part of it. */
+    private val reported = ArrayDeque<Pair<Long, Long>>()
+
+    private class Tailgate(val startMs: Long, val speedKmh: Double) { var endMs = startMs; var minHeadway = 99.0; var minDist = 99.0; var label: String? = null; var okSince = 0L }
+    private var tailgate: Tailgate? = null
+    private var tailgateCandidate = 0L
+    private var tailgateQuietUntil = 0L
+
     fun add(s: NearMissSample) {
         now = s.timeMs
         hist.addLast(s)
@@ -108,6 +133,9 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
         val yawDev = s.yawDps - yawBase(s.timeMs)
         stepBrake(s, v, decel, yawDev)
         if (brake == null) { stepSwerve(s, v, yawDev); stepClose(s, v) }
+        stepCorner(s, v)
+        stepReversal(s, v)
+        if (newView && r != null) stepTailgate(s.timeMs, r, v)
         stepCrossings(s.timeMs)
     }
 
@@ -116,6 +144,9 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
         brake?.let { if (it.endMs == 0L) it.endMs = now; finishBrake(it) }; brake = null
         swerve?.let { finishSwerve(it) }; swerve = null
         close?.let { finishClose(it) }; close = null
+        corner?.let { if (it.heldMs >= CORNER_MS) finishCorner(it) }; corner = null
+        reversal?.let { finishReversal(it) }; reversal = null
+        tailgate?.let { if (it.endMs - it.startMs >= TAILGATE_MS) finishTailgate(it) }; tailgate = null
         for (c in crossings.toList()) { if (!c.finalized) finalizeCrossing(c); if (!c.claimed) emitCrossing(c) }
         crossings.clear()
     }
@@ -249,6 +280,91 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
         )
     }
 
+    // ---------------------------------------------------------------- harsh cornering
+
+    private fun stepCorner(s: NearMissSample, v: Double) {
+        val latG = v / 3.6 * s.yawDps * PI / 180 / G       // + = turning left
+        val c = corner
+        val strong = abs(latG) >= CORNER_G && v >= CORNER_MIN_KMH && !s.phoneMoving
+        if (c == null) {
+            if (strong && s.timeMs >= cornerQuietUntil) corner = Corner(s.timeMs, sign(latG).toInt(), v).also { it.peakG = abs(latG); it.heldMs = 50 }
+            return
+        }
+        if (strong && sign(latG).toInt() == c.side) { c.heldMs += 50; c.endMs = s.timeMs; if (abs(latG) > c.peakG) c.peakG = abs(latG) }
+        if (s.timeMs - c.endMs >= 1_000) { if (c.heldMs >= CORNER_MS) finishCorner(c); corner = null }
+    }
+
+    private fun finishCorner(c: Corner) {
+        cornerQuietUntil = c.endMs + 5_000
+        trace("harsh cornering ${if (c.side > 0) "left" else "right"}: %.2f g for %d ms".format(c.peakG, c.heldMs))
+        onEvent(ManeuverEvent(ManeuverType.HARSH_CORNERING, c.side, c.startMs, c.endMs, c.speedKmh, 0.0, 0.0, 0.0, c.peakG, 0.0, signaled = false, wrongSignal = false))
+    }
+
+    // ---------------------------------------------------------------- rapid steering reversal (SHRP2 yaw trigger)
+
+    private fun stepReversal(s: NearMissSample, v: Double) {
+        val t = s.timeMs
+        if (!s.phoneMoving) {
+            if (s.yawDps >= REVERSAL_DPS) lastPosYawT = t
+            if (s.yawDps <= -REVERSAL_DPS) lastNegYawT = t
+        }
+        if (reversal == null && v >= REVERSAL_MIN_KMH && t >= reversalQuietUntil && !s.phoneMoving) {
+            val side = when {
+                s.yawDps <= -REVERSAL_DPS && t - lastPosYawT <= REVERSAL_MS -> +1   // left, then snapped right
+                s.yawDps >= REVERSAL_DPS && t - lastNegYawT <= REVERSAL_MS -> -1
+                else -> 0
+            }
+            if (side != 0) { reversal = Reversal(t, side, v, abs(s.yawDps)); reversalQuietUntil = t + 4_000 }
+        }
+        // Wait for any braking or swerve event around it to be reported first.
+        reversal?.let { if (t - it.tMs >= 3_000 + POST_MS) { finishReversal(it); reversal = null } }
+        while (reported.isNotEmpty() && t - reported.first().second > 20_000) reported.removeFirst()
+    }
+
+    private fun finishReversal(r: Reversal) {
+        if (reported.any { r.tMs in (it.first - 2_000)..(it.second + 2_000) }) { trace("steering reversal at ${r.tMs}: part of a reported event"); return }
+        trace("rapid steering reversal (first ${if (r.side > 0) "left" else "right"}) at %.0f km/h".format(r.speedKmh))
+        onEvent(
+            ManeuverEvent(
+                ManeuverType.STEERING_REVERSAL, r.side, r.tMs - REVERSAL_MS, r.tMs, r.speedKmh, 0.0, 0.0, 0.0,
+                r.swingDps * PI / 180 * r.speedKmh / 3.6 / G, 0.0, signaled = false, wrongSignal = false, swerved = true,
+            ),
+        )
+    }
+
+    // ---------------------------------------------------------------- following too close
+
+    private fun stepTailgate(t: Long, r: RoadView, v: Double) {
+        val d = r.leadDistanceM
+        val hw = if (d != null && d >= 0 && v >= TAILGATE_MIN_KMH) d / (v / 3.6) else null
+        val close = hw != null && hw < TAILGATE_S
+        val tg = tailgate
+        if (tg == null) {
+            if (!close) { tailgateCandidate = 0L; return }
+            if (tailgateCandidate == 0L) tailgateCandidate = t
+            if (t - tailgateCandidate >= TAILGATE_MS && t >= tailgateQuietUntil) tailgate = Tailgate(tailgateCandidate, v)
+            return
+        }
+        if (close) {
+            tg.endMs = t; tg.okSince = 0L
+            if (hw!! < tg.minHeadway) { tg.minHeadway = hw; tg.minDist = d!!; tg.label = r.leadLabel }
+        } else {
+            if (tg.okSince == 0L) tg.okSince = t
+            if (t - tg.okSince >= 2_000) { finishTailgate(tg); tailgate = null; tailgateCandidate = 0L }
+        }
+    }
+
+    private fun finishTailgate(tg: Tailgate) {
+        tailgateQuietUntil = tg.endMs + 30_000
+        trace("following too close for %.0f s: gap down to %.2f s".format((tg.endMs - tg.startMs) / 1000.0, tg.minHeadway))
+        onEvent(
+            ManeuverEvent(
+                ManeuverType.TAILGATING, 0, tg.startMs, tg.endMs, tg.speedKmh, 0.0, 0.0, 0.0, 0.0, 0.0, signaled = false, wrongSignal = false,
+                minHeadwayS = tg.minHeadway, minDistanceM = tg.minDist, leadLabel = tg.label,
+            ),
+        )
+    }
+
     // ---------------------------------------------------------------- lane changes seen by the camera
 
     private fun onOffset(t: Long, o: Double, s: NearMissSample) {
@@ -355,6 +471,7 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
 
     private fun emit(e: ManeuverEvent, quiet: Boolean = true) {
         if (quiet) quietUntil = maxOf(quietUntil, e.endMs + QUIET_MS)
+        reported.addLast(e.startMs to e.endMs)
         onEvent(e)
     }
 
@@ -467,5 +584,17 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
         const val QUICK_S = 2.5
         const val QUICK_MPS = 1.4
         const val CAMERA_LANE_MIN_KMH = 30.0
+        // Harsh cornering (telematics practice ~0.3-0.45 g for cars).
+        const val CORNER_G = 0.40
+        const val CORNER_MS = 500L
+        const val CORNER_MIN_KMH = 20.0
+        // SHRP2 yaw-rate trigger: +-8 deg/s to the opposite +-8 deg/s within 0.75 s, at 30 mph or more.
+        const val REVERSAL_DPS = 8.0
+        const val REVERSAL_MS = 750L
+        const val REVERSAL_MIN_KMH = 48.0
+        // Following too close: gap under 0.6 s for 3 s at 40 mph or more.
+        const val TAILGATE_S = 0.6
+        const val TAILGATE_MS = 3_000L
+        const val TAILGATE_MIN_KMH = 64.0
     }
 }

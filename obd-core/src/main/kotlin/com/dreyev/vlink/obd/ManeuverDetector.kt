@@ -34,6 +34,10 @@ enum class ManeuverType(val label: String, val severity: Int) {
     DRIFT_CORRECTED("Drift, then correction", 5),
     // From the road camera + braking ([NearMissDetector]); need the camera running during the trip.
     HARD_BRAKE("Hard braking", 3),
+    HARSH_CORNERING("Harsh cornering", 2),
+    STEERING_REVERSAL("Rapid steering reversal", 3),
+    /** Trip summary only (no chip): a risk pattern, not a near miss. */
+    TAILGATING("Following too close", 2),
     UNSAFE_LANE_CHANGE("Lane change into a tight gap", 5),
     CLOSE_CALL("Close call: very short time to collision", 6),
     EVASIVE_SWERVE("Swerve to avoid a vehicle ahead", 6),
@@ -619,6 +623,9 @@ data class ManeuverTuning(
                     ManeuverType.ABORTED_LANE_CHANGE -> 2.5
                     ManeuverType.DRIFT_CORRECTED -> 4.0
                     ManeuverType.HARD_BRAKE -> 2.0
+                    ManeuverType.HARSH_CORNERING -> 1.5
+                    ManeuverType.STEERING_REVERSAL -> 2.5
+                    ManeuverType.TAILGATING -> 1.0
                     ManeuverType.UNSAFE_LANE_CHANGE -> 4.0
                     ManeuverType.CLOSE_CALL, ManeuverType.EVASIVE_SWERVE -> 5.0
                     ManeuverType.NEAR_MISS, ManeuverType.NEAR_MISS_SWERVE -> 6.0
