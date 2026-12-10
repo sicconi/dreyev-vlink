@@ -108,6 +108,8 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-video:1.4.1")
     implementation("com.google.guava:guava:33.3.1-android")
+    // WebSocket for the Gemini Live API (spoken answers).
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Live vehicle detection (on-phone, offline)
     implementation("com.google.mediapipe:tasks-vision:1.3.0")
     // Lane model (TwinLiteNet) runs on the plain LiteRT interpreter, on the GPU when available.

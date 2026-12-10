@@ -314,6 +314,14 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                     Switch(settings.wakeQuiet, { v -> scope.launch { app.settingsRepo.setWakeQuiet(v) } },
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
                 }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Gemini voice answers", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Questions get a faster, natural spoken answer from Gemini Live. Turn off to use the phone's own voice. Quick commands (pages, settings, mark) always run on the phone.", color = C.textFaint, fontSize = 11.sp)
+                    }
+                    Switch(settings.liveVoice, { v -> scope.launch { app.settingsRepo.setLiveVoice(v) } },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
                 Text("Tap the mic next to Settings and speak. Answers are read aloud and shown at the top. Questions go to Google Gemini with the car's current readings.", color = C.textFaint, fontSize = 12.sp)
                 ActionButton("Teach “Hey Drive” your voice (3 min)", C.obd) { showVoice = true }
                 VoiceHelp.forEach { (title, body) ->

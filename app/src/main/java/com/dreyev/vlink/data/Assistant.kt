@@ -57,6 +57,9 @@ class Assistant(private val app: VLinkApp) {
     val hasKey get() = BuildConfig.GEMINI_API_KEY.isNotEmpty()
 
     private val gemini = GeminiAssistant(BuildConfig.GEMINI_API_KEY, ::post, ::runTool)
+    /** Gemini Live: Gemini's own voice, one session per conversation. The old path is the fallback. */
+    private val live = com.dreyev.vlink.obd.GeminiLive(BuildConfig.GEMINI_API_KEY, LiveSocketFactory(app.packageName) { signingSha1() }::connect, ::runTool)
+    private val player = LivePlayer()
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -104,7 +107,7 @@ class Assistant(private val app: VLinkApp) {
     /** [rest]: what was said after "Hey Drive" in the same breath, asked right away; else listen for it. */
     private fun onWakeHeard(rest: String) {
         _wakeOn.value = false
-        tts?.stop()
+        tts?.stop(); stopLive()
         convo = true; heardInSession = false; wakeSession = true
         if (rest.length > 2) { warmUpTts(); ask(rest) }
         // Give the wake recognizer a moment to let go of the microphone.
@@ -128,6 +131,7 @@ class Assistant(private val app: VLinkApp) {
     /** Close the conversation quietly and go back to waiting for "Hey Drive". */
     private fun endConvo() {
         convo = false
+        live.close()
         main.removeCallbacks(followTimeout)
         recognizer?.cancel()
         if (_state.value is State.Listening) _state.value = State.Idle
@@ -151,16 +155,17 @@ class Assistant(private val app: VLinkApp) {
     fun toggle() {
         when (_state.value) {
             is State.Listening, is State.Thinking -> cancel()
-            else -> { tts?.stop(); convo = false; listen() }
+            else -> { tts?.stop(); stopLive(); convo = false; listen() }
         }
     }
 
-    fun dismiss() { convo = false; main.removeCallbacks(followTimeout); cancel(); _state.value = State.Idle }
+    fun dismiss() { convo = false; main.removeCallbacks(followTimeout); cancel(); live.close(); _state.value = State.Idle }
 
     private fun cancel() {
         recognizer?.cancel()
         job?.cancel()
         tts?.stop()
+        stopLive()
         if (_state.value is State.Listening || _state.value is State.Thinking) _state.value = State.Idle
     }
 
@@ -234,6 +239,7 @@ class Assistant(private val app: VLinkApp) {
         _state.value = State.Thinking(question)
         job = app.scope.launch {
             val t0 = System.currentTimeMillis()
+            if (app.settings.value.liveVoice && askLive(question, t0)) return@launch
             try {
                 val answer = gemini.ask(question, snapshot())
                 AppLog.event("assistant (${gemini.modelName}, ${System.currentTimeMillis() - t0} ms): \"$question\" -> \"$answer\"")
@@ -248,6 +254,56 @@ class Assistant(private val app: VLinkApp) {
                 convo = false
                 _state.value = State.Error(msg, question)
             }
+        }
+    }
+
+    /** Live answer playing (or being received). */
+    private var liveSpeaking = false
+
+    private fun stopLive() {
+        player.stop()
+        if (liveSpeaking) { liveSpeaking = false; _speaking.value = false }
+    }
+
+    /**
+     * Gemini Live: the answer is spoken in Gemini's voice as it streams in. Returns false when Live
+     * can't answer (no model, quota, network) so the old way (REST + the phone's voice) is used.
+     */
+    private suspend fun askLive(question: String, t0: Long): Boolean {
+        var done = false
+        var heard = false
+        try {
+            player.begin()
+            val reply = live.ask(question, snapshot()) { pcm ->
+                if (!heard) {
+                    heard = true
+                    main.post { liveSpeaking = true; _speaking.value = true }
+                    val ms = System.currentTimeMillis() - t0
+                    AppLog.event("assistant live: first audio after $ms ms")
+                    if (_state.value is State.Thinking) _state.value = State.Answer(question, "…", "${prettyModel(live.modelName ?: "")} · ${"%.1f".format(Locale.US, ms / 1000.0)} s")
+                }
+                player.write(pcm)
+            }
+            done = true
+            val ms = System.currentTimeMillis() - t0
+            AppLog.event("assistant (${reply.model}, $ms ms, ${reply.audioBytes / 48} ms of audio${if (reply.tools.isNotEmpty()) ", tools ${reply.tools}" else ""}): \"$question\" -> \"${reply.text}\"")
+            val text = reply.text.ifEmpty { if (reply.tools.isNotEmpty()) "Done." else "…" }
+            val via = (_state.value as? State.Answer)?.via ?: "${prettyModel(reply.model)} · ${"%.1f".format(Locale.US, ms / 1000.0)} s"
+            _state.value = State.Answer(question, text, via)
+            if (!heard) { withContext(Dispatchers.Main) { speak(text) }; return true }   // tool-only turn: the phone says "Done."
+            player.finish { main.post { if (liveSpeaking) { liveSpeaking = false; _speaking.value = false; afterSpeech() } } }
+            return true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.event("assistant live failed (${e.message}), answering the old way")
+            player.stop()
+            if (heard) { withContext(Dispatchers.Main) { liveSpeaking = false; _speaking.value = false } }
+            _state.value = State.Thinking(question)
+            return false
+        } finally {
+            // Cut off mid-answer (mic tapped, closed): the session may still be sending this turn.
+            if (!done) live.close()
         }
     }
 
@@ -309,7 +365,7 @@ class Assistant(private val app: VLinkApp) {
             System.currentTimeMillis() - f.timeMs, imperial, f.fps)
     }
 
-    /** "gemini-3.5-flash-lite" -> "3.5 Flash Lite". */
+    /** "gemini-3.5-flash-lite" -> "3.5 Flash Lite"; "gemini-4-live" -> "4 Live". */
     private fun prettyModel(id: String) = id.removePrefix("gemini-").split('-')
         .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
 

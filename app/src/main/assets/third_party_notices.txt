@@ -3,7 +3,7 @@ dreyev VLink: open-source and third-party notices
 This app is built with the open-source software below. Each is used under its license; the
 full license texts follow the lists.
 
-== Apache License 2.0 (139 libraries) ==
+== Apache License 2.0 (140 libraries) ==
 AndroidX (Jetpack Compose, CameraX, Android for Cars App Library, DataStore, Lifecycle, ...),
 Kotlin, MediaPipe Tasks, LiteRT (TensorFlow Lite), Guava, Maps Compose and their dependencies:
   - androidx.activity:activity 1.9.3
@@ -130,8 +130,9 @@ Kotlin, MediaPipe Tasks, LiteRT (TensorFlow Lite), Guava, Maps Compose and their
   - com.google.maps.android:maps-ktx 5.1.1
   - com.google.mediapipe:tasks-core 1.3.0
   - com.google.mediapipe:tasks-vision 1.3.0
-  - com.squareup.okio:okio 3.4.0
-  - com.squareup.okio:okio-jvm 3.4.0
+  - com.squareup.okhttp3:okhttp 4.12.0
+  - com.squareup.okio:okio 3.6.0
+  - com.squareup.okio:okio-jvm 3.6.0
   - javax.inject:javax.inject 1
   - org.jetbrains:annotations 23.0.0
   - org.jetbrains.kotlin:kotlin-android-extensions-runtime 1.9.22
@@ -139,7 +140,7 @@ Kotlin, MediaPipe Tasks, LiteRT (TensorFlow Lite), Guava, Maps Compose and their
   - org.jetbrains.kotlin:kotlin-stdlib 2.1.21
   - org.jetbrains.kotlin:kotlin-stdlib-common 2.1.21
   - org.jetbrains.kotlin:kotlin-stdlib-jdk7 2.0.21
-  - org.jetbrains.kotlin:kotlin-stdlib-jdk8 1.8.0
+  - org.jetbrains.kotlin:kotlin-stdlib-jdk8 1.9.10
   - org.jetbrains.kotlinx:kotlinx-coroutines-android 1.9.0
   - org.jetbrains.kotlinx:kotlinx-coroutines-bom 1.9.0
   - org.jetbrains.kotlinx:kotlinx-coroutines-core 1.9.0
