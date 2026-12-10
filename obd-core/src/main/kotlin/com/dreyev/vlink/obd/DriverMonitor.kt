@@ -71,6 +71,13 @@ data class DriverState(
     /** Where the driver looks now, relative to the learned road direction (degrees). */
     val yawOffDeg: Double?,
     val pitchOffDeg: Double?,
+    /** This frame's eye closure score (0 open .. 1 shut) and the level taken as closed for this driver. */
+    val eyeScore: Double? = null,
+    val closedLevel: Double = DriverMonitor.CLOSED,
+    /** Seconds since the last microsleep, if one happened in the last 5 minutes. */
+    val lastMicrosleepAgoS: Double? = null,
+    /** Why the state is Drowsy / Tired, in words. */
+    val reason: String? = null,
 )
 
 /**
@@ -98,11 +105,15 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
     private var lastFaceT = -1L
     private var off = false
     private var road: Pair<Double, Double>? = null
+    /** Recent eye scores with a face (for this driver's "open" level). */
+    private val scores = ArrayDeque<Double>()
+    private var closedLevel = CLOSED
     var state: DriverState? = null; private set
 
     fun reset() {
         history.clear(); dirs.clear(); blinks.clear(); sleeps.clear(); glances.clear()
         closedSince = -1; offSince = -1; lastFaceT = -1; off = false; road = null; state = null; lastDirT = 0
+        scores.clear(); closedLevel = CLOSED
     }
 
     fun add(s: FaceSample): DriverState {
@@ -114,7 +125,7 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         if (s.face) {
             lastFaceT = t
             // Calibrate: ~4 directions a second while driving with eyes open, last CAL_N kept.
-            if (s.eyeClosed < CLOSED && t - lastDirT >= 250 && (s.speedKmh >= CAL_KMH || dirs.size < CAL_MIN)) {
+            if (s.eyeClosed < closedLevel && t - lastDirT >= 250 && (s.speedKmh >= CAL_KMH || dirs.size < CAL_MIN)) {
                 lastDirT = t
                 dirs.addLast(yaw to pitch); while (dirs.size > CAL_N) dirs.removeFirst()
                 if (dirs.size >= CAL_MIN) road = median(dirs.map { it.first }) to median(dirs.map { it.second })
@@ -128,7 +139,14 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
             // Eyes look shut when glancing far down (at the phone, the console): count that as
             // looking away, not as eyes closed.
             val lookingDown = (pitchOff ?: 0.0) < -DOWN_DEG
-            closed = s.eyeClosed >= CLOSED && !lookingDown
+            // Some eyes look half shut to the model even when open (shape, glasses, a camera
+            // below eye level): "closed" is measured from this driver's usual open level.
+            scores.addLast(s.eyeClosed); while (scores.size > SCORE_N) scores.removeFirst()
+            if (scores.size >= 30) {
+                val open = scores.sorted()[scores.size / 5]
+                closedLevel = (open + CLOSED_ABOVE_OPEN).coerceIn(CLOSED, CLOSED_MAX)
+            }
+            closed = s.eyeClosed >= closedLevel && !lookingDown
         } else if (lastFaceT >= 0 && t - lastFaceT > FACE_LOST_MS) {
             off = false
         }
@@ -163,7 +181,8 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         val blinkRate = if (faceS60 >= PERCLOS_MIN_S) blinks.size * 60.0 / faceS60 else null
         val meanBlink = blinks.takeIf { it.isNotEmpty() }?.map { it.second.toDouble() }?.average()
         val closedNowMs = if (closedSince >= 0) t - closedSince else 0L
-        val recentSleep = sleeps.any { t - it.first <= 60_000 } || closedNowMs >= MICROSLEEP_MS
+        val lastSleep = sleeps.lastOrNull()?.first
+        val recentSleep = (lastSleep != null && t - lastSleep <= MICROSLEEP_HOLD_MS) || closedNowMs >= MICROSLEEP_MS
         val noFace = lastFaceT < 0 || t - lastFaceT > FACE_LOST_MS
         val recentLong = glances.any { t - it.first <= 5_000 && it.second >= LONG_GLANCE_MS }
         val attention = when {
@@ -175,9 +194,16 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
             isOff -> Attention.GLANCING
             else -> Attention.ATTENTIVE
         }
+        val reason = when {
+            closedNowMs >= MICROSLEEP_MS -> "eyes closed %.1f s".format(closedNowMs / 1000.0)
+            recentSleep && lastSleep != null -> "microsleep %.0f s ago".format((t - lastSleep) / 1000.0)
+            (perclos ?: 0.0) >= PERCLOS_TIRED -> "eyes closed %.0f%% of the last minute".format((perclos ?: 0.0) * 100)
+            else -> null
+        }
         return DriverState(
             t, attention, s.face, if (s.face && road != null) !isOff else null, closed, glanceNow, longest, offRoad30,
             perclos, blinkRate, meanBlink, sleeps.size + if (closedNowMs >= MICROSLEEP_MS) 1 else 0, yawOff, pitchOff,
+            if (s.face) s.eyeClosed else null, closedLevel, lastSleep?.let { (t - it) / 1000.0 }, reason,
         ).also { state = it }
     }
 
@@ -226,6 +252,12 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
     companion object {
         /** Eye closure score (face model blendshape, 0..1) taken as closed. Tune with drive logs. */
         const val CLOSED = 0.55
+        /** Closed = at least this much above the driver's usual open score (capped at [CLOSED_MAX]). */
+        const val CLOSED_ABOVE_OPEN = 0.30
+        const val CLOSED_MAX = 0.80
+        const val SCORE_N = 300        // ~30 s at 10 frames a second
+        /** Drowsy stays on this long after a microsleep. */
+        const val MICROSLEEP_HOLD_MS = 30_000L
         const val OFF_DEG = 18.0
         const val ON_DEG = 12.0
         const val DOWN_DEG = 25.0

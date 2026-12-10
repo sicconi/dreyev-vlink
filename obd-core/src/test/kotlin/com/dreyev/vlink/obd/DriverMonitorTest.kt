@@ -115,4 +115,28 @@ class DriverMonitorTest {
         // Before the camera ran: unchanged.
         assertNull(DriverMonitor().annotate(e).driverLook)
     }
+
+    @Test
+    fun eyesThatLookHalfShutStillCountAsOpen() {
+        val m = DriverMonitor()
+        // This driver's open eyes score 0.6 (camera below eye level); real blinks reach 0.95.
+        val s = run(m, 0, 70_000) { t -> road(t, if (t % 4000 < 150) 0.95 else 0.6) }
+        assertEquals(Attention.ATTENTIVE, s.attention)
+        assertTrue(!s.eyesClosed)
+        assertTrue(s.closedLevel in 0.75..0.85, "level ${s.closedLevel}")
+        assertTrue((s.perclos ?: 1.0) < 0.06)
+    }
+
+    @Test
+    fun drowsyAfterMicrosleepClearsAfterThirtySeconds() {
+        val m = DriverMonitor()
+        run(m, 0, 30_000, f = ::normal)
+        run(m, 30_100, 31_000) { t -> road(t, 0.9) }
+        val soon = run(m, 31_100, 45_000, f = ::normal)
+        assertEquals(Attention.DROWSY, soon.attention)
+        assertTrue(soon.reason!!.startsWith("microsleep"), soon.reason)
+        val later = run(m, 45_100, 62_000, f = ::normal)
+        assertEquals(Attention.ATTENTIVE, later.attention)
+        assertEquals(1, later.microsleeps5Min)
+    }
 }

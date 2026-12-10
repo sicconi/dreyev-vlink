@@ -381,7 +381,8 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
             ) {
                 androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize())
                 androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                    val c = attentionColor(st?.attention)
+                    // Eye points: green = eyes open, red = closed (this frame).
+                    val c = when { st?.face != true -> Color(0xFFB0B0B0); st.eyesClosed -> TtcRed; else -> Color(0xFF4CD964) }
                     v.eyes.forEach { (x, y) -> drawCircle(c, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)) }
                 }
             }
@@ -390,9 +391,11 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
         else if (st == null) Text("Starting the cabin camera…", color = Color.White, fontSize = 12.sp)
         else {
             Text(st.attention.label, color = attentionColor(st.attention), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            st.reason?.takeIf { st.attention == com.dreyev.vlink.obd.Attention.DROWSY || st.attention == com.dreyev.vlink.obd.Attention.TIRED }
+                ?.let { Text(it, color = attentionColor(st.attention), fontSize = 11.sp, lineHeight = 13.sp) }
             val lines = buildList {
+                st.eyeScore?.let { add((if (st.eyesClosed) "Eyes closed" else "Eyes open") + " · %.0f%% (closed ≥ %.0f%%)".format(it * 100, st.closedLevel * 100)) }
                 if (st.glanceS >= 0.3) add("Looking away %.1f s".format(st.glanceS))
-                if (st.eyesClosed) add("Eyes closed")
                 st.perclos?.let { add("Eyes closed %.0f%% (1 min)".format(it * 100)) }
                 st.blinksPerMin?.let { b -> add("%.0f blinks/min".format(b) + (st.meanBlinkMs?.let { " · %.0f ms".format(it) } ?: "")) }
                 if (st.longestGlance30S >= 1.0) add("Longest look away %.1f s".format(st.longestGlance30S))
