@@ -1,0 +1,335 @@
+package com.dreyev.vlink.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.dreyev.vlink.VLinkApp
+import com.dreyev.vlink.data.LiveDetector
+import com.dreyev.vlink.obd.TrackedVehicle
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+private val TtcRed = Color(0xFFFF4D4D)
+private val TtcAmber = Color(0xFFFFB020)
+private val TtcGreen = Color(0xFF3DDC84)
+private val SignBlue = Color(0xFF7FD3FF)
+/** The area where objects count as "in our path" (TTC colors, Ahead): a light amber tint. */
+private val PathFill = Color(0x30FFB020)
+/** Our lane between its two lines: a light green. */
+private val LaneFill = Color(0x243DDC84)
+private val LaneLineColor = Color(0xFF7CFFB2)
+
+/** Box color: traffic lights and stop signs blue; anything else by its time to collision. */
+fun boxColor(v: TrackedVehicle): Color = if (v.group == com.dreyev.vlink.obd.ObjectGroup.SIGN) SignBlue else ttcColor(v.ttcS)
+
+/** Box color: red under 2 s to collision, amber under 4 s, green otherwise. */
+fun ttcColor(ttc: Float?): Color = when {
+    ttc == null -> TtcGreen
+    ttc < 2f -> TtcRed
+    ttc < 4f -> TtcAmber
+    else -> TtcGreen
+}
+
+/** Cut-in: red when the vehicle will be in our lane within 1.5 s, amber otherwise. */
+fun cutInColor(c: com.dreyev.vlink.obd.CutInEstimator.CutIn): Color = if (c.enterS < 1.5f) TtcRed else TtcAmber
+
+/** In our path: in our lane when the lane lines are known, else in the middle third of the frame. */
+fun inPath(f: LiveDetector.Frame, v: TrackedVehicle): Boolean = f.inPath(v)
+
+/** The object straight ahead: the nearest one in our path (signs aside). */
+fun vehicleAhead(f: LiveDetector.Frame): TrackedVehicle? = f.ahead()
+
+/** "0.4 m right" of the lane center, or "centered". */
+fun laneText(offsetM: Float): String = when {
+    abs(offsetM) < 0.2f -> "centered"
+    offsetM > 0 -> "%.1f m right".format(offsetM)
+    else -> "%.1f m left".format(-offsetM)
+}
+
+/** Camera page: asks for the camera, runs the detector while the page is on screen. */
+@Composable
+fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    val frame by app.vision.frame.collectAsState()
+    val error by app.vision.error.collectAsState()
+    if (granted) {
+        val owner = LocalLifecycleOwner.current
+        val view = LocalView.current
+        DisposableEffect(owner) {
+            @Suppress("DEPRECATION")
+            val rotation = view.display?.rotation ?: (ctx.getSystemService(WindowManager::class.java).defaultDisplay.rotation)
+            val obs = LifecycleEventObserver { _, e ->
+                if (e == Lifecycle.Event.ON_START) app.vision.start(LiveDetector.USER_PAGE, rotation)
+                if (e == Lifecycle.Event.ON_STOP) app.vision.stop(LiveDetector.USER_PAGE)
+            }
+            owner.lifecycle.addObserver(obs)
+            if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) app.vision.start(LiveDetector.USER_PAGE, rotation)
+            onDispose { owner.lifecycle.removeObserver(obs); app.vision.stop(LiveDetector.USER_PAGE) }
+        }
+        // Watching the camera isn't touching the screen: keep it on while this page is open
+        // (elsewhere the phone's own screen timeout applies).
+        DisposableEffect(view) {
+            view.keepScreenOn = true
+            onDispose { view.keepScreenOn = false }
+        }
+        // The app handles rotation itself (no restart), so tell the camera when the phone turns.
+        val orientation = androidx.compose.ui.platform.LocalConfiguration.current.orientation
+        androidx.compose.runtime.LaunchedEffect(orientation) { view.display?.rotation?.let { app.vision.setRotation(it) } }
+        val settings by app.settings.collectAsState()
+        androidx.compose.runtime.LaunchedEffect(settings.visionAccurate) { app.vision.setAccurate(settings.visionAccurate) }
+        androidx.compose.runtime.LaunchedEffect(settings.visionGpu) { app.vision.setGpu(settings.visionGpu) }
+        androidx.compose.runtime.LaunchedEffect(settings.visionLanes) { app.vision.setLanes(settings.visionLanes) }
+        val gpuCrashed by app.vision.gpuCrashed.collectAsState()
+        // After a GPU crash the setting goes back to CPU, so the page opens without crashing again.
+        androidx.compose.runtime.LaunchedEffect(gpuCrashed) { if (gpuCrashed != null) app.settingsRepo.setVisionGpu(false) }
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        CameraView(frame, error, modifier, settings.units.temp == com.dreyev.vlink.obd.TempUnit.F,
+            gpuNote = gpuCrashed?.let { "The GPU crashed the app last time, so the camera is back on CPU." },
+            gpuOn = settings.visionGpu && gpuCrashed == null, lanesOn = settings.visionLanes, lanesDraw = settings.visionLanesDraw, laneArea = settings.visionLaneArea, laneFill = settings.visionLaneFill,
+            onLaneFill = { v -> scope.launch { app.settingsRepo.setVisionLaneFill(v) } },
+            onLanes = { on, lines, area -> scope.launch { app.settingsRepo.setVisionLanes(on); app.settingsRepo.setVisionLanesDraw(lines); app.settingsRepo.setVisionLaneArea(area) } },
+            onGpu = { v -> if (v) app.vision.retryGpu(); scope.launch { app.settingsRepo.setVisionGpu(v) } }) { v ->
+            scope.launch { app.settingsRepo.setVisionAccurate(v) }
+        }
+    } else {
+        Column(modifier.fillMaxSize().background(C.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("The Camera page finds vehicles ahead with the rear camera, on the phone (nothing is uploaded).", color = C.text, fontSize = 18.sp, textAlign = TextAlign.Center)
+            ActionButton("Allow camera", C.obd, filled = true) { ask.launch(Manifest.permission.CAMERA) }
+        }
+    }
+}
+
+/** The camera frame with a box, type, distance and time to collision on each vehicle. */
+@Composable
+fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, gpuNote: String? = null, gpuOn: Boolean = false, lanesOn: Boolean = true, lanesDraw: Boolean = true, laneArea: Boolean = true, laneFill: Boolean = true, onLaneFill: ((Boolean) -> Unit)? = null,
+    onLanes: ((on: Boolean, lines: Boolean, area: Boolean) -> Unit)? = null,
+    onGpu: ((Boolean) -> Unit)? = null, onAccurate: ((Boolean) -> Unit)? = null) {
+    val tm = rememberTextMeasurer()
+    Box(modifier.fillMaxSize().background(Color.Black)) {
+        if (frame == null) {
+            Text(error ?: "Starting camera…", color = Color.White, fontSize = 18.sp, modifier = Modifier.align(Alignment.Center))
+        } else {
+            Canvas(Modifier.fillMaxSize()) {
+                val img = frame.image
+                val k = min(size.width / img.width, size.height / img.height)
+                val dw = img.width * k; val dh = img.height * k
+                val ox = (size.width - dw) / 2; val oy = (size.height - dh) / 2
+                drawImage(img.asImageBitmap(), dstOffset = IntOffset(ox.toInt(), oy.toInt()), dstSize = IntSize(dw.toInt(), dh.toInt()))
+                // The lane model's own view: every marking it sees (yellow) and the road (faint blue).
+                // Lines and area can each be hidden: the lanes still decide what's in our path and
+                // what cuts in, they just aren't drawn.
+                val ov = frame.laneOverlay.takeIf { lanesDraw }; val rc = frame.laneRect
+                if (ov != null && rc != null) drawImage(
+                    ov.asImageBitmap(), dstOffset = IntOffset((ox + rc.left * k).toInt(), (oy + rc.top * k).toInt()),
+                    dstSize = IntSize((rc.width() * k).toInt(), (rc.height() * k).toInt()),
+                )
+                frame.lanes?.let { ln ->
+                    val p = { x: Float, y: Float -> Offset(ox + x * k, oy + y * k) }
+                    val l = ln.left; val rt = ln.right
+                    // Our lane, line to line.
+                    if (laneFill && l != null && rt != null) {
+                        val y0 = ln.yTop
+                        val ya = (0..16).map { y0 + (ln.yBottom - y0) * it / 16f }
+                        val path = androidx.compose.ui.graphics.Path().apply {
+                            ya.forEachIndexed { i, y -> p(ln.xAt(l, y), y).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
+                            ya.reversed().forEach { y -> p(ln.xAt(rt, y), y).let { lineTo(it.x, it.y) } }
+                            close()
+                        }
+                        drawPath(path, LaneFill)
+                    }
+                    // The "in our path" area: exactly what [LaneResult.inLane] tests (line to line,
+                    // below the horizon).
+                    if (laneArea && l != null && rt != null) {
+                        val y0 = max(ln.yTop, ln.horizonY)
+                        val ya = (0..16).map { y0 + (ln.yBottom - y0) * it / 16f }
+                        val path = androidx.compose.ui.graphics.Path().apply {
+                            ya.forEachIndexed { i, y -> p(ln.xAt(l, y), y).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
+                            ya.reversed().forEach { y -> p(ln.xAt(rt, y), y).let { lineTo(it.x, it.y) } }
+                            close()
+                        }
+                        drawPath(path, PathFill)
+                    }
+                    // Our lane's lines: solid where seen, dashed where guessed.
+                    val ys = (0..16).map { ln.yTop + (ln.yBottom - ln.yTop) * it / 16f }
+                    if (lanesDraw) for (line in listOfNotNull(l, rt)) {
+                        val path = androidx.compose.ui.graphics.Path().apply {
+                            ys.forEachIndexed { i, y -> p(ln.xAt(line, y), y).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
+                        }
+                        drawPath(
+                            path, LaneLineColor,
+                            style = Stroke(
+                                4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                                pathEffect = if (line.inferred) androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(14.dp.toPx(), 10.dp.toPx())) else null,
+                            ),
+                        )
+                    }
+                }
+                val label = TextStyle(color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                // Farthest first, so the nearest vehicle's label is drawn on top.
+                for (v in frame.vehicles.sortedByDescending { it.distanceM ?: 0f }) {
+                    if (v.hits < 2) continue
+                    val b = v.box
+                    // Outside our path (next lane, sidewalk): thinner and faded, never red.
+                    val mine = v.group == com.dreyev.vlink.obd.ObjectGroup.SIGN || inPath(frame, v)
+                    val cut = if (mine) null else frame.cutIns[v.id]
+                    val col = when {
+                        cut != null -> cutInColor(cut)
+                        mine -> boxColor(v)
+                        else -> Color(0xFFB8C2CC).copy(alpha = 0.75f)
+                    }
+                    val tl = Offset(ox + b.left * k, oy + b.top * k)
+                    drawRect(col, tl, Size(b.width * k, b.height * k), style = Stroke(if (mine || cut != null) 3.dp.toPx() else 1.5.dp.toPx()))
+                    val text = buildString {
+                        append(b.label)
+                        v.distanceM?.let { append(" · %.0f m".format(it)) }
+                        if (cut != null) append(" · cutting in %.1f s".format(cut.enterS))
+                        else v.ttcS?.let { append(" · TTC %.1f s".format(it)) }
+                    }
+                    val m = tm.measure(text, label)
+                    val ty = (tl.y - m.size.height - 2.dp.toPx()).coerceAtLeast(oy)
+                    val lw = m.size.width + 8.dp.toPx()
+                    val tx = tl.x.coerceAtMost(size.width - lw).coerceAtLeast(0f)
+                    drawRect(col, Offset(tx, ty), Size(lw, m.size.height.toFloat()))
+                    drawText(m, topLeft = Offset(tx + 4.dp.toPx(), ty))
+                }
+            }
+            Column(Modifier.align(Alignment.TopStart).padding(12.dp).widthIn(max = 175.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val card = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000)).padding(horizontal = 14.dp, vertical = 8.dp)
+                vehicleAhead(frame)?.let { v ->
+                    Column(card) {
+                        Text("Ahead in lane", color = Color(0xFFB8C2CC), fontSize = 14.sp)
+                        Text("%.0f m".format(v.distanceM), color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                        Text(v.ttcS?.let { "TTC %.1f s".format(it) } ?: "not closing", color = ttcColor(v.ttcS), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                // The soonest vehicle moving into our lane: side, time until it's in, and its gap.
+                val soonest = frame.vehicles.mapNotNull { v -> frame.cutIns[v.id]?.let { v to it } }.minByOrNull { it.second.enterS }
+                soonest?.let { (v, c) ->
+                    val side = if ((v.box.left + v.box.right) / 2 < frame.image.width / 2f) "left" else "right"
+                    Column(card) {
+                        Text("Cut-in from $side", color = cutInColor(c), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (c.enterS < 0.2f) "now" else "in %.1f s".format(c.enterS), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                        Text(v.box.label + (v.distanceM?.let { " · %.0f m".format(it) } ?: "") + " · %.1f m/s".format(c.speedMs), color = Color(0xFFB8C2CC), fontSize = 14.sp, maxLines = 1)
+                    }
+                }
+                // During a cut-in its card takes the lane card's place (no room for three on a landscape phone).
+                if (soonest == null) frame.lanes?.offsetM?.let { off ->
+                    Column(card) {
+                        Text("Lane", color = Color(0xFFB8C2CC), fontSize = 14.sp)
+                        Text(laneText(off), color = if (abs(off) > 0.8f) TtcAmber else Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            Column(Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                val dim = Color(0xFFDDE3E9)
+                Text(
+                    "%d×%d → %d px · %s · %.0f fps · %d ms per frame".format(frame.camW, frame.camH, frame.modelPx, frame.processor, frame.fps, frame.inferMs),
+                    color = dim, fontSize = 13.sp,
+                )
+                frame.load?.let { l ->
+                    androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        l.cpuPct?.let { Text("CPU %.0f%%".format(it), color = dim, fontSize = 13.sp) }
+                        l.headroomPct?.let { h ->
+                            Text("Heat %.0f%%".format(h), color = if (h >= 90f) TtcRed else if (h >= 70f) TtcAmber else TtcGreen, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        l.batteryC?.let { c -> Text("Battery " + if (fahrenheit) "%.0f °F".format(c * 9 / 5 + 32) else "%.0f °C".format(c), color = dim, fontSize = 13.sp) }
+                    }
+                }
+                frame.laneInfo?.let { Text(it, color = dim, fontSize = 13.sp) }
+                Text("Distances approximate · passenger view only", color = Color(0xFFB8C2CC), fontSize = 12.sp)
+            }
+            if (onAccurate != null) {
+                Column(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
+                    Segmented(listOf(false to "Fast", true to "Accurate"), frame.accurate, onAccurate)
+                    if (onGpu != null) Segmented(listOf(false to "Lanes CPU", true to "Lanes GPU"), gpuOn, onGpu)
+                    if (onLanes != null) {
+                        Segmented(listOf(false to "Lanes off", true to "Lanes on"), lanesOn) { onLanes(it, lanesDraw, laneArea) }
+                        // What to draw (the lanes are used either way): the lines, the "in our path" area.
+                        if (lanesOn) {
+                            Toggles(listOf("Lines" to lanesDraw, "Lane" to laneFill)) { i, v ->
+                                if (i == 0) onLanes(true, v, laneArea) else onLaneFill?.invoke(v)
+                            }
+                            Toggles(listOf("Path area" to laneArea)) { _, v -> onLanes(true, lanesDraw, v) }
+                        }
+                    }
+                    gpuNote?.let {
+                        Text(it, color = TtcAmber, fontSize = 13.sp, modifier = Modifier.widthIn(max = 220.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xCC000000)).padding(6.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Independent on/off pills in one bar. */
+@Composable
+private fun Toggles(items: List<Pair<String, Boolean>>, onToggle: (Int, Boolean) -> Unit) {
+    androidx.compose.foundation.layout.Row(Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xCC000000)).padding(3.dp)) {
+        items.forEachIndexed { i, (name, on) ->
+            Box(
+                Modifier.clip(RoundedCornerShape(999.dp)).background(if (on) Color(0xFF2A3A4A) else Color.Transparent)
+                    .clickable { onToggle(i, !on) }.padding(horizontal = 11.dp, vertical = 10.dp),
+            ) { Text((if (on) "✓ " else "") + name, color = if (on) Color(0xFF4CC9F0) else Color(0xFFDDE3E9), fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+        }
+    }
+}
+
+@Composable
+private fun <T> Segmented(options: List<Pair<T, String>>, current: T, onPick: (T) -> Unit) {
+    androidx.compose.foundation.layout.Row(Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0xCC000000)).padding(3.dp)) {
+        options.forEach { (v, name) ->
+            val sel = v == current
+            Box(
+                Modifier.clip(RoundedCornerShape(999.dp)).background(if (sel) Color(0xFF2A3A4A) else Color.Transparent)
+                    .clickable { onPick(v) }.padding(horizontal = 11.dp, vertical = 10.dp),
+            ) { Text(name, color = if (sel) Color(0xFF4CC9F0) else Color(0xFFDDE3E9), fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+        }
+    }
+}

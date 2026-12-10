@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -41,39 +42,103 @@ class VLinkApp : Application() {
     lateinit var settingsRepo: SettingsRepository; private set
     lateinit var settings: StateFlow<AppSettings>; private set
     lateinit var profiles: ProfileRepository; private set
+    lateinit var efficiency: com.dreyev.vlink.data.EfficiencyMonitor; private set
     lateinit var scanner: DeviceScanner; private set
     lateinit var location: PhoneLocation; private set
     lateinit var motion: PhoneMotion; private set
     lateinit var trips: com.dreyev.vlink.data.TripRecorder; private set
+    lateinit var maneuvers: com.dreyev.vlink.data.ManeuverLogger; private set
+    lateinit var clips: com.dreyev.vlink.data.ClipRecorder; private set
+    lateinit var camera: com.dreyev.vlink.data.CameraHub; private set
+    lateinit var vision: com.dreyev.vlink.data.LiveDetector; private set
+    /** The app is on screen (an activity is started). Android allows starting camera use in the background service only then. */
+    val visible = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Camera permission, refreshed whenever the app comes to the front (a grant re-checks the camera users). */
+    val cameraGranted = kotlinx.coroutines.flow.MutableStateFlow(false)
     lateinit var finder: com.dreyev.vlink.diag.SignalFinder; private set
+    lateinit var tpms: com.dreyev.vlink.data.TpmsTracker; private set
+    /** Voice assistant (Gemini); created on first use. */
+    val assistant by lazy { com.dreyev.vlink.data.Assistant(this) }
     private lateinit var connection: ObdConnection
     private var simulated = false
+    private var demoElectric = false
 
     override fun onCreate() {
         super.onCreate()
+        com.dreyev.vlink.data.AppLog.install(this)
+        com.dreyev.vlink.data.AppLog.event("app start, version ${BuildConfig.VERSION_NAME}")
+        com.dreyev.vlink.data.AppLog.event("install: " + com.dreyev.vlink.data.MapDiagnostics.summary(this))
         settingsRepo = SettingsRepository(this)
         settings = settingsRepo.settings.stateIn(scope, SharingStarted.Eagerly, AppSettings())
         profiles = ProfileRepository(this)
         scanner = DeviceScanner(this)
         location = PhoneLocation(this, store)
         motion = PhoneMotion(this, store)
+        motion.speedKmh = {
+            // Fresh speed only (last 5 s): OBD first, then GPS. Lets the G sensor relearn "up" when stopped.
+            val s = store.state.value
+            val now = System.currentTimeMillis()
+            s.speedKmh?.takeIf { now - it.timeMs < 5_000 }?.value
+                ?: s.gps?.value?.takeIf { now - (s.gps?.timeMs ?: 0) < 5_000 }?.speedKmh
+        }
         trips = com.dreyev.vlink.data.TripRecorder(this, store, scope)
+        camera = com.dreyev.vlink.data.CameraHub(this)
+        clips = com.dreyev.vlink.data.ClipRecorder(this, scope, camera)
+        vision = com.dreyev.vlink.data.LiveDetector(this, camera)
+        maneuvers = com.dreyev.vlink.data.ManeuverLogger(this, store, motion, scope, vision)
+        maneuvers.onEvent = { e -> clips.request(e.startMs, e.startMs, e.endMs, e.type.name.lowercase().replace('_', '-')) }
+        efficiency = com.dreyev.vlink.data.EfficiencyMonitor(this, store, scope)
         finder = com.dreyev.vlink.diag.SignalFinder(this)
+        tpms = com.dreyev.vlink.data.TpmsTracker(this, store, scope)
         motion.onCalibrated = { c -> scope.launch { settingsRepo.setMountCalibration(c.encode()) } }
+        // The adapter powers up with the car: when Bluetooth comes on or a device connects at the
+        // radio level, try the saved adapter right away instead of waiting out the retry timer.
+        val btFilter = android.content.IntentFilter().apply {
+            addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
+        }
+        ContextCompat.registerReceiver(this, object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context, i: Intent) {
+                if (i.action == android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED &&
+                    i.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, 0) != android.bluetooth.BluetoothAdapter.STATE_ON) return
+                retryLink()
+            }
+        }, btFilter, ContextCompat.RECEIVER_EXPORTED)
+        // Keep a copy of today's app log in Downloads/dreyev-vlink, next to the trip and maneuver
+        // files, so everything can be found and sent from one folder.
+        scope.launch(Dispatchers.IO) {
+            while (true) {
+                kotlinx.coroutines.delay(LOG_COPY_MS)
+                copyAppLog()
+            }
+        }
         scope.launch {
             settings.collect { motion.calibration = MountCalibration.decode(it.mountCalibration) }
+        }
+        // Detector settings apply wherever the camera runs (Camera page or a trip in the background).
+        scope.launch(Dispatchers.Main) {
+            settings.collect { vision.setAccurate(it.visionAccurate); vision.setGpu(it.visionGpu); vision.setLanes(it.visionLanes) }
         }
         connection = ObdConnection(
             scope, store,
             profileFor = { car -> profiles.resolve(settings.value.profileId, car, simulated) },
-            log = { Log.d("VLink", it) },
+            log = { Log.d("VLink", it); com.dreyev.vlink.data.AppLog.event("obd: $it") },
+            trace = { Log.v("VLink", it) },
+            fastMode = { settings.value.fastAdapter },
         )
     }
+
+    fun copyAppLog() {
+        com.dreyev.vlink.data.AppLog.latest(this)?.let { com.dreyev.vlink.data.Downloads.save(this, it, "text/plain") }
+    }
+
+    private companion object { const val LOG_COPY_MS = 120_000L }
 
     /** Start phone sensors (call once permissions are granted). */
     fun startPhoneSensors() {
         location.start()
         motion.start()
+        maneuvers.start()
     }
 
     /** A new transport for [device], or null if Bluetooth can't find it. */
@@ -91,14 +156,37 @@ class VLinkApp : Application() {
     }
 
     /** Hand the adapter to the signal finder: stop live polling but keep the service running. */
-    fun pauseLink() = connection.stop()
+    suspend fun pauseLink() {
+        connection.stopAndRelease()
+        kotlinx.coroutines.delay(800) // let the adapter drop the old Bluetooth link
+    }
+
+    /**
+     * "Close app": drop the adapter link, stop GPS and motion sensors and the background
+     * service. The activity then finishes itself.
+     */
+    fun shutdown() {
+        com.dreyev.vlink.data.AppLog.event("close app")
+        scope.launch(Dispatchers.IO) { copyAppLog() }
+        efficiency.save()
+        trips.stop()
+        maneuvers.stop()
+        connection.stop()
+        simulated = false
+        _demo.value = null
+        location.stop()
+        motion.stop()
+        stopService(Intent(this, ObdService::class.java))
+    }
 
     /** Give the adapter back to the dashboard after the signal finder. */
-    fun resumeLink() { if (simulated) startDemo() else autoConnect() }
+    fun resumeLink() { if (simulated) startDemo(demoElectric) else autoConnect() }
 
     fun connect(device: SavedDevice) {
         val factory = transportFor(device) ?: return
+        userDisconnected = false
         simulated = false
+        _demo.value = null
         scope.launch { settingsRepo.setDevice(device) }
         connection.start(factory)
         try {
@@ -109,19 +197,51 @@ class VLinkApp : Application() {
         }
     }
 
+    /** Try the adapter now: start the saved connection, or skip the wait before its next attempt. */
+    fun retryLink() {
+        if (simulated || userDisconnected) return
+        if (isConnectionRunning) { if (store.state.value.link.state != com.dreyev.vlink.obd.LinkState.CONNECTED) connection.retryNow() }
+        else autoConnect()
+    }
+
     /** Connect to the last used adapter, if any, unless a connection is already running. */
     fun autoConnect() {
         if (isConnectionRunning) return
-        val saved = settings.value.device ?: return
-        if (scanner.isEnabled) connect(saved)
+        // Read the saved adapter from storage, not the in-memory copy: right after a fresh start (an app
+        // update, a reboot) that copy is still the empty default for a moment, and the adapter was skipped.
+        scope.launch(Dispatchers.Main) {
+            val saved = settingsRepo.settings.first().device ?: return@launch
+            if (!isConnectionRunning && !simulated && scanner.isEnabled) connect(saved)
+        }
     }
 
-    fun startDemo() {
+    private val _demo = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
+    /** Running demo: false = gas car, true = EV, null = no demo (live adapter or nothing). */
+    val demo: StateFlow<Boolean?> = _demo
+
+    /** Demo mode without a car: [electric] answers like an EV, so the EV layout can be checked at home. */
+    fun startDemo(electric: Boolean = false) {
         simulated = true
-        connection.start({ SimulatedElm327() }, simulated = true)
+        demoElectric = electric
+        _demo.value = electric
+        connection.start({ SimulatedElm327(electric = electric) }, simulated = true)
     }
+
+    /** End the demo and go back to the saved adapter (live mode), if there is one. */
+    fun stopDemo() {
+        if (!simulated) return
+        simulated = false
+        _demo.value = null
+        connection.stop()
+        autoConnect()
+    }
+
+    /** The person pressed Disconnect: don't reconnect on our own until they connect again. */
+    private var userDisconnected = false
 
     fun disconnect() {
+        userDisconnected = true
+        _demo.value = null
         connection.stop()
         stopService(Intent(this, ObdService::class.java))
     }

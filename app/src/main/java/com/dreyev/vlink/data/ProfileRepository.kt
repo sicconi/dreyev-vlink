@@ -15,6 +15,7 @@ class ProfileRepository(private val context: Context) {
     private val userDir = File(context.filesDir, "profiles").apply { mkdirs() }
 
     val demo: ManufacturerProfile = ManufacturerProfile.fromJson(SimulatedElm327.DEMO_PROFILE_JSON)
+    val demoEv: ManufacturerProfile = ManufacturerProfile.fromJson(SimulatedElm327.DEMO_EV_PROFILE_JSON)
 
     fun all(): List<ManufacturerProfile> {
         val builtIn = context.assets.list("profiles").orEmpty().filter { it.endsWith(".json") }.mapNotNull { f ->
@@ -39,7 +40,7 @@ class ProfileRepository(private val context: Context) {
      * Ioniq 5 profile (the EV layout), and petrol/diesel/hybrid cars get standard OBD-II only.
      */
     fun resolve(selectedId: String, car: CarIdentity, simulated: Boolean): ManufacturerProfile {
-        if (simulated) return demo
+        if (simulated) return if (car.isEv) demoEv else demo
         val list = all()
         if (selectedId != "auto") return list.firstOrNull { it.id == selectedId } ?: ManufacturerProfile.NONE
         list.firstOrNull { it.id != "none" && it.matchesVin(car.vin) }?.let { return it }

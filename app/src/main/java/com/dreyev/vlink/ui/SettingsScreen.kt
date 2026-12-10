@@ -55,6 +55,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
     val scanning by app.scanner.scanning.collectAsState()
     val cal by app.motion.calStep.collectAsState()
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val u = settings.units
     var importMsg by remember { mutableStateOf<String?>(null) }
     val profiles = remember(importMsg) { app.profiles.all() }
@@ -63,6 +64,8 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
     }
 
     var showFinder by remember { mutableStateOf(false) }
+    var showLicenses by remember { mutableStateOf(false) }
+    var showVoice by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         app.scanner.refreshBonded()
@@ -70,6 +73,14 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
     }
     if (showFinder) {
         SignalFinderScreen(app) { showFinder = false }
+        return
+    }
+    if (showLicenses) {
+        LicensesScreen { showLicenses = false }
+        return
+    }
+    if (showVoice) {
+        VoiceSamplesScreen(app) { showVoice = false }
         return
     }
 
@@ -99,13 +110,26 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                 }
                 if (!app.scanner.isAvailable) Text("This phone has no Bluetooth.", color = C.red, fontSize = 12.sp)
                 else if (!app.scanner.isEnabled) Text("Bluetooth is off. Turn it on to see your adapter.", color = C.mfr, fontSize = 12.sp)
-                devices.forEach { d -> DeviceRow(d, settings.device?.address == d.address) { app.connect(SavedDevice(d.address, d.name, d.kind)) } }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionButton(if (scanning) "Stop BLE scan" else "Scan for BLE adapters", C.obd) {
-                        if (scanning) app.scanner.stopBleScan() else app.scanner.startBleScan()
-                    }
-                    ActionButton("Demo mode", C.phone) { app.startDemo(); onBack() }
+                // Above the (often long) list of paired devices, so demo and live mode are one tap apart.
+                ActionButton(if (scanning) "Stop BLE scan" else "Scan for BLE adapters", C.obd) {
+                    if (scanning) app.scanner.stopBleScan() else app.scanner.startBleScan()
                 }
+                // Demo mode without a car, as a gas car or as an EV (to check the EV layout at home).
+                // The running demo's button is filled; tap it again to stop and return to the adapter.
+                val demo by app.demo.collectAsState()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ActionButton(if (demo == false) "Stop demo: gas car" else "Demo: gas car", C.phone, filled = demo == false) {
+                        if (demo == false) app.stopDemo() else { app.startDemo(electric = false); onBack() }
+                    }
+                    ActionButton(if (demo == true) "Stop demo: EV" else "Demo: EV", C.phone, filled = demo == true) {
+                        if (demo == true) app.stopDemo() else { app.startDemo(electric = true); onBack() }
+                    }
+                }
+                if (demo != null) Text(
+                    if (settings.device != null) "Demo running. Stop it to reconnect to ${settings.device?.name}." else "Demo running. Stop it, then pick your adapter below.",
+                    color = C.phone, fontSize = 12.sp,
+                )
+                devices.forEach { d -> DeviceRow(d, settings.device?.address == d.address) { app.connect(SavedDevice(d.address, d.name, d.kind)) } }
             }
 
             // ---- Appearance ----
@@ -193,20 +217,154 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Keep screen on", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("While the dashboard is open", color = C.textFaint, fontSize = 11.sp)
+                        Text("While the dashboard is open and the car is READY", color = C.textFaint, fontSize = 11.sp)
                     }
                     Switch(settings.keepScreenOn, { v -> scope.launch { app.settingsRepo.setKeepScreenOn(v) } },
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
                 }
             }
-            Text("Trip logs are saved to Android/data/com.dreyev.vlink/files/trips as CSV.", color = C.textFaint, fontSize = 11.sp, modifier = Modifier.padding(bottom = 24.dp))
+            // ---- Road camera during trips (near misses) ----
+            run {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+                    if (ok) scope.launch { app.settingsRepo.setRoadCamera(true) }
+                }
+                val running by app.vision.running.collectAsState()
+                val granted = ctx.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                DashCard(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Road camera during trips", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "While the car is on, the rear camera watches the road on every page, even with the screen off, to catch near misses " +
+                                    "(hard braking or swerving with a very short time to collision), close calls and lane changes into tight gaps. " +
+                                    "Everything stays on the phone. Android allows this only if the app was opened once during the trip. Uses more battery and warms the phone." +
+                                    (if (settings.roadCamera && !granted) " Needs camera access." else "") + (if (running) " Running now." else ""),
+                                color = C.textFaint, fontSize = 11.sp,
+                            )
+                        }
+                        Switch(settings.roadCamera && granted, { v ->
+                            if (v && !granted) askCamera.launch(android.Manifest.permission.CAMERA)
+                            else scope.launch { app.settingsRepo.setRoadCamera(v) }
+                        }, colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                    }
+                }
+            }
+            // ---- Event clips (rear camera) ----
+            run {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+                    if (ok) scope.launch { app.settingsRepo.setEventClips(true) }
+                }
+                val recording by app.clips.recording.collectAsState()
+                DashCard(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Event clips (rear camera)", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "During every trip (car on or moving, on any page), the rear camera records and keeps only the last 50 s. Each detected event saves a 12 s clip " +
+                                    "(6 s before to 6 s after, no sound) to Downloads/dreyev-vlink/clips. Uses more battery and warms the phone. Off by default." +
+                                    if (recording) " Recording now." else "",
+                                color = C.textFaint, fontSize = 11.sp,
+                            )
+                        }
+                        Switch(settings.eventClips, { v ->
+                            val granted = ctx.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                            if (v && !granted) askCamera.launch(android.Manifest.permission.CAMERA)
+                            else scope.launch { app.settingsRepo.setEventClips(v) }
+                        }, colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                    }
+                }
+            }
+            DashCard(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Start when the phone starts", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Reconnects to your adapter in the background after a restart. Off by default.", color = C.textFaint, fontSize = 11.sp)
+                    }
+                    Switch(settings.startAtBoot, { v -> scope.launch { app.settingsRepo.setStartAtBoot(v) } },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
+            }
+
+            // ---- Voice assistant ----
+            DashCard(Modifier.fillMaxWidth()) {
+                SectionLabel("Voice assistant · what can I ask?")
+                if (app.assistant.wakeAvailable) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("“Hey Drive”", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Say “Hey Drive” instead of tapping the mic, or ask in one go: “Hey Drive, show the tires”. It listens only while the car is on and the app is open, on the phone; that audio never leaves the phone. A green dot on the mic shows it is listening.", color = C.textFaint, fontSize = 11.sp)
+                    }
+                    Switch(settings.wakeWord, { v -> scope.launch { app.settingsRepo.setWakeWord(v) } },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
+                if (app.assistant.wakeAvailable && settings.wakeWord) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Also when the car is off", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Listen for “Hey Drive” whenever the app is open, e.g. to try it at a desk.", color = C.textFaint, fontSize = 11.sp)
+                    }
+                    Switch(settings.wakeWordAlways, { v -> scope.launch { app.settingsRepo.setWakeWordAlways(v) } },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
+                if (app.assistant.wakeChoice && settings.wakeWord) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Quiet listening (your voice)", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("A small model trained on your recordings listens without beeping; the phone's speech recognition only double-checks when it thinks it heard “Hey Drive”. Turn off to use the recognizer all the time (works for any voice, but beeps).", color = C.textFaint, fontSize = 11.sp)
+                    }
+                    Switch(settings.wakeQuiet, { v -> scope.launch { app.settingsRepo.setWakeQuiet(v) } },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
+                Text("Tap the mic next to Settings and speak. Answers are read aloud and shown at the top. Questions go to Google Gemini with the car's current readings.", color = C.textFaint, fontSize = 12.sp)
+                ActionButton("Teach “Hey Drive” your voice (3 min)", C.obd) { showVoice = true }
+                VoiceHelp.forEach { (title, body) ->
+                    Column {
+                        Text(title, color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(body, color = C.textDim, fontSize = 13.sp)
+                    }
+                }
+            }
+
+            // ---- Adapter speed ----
+            DashCard(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Fast adapter mode", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "On connect, the app tests which speed-ups your adapter handles and uses only those. Turn off if readings look wrong. Applies at the next connect.",
+                            color = C.textFaint, fontSize = 11.sp,
+                        )
+                    }
+                    Switch(settings.fastAdapter, { v -> scope.launch { app.settingsRepo.setFastAdapter(v) } },
+                        colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
+                state.link.adapterNote?.let { Text(it, color = C.textDim, fontSize = 11.sp) }
+            }
+
+            // ---- About ----
+            DashCard(Modifier.fillMaxWidth()) {
+                SectionLabel("About")
+                Text("dreyev VLink ${com.dreyev.vlink.BuildConfig.VERSION_NAME}", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Built with open-source software (Apache 2.0, MIT, BSD) and the Google Maps SDK.", color = C.textFaint, fontSize = 11.sp)
+                ActionButton("Open-source licenses", C.textDim) { showLicenses = true }
+            }
+
+            // ---- Close ----
+            DashCard(Modifier.fillMaxWidth()) {
+                SectionLabel("Close app")
+                Text("Disconnects from the adapter, stops GPS and the background service, and closes the app. Open it again any time.", color = C.textFaint, fontSize = 11.sp)
+                ActionButton("Close app", C.red) {
+                    app.shutdown()
+                    (context as? android.app.Activity)?.finishAndRemoveTask()
+                }
+            }
+            Text("Trip logs are saved to Downloads/dreyev-vlink as CSV.", color = C.textFaint, fontSize = 11.sp, modifier = Modifier.padding(bottom = 24.dp))
         }
     }
 }
 
 private fun previewRows(u: UnitPrefs) = listOf(
     "Speed" to "${u.fmtSpeed(75.6)} ${u.speedUnit}",
-    "Odometer" to "${u.fmtDistance(77591.9)} ${u.distanceUnit}",
+    "Odometer" to "${u.fmtOdometer(77591.9)} ${u.distanceUnit}",
     "Tire pressure" to "${u.fmtTire(242.7)} ${u.tirePressureUnit}",
     "Brake pressure" to "${UnitPrefs.fmt(u.brakePressure(40.0), 0)} ${u.brakePressureUnit}",
     "Acceleration" to "0.21 g · ${UnitPrefs.fmt(u.accelMs2(0.21 * 9.80665), 1)} ${u.accelUnit}",
@@ -266,10 +424,62 @@ private fun DeviceRow(d: AdapterDevice, saved: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun ActionButton(label: String, color: Color, onClick: () -> Unit) {
+fun ActionButton(label: String, color: Color, filled: Boolean = false, onClick: () -> Unit) {
     Box(
-        Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).border(1.dp, color, RoundedCornerShape(22.dp))
+        Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).background(if (filled) color else Color.Transparent)
+            .border(1.dp, color, RoundedCornerShape(22.dp))
             .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+    ) { Text(label, color = if (filled) C.bg else color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+}
+
+/** The third-party notices (assets/third_party_notices.txt, made by tools/licenses). */
+@Composable
+internal fun LicensesScreen(onBack: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    androidx.activity.compose.BackHandler { onBack() }
+    val text = remember {
+        try { context.assets.open("third_party_notices.txt").bufferedReader().use { it.readText() } }
+        catch (e: Exception) { "Could not open the license list: ${e.message}" }
+    }
+    Column(Modifier.fillMaxSize().background(C.bg)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).background(C.card).border(1.dp, C.border, RoundedCornerShape(22.dp)).clickable(role = Role.Button, onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) { Text("‹", color = C.text, fontSize = 26.sp) }
+            Text("Open-source licenses", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        }
+        // Long and plain: a lazy list of blocks keeps scrolling smooth. "== x ==" lines are headings.
+        val blocks = remember(text) { licenseBlocks(text) }
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(blocks.size) { i ->
+                val (heading, t) = blocks[i]
+                Text(
+                    t, color = if (heading) C.text else C.textDim, fontSize = if (heading) 15.sp else 11.sp,
+                    fontWeight = if (heading) FontWeight.SemiBold else FontWeight.Normal,
+                    fontFamily = if (heading) null else androidx.compose.ui.text.font.FontFamily.Monospace,
+                    modifier = if (heading) Modifier.padding(top = 8.dp) else Modifier,
+                )
+            }
+            item { Box(Modifier.padding(bottom = 24.dp)) }
+        }
+    }
+}
+
+/** (heading?, text) blocks of the notices file. */
+internal fun licenseBlocks(text: String): List<Pair<Boolean, String>> {
+    val out = ArrayList<Pair<Boolean, String>>()
+    val buf = StringBuilder()
+    fun flush() { if (buf.isNotBlank()) out += false to buf.toString().trimEnd(); buf.clear() }
+    for (line in text.lines()) {
+        val t = line.trim()
+        when {
+            t.startsWith("==") && t.endsWith("==") -> { flush(); out += true to t.trim('=', ' ') }
+            t.isNotEmpty() && t.all { it == '-' } -> flush()
+            else -> { if (t.isEmpty()) { flush() } else buf.appendLine(line) }
+        }
+    }
+    flush()
+    return out
 }

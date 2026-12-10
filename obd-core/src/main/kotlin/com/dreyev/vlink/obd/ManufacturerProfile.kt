@@ -7,14 +7,18 @@ import org.json.JSONObject
 enum class MfrSignal(val id: String) {
     BRAKE_PEDAL("brakePedal"),             // boolean (non-zero = pressed)
     BRAKE_PRESSURE("brakePressure"),       // bar
-    STEERING_ANGLE("steeringAngle"),       // degrees, + = right
+    STEERING_ANGLE("steeringAngle"),       // degrees, + = right (clockwise)
     STEERING_ANGLE_ALT("steeringAngleAlt"), // degrees; second source, used only while steeringAngle is missing
+    /** Degrees from a reply polled often anyway (e.g. with brake pressure); its zero is lined up with steeringAngle. */
+    STEERING_ANGLE_FAST("steeringAngleFast"),
     WHEEL_SPEED_FL("wheelSpeedFL"), WHEEL_SPEED_FR("wheelSpeedFR"),   // km/h
     WHEEL_SPEED_RL("wheelSpeedRL"), WHEEL_SPEED_RR("wheelSpeedRR"),
     TIRE_PRESSURE_FL("tirePressureFL"), TIRE_PRESSURE_FR("tirePressureFR"), // kPa (gauge)
     TIRE_PRESSURE_RL("tirePressureRL"), TIRE_PRESSURE_RR("tirePressureRR"),
     TIRE_TEMP_FL("tireTempFL"), TIRE_TEMP_FR("tireTempFR"),               // °C
     TIRE_TEMP_RL("tireTempRL"), TIRE_TEMP_RR("tireTempRR"),
+    TPMS_ID_FL("tpmsIdFL"), TPMS_ID_FR("tpmsIdFR"),                       // sensor ID (32-bit number)
+    TPMS_ID_RL("tpmsIdRL"), TPMS_ID_RR("tpmsIdRR"),
     TURN_LEFT("turnLeft"), TURN_RIGHT("turnRight"),                       // boolean
     BELT_DRIVER("seatbeltDriver"), BELT_PASSENGER("seatbeltPassenger"),   // boolean, non-zero = buckled
     ACCEL_LONG("accelLong"), ACCEL_LAT("accelLat"),                       // g (or m/s² with unit "m/s2")
@@ -29,7 +33,9 @@ enum class MfrSignal(val id: String) {
     REAR_MOTOR_POWER("rearMotorPower"),                                   // kW, + traction / − regen                                            // % (dashboard SOC)
     BATTERY_CURRENT("batteryCurrent"),                                    // A, + = discharging
     BATTERY_VOLTAGE("batteryVoltage"),                                    // V
-    AUX_BATTERY_VOLTAGE("auxBatteryVoltage");                             // V (12 V battery)
+    AUX_BATTERY_VOLTAGE("auxBatteryVoltage"),                             // V (12 V battery)
+    BATTERY_TEMP("batteryTemp"),                                          // °C, average of the pack sensors
+    BATTERY_TEMP_MAX("batteryTempMax"), BATTERY_TEMP_MIN("batteryTempMin");                             // V (12 V battery)
 
     companion object {
         fun byId(id: String) = entries.firstOrNull { it.id.equals(id, true) }

@@ -1,0 +1,423 @@
+package com.dreyev.vlink.data
+
+import android.content.Intent
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import com.dreyev.vlink.BuildConfig
+import com.dreyev.vlink.VLinkApp
+import com.dreyev.vlink.obd.GeminiAssistant
+import com.dreyev.vlink.obd.LocalCommands
+import com.dreyev.vlink.obd.TempUnit
+import com.dreyev.vlink.obd.UnitSystem
+import com.dreyev.vlink.obd.VehicleSnapshot
+import com.dreyev.vlink.ui.Tab
+import com.dreyev.vlink.ui.ThemeMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Voice assistant on the phone: Android speech recognition hears the question, [GeminiAssistant]
+ * answers it with the car's live data and can switch pages or change settings, and the answer is
+ * spoken (TextToSpeech) and shown. Needs GEMINI_API_KEY at build time and the microphone permission.
+ */
+class Assistant(private val app: VLinkApp) {
+    sealed interface State {
+        data object Idle : State
+        /** [followUp]: the "Hey Drive" conversation is still open, no need to say it again. */
+        data class Listening(val heard: String = "", val followUp: Boolean = false, val previous: String = "") : State
+        data class Thinking(val question: String) : State
+        /** [local]: handled on the phone (no Gemini). */
+        data class Answer(val question: String, val answer: String, val via: String = "", val local: Boolean = false) : State
+        data class Error(val message: String, val question: String? = null) : State
+    }
+
+    private val _state = MutableStateFlow<State>(State.Idle)
+    val state: StateFlow<State> = _state
+    private val _pages = MutableSharedFlow<Tab>(extraBufferCapacity = 4)
+    /** Pages the assistant asked to show; the dashboard switches to them. */
+    val pageRequests: SharedFlow<Tab> = _pages
+    /** The page on screen, set by the dashboard (sent with each question). */
+    @Volatile var page: Tab = Tab.DRIVE
+
+    val hasKey get() = BuildConfig.GEMINI_API_KEY.isNotEmpty()
+
+    private val gemini = GeminiAssistant(BuildConfig.GEMINI_API_KEY, ::post, ::runTool)
+    private var recognizer: SpeechRecognizer? = null
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeech: String? = null
+    private var job: Job? = null
+    private val _speaking = MutableStateFlow(false)
+    /** The answer is being read aloud (the wake word waits, so the phone doesn't hear itself). */
+    val speaking: StateFlow<Boolean> = _speaking
+    /**
+     * "Hey Drive": the quiet model trained on the driver's voice (confirmed by the on-device recognizer
+     * on Android 13+) when it ships and the setting is on; else the recognizer listening all the time.
+     */
+    private val speechWake by lazy { SpeechWake(app) { rest -> onWakeHeard(rest) } }
+    private val modelWake by lazy { WakeWord(app) { rest -> onWakeHeard(rest) } }
+    private val hasModel by lazy { WakeWord.available(app) }
+    private val hasSpeech by lazy { SpeechWake.available(app) }
+    private val useModel get() = hasModel && (app.settings.value.wakeQuiet || !hasSpeech)
+    val wakeAvailable by lazy { hasSpeech || hasModel }
+    /** The quiet model can be chosen (both ways of listening exist). */
+    val wakeChoice by lazy { hasSpeech && hasModel }
+    private val wakeRunning get() = speechWake.isRunning || modelWake.isRunning
+    /** Another screen uses the microphone (voice samples): "Hey Drive" pauses. */
+    val wakeHold = MutableStateFlow(false)
+    private val _wakeOn = MutableStateFlow(false)
+    /** "Hey Drive" detector is listening right now. */
+    val wakeOn: StateFlow<Boolean> = _wakeOn
+
+    /**
+     * Start or stop the "Hey Drive" detector. [allowed] = car on and app on screen (from the UI).
+     * It also pauses while the assistant listens, thinks or speaks. Main thread.
+     */
+    fun updateWake(allowed: Boolean) {
+        val st = _state.value
+        val want = allowed && hasKey && wakeAvailable && app.settings.value.wakeWord && !wakeHold.value &&
+            androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            st !is State.Listening && st !is State.Thinking && !_speaking.value
+        val model = useModel
+        if (want) {
+            if (model) { if (speechWake.isRunning) speechWake.stop(); modelWake.start() }
+            else { if (modelWake.isRunning) modelWake.stop(); speechWake.start() }
+        } else if (wakeRunning) { speechWake.stop(); modelWake.stop() }
+        _wakeOn.value = wakeRunning
+    }
+
+    /** [rest]: what was said after "Hey Drive" in the same breath, asked right away; else listen for it. */
+    private fun onWakeHeard(rest: String) {
+        _wakeOn.value = false
+        tts?.stop()
+        convo = true; heardInSession = false; wakeSession = true
+        if (rest.length > 2) { warmUpTts(); ask(rest) }
+        // Give the wake recognizer a moment to let go of the microphone.
+        else { _state.value = State.Listening(); main.postDelayed({ if (_state.value is State.Listening) listen() }, 300) }
+    }
+
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    /** A "Hey Drive" conversation is open: after each answer the assistant listens again for [FOLLOW_MS]. */
+    private var convo = false
+    /** Something was said since the last start of listening. */
+    private var heardInSession = false
+    /** This listening was opened by "Hey Drive" (not by a follow-up or the mic button). */
+    private var wakeSession = false
+    private val emptyWakes = ArrayDeque<Long>()
+    /** Shown small while listening for a follow-up. */
+    private var lastAnswer = ""
+    private val followTimeout = Runnable {
+        if (_state.value is State.Listening && !heardInSession) { AppLog.event("assistant: follow-up window closed"); endConvo() }
+    }
+
+    /** Close the conversation quietly and go back to waiting for "Hey Drive". */
+    private fun endConvo() {
+        convo = false
+        main.removeCallbacks(followTimeout)
+        recognizer?.cancel()
+        if (_state.value is State.Listening) _state.value = State.Idle
+    }
+
+    /** "Hey Drive" opened listening but nothing was said: likely a false wake. Two in a minute -> stricter for 10 min. */
+    private fun emptyWake() {
+        val now = System.currentTimeMillis()
+        emptyWakes.addLast(now); while (emptyWakes.isNotEmpty() && now - emptyWakes.first() > 60_000) emptyWakes.removeFirst()
+        AppLog.event("assistant: nothing said after the wake (${emptyWakes.size} in the last minute)")
+        if (emptyWakes.size >= 2) { modelWake.strictFor(10 * 60_000L); emptyWakes.clear() }
+    }
+
+    /** After an answer has been read out: listen again while the conversation is open. Main thread. */
+    private fun afterSpeech() {
+        val a = _state.value
+        if (convo && a is State.Answer) { tts?.stop(); lastAnswer = a.answer; listen(followUp = true) }
+    }
+
+    /** Mic button: start listening, or stop (listening, thinking or speaking). Main thread. */
+    fun toggle() {
+        when (_state.value) {
+            is State.Listening, is State.Thinking -> cancel()
+            else -> { tts?.stop(); convo = false; listen() }
+        }
+    }
+
+    fun dismiss() { convo = false; main.removeCallbacks(followTimeout); cancel(); _state.value = State.Idle }
+
+    private fun cancel() {
+        recognizer?.cancel()
+        job?.cancel()
+        tts?.stop()
+        if (_state.value is State.Listening || _state.value is State.Thinking) _state.value = State.Idle
+    }
+
+    private fun listen(followUp: Boolean = false) {
+        if (!hasKey) { _state.value = State.Error("The assistant needs a Gemini API key in the build."); return }
+        if (!SpeechRecognizer.isRecognitionAvailable(app)) { _state.value = State.Error("Speech recognition isn't available on this phone."); return }
+        warmUpTts()
+        val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(app).also { recognizer = it }
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) { _state.value = State.Listening(followUp = followUp, previous = if (followUp) lastAnswer else "") }
+            override fun onPartialResults(partial: Bundle?) {
+                val heard = best(partial) ?: return
+                if (_state.value !is State.Listening) return
+                // "Mark this moment" is time-sensitive: act on the partial text, don't wait for the end of speech.
+                heardInSession = true; main.removeCallbacks(followTimeout)
+                if (LocalCommands.isMark(heard)) { recognizer?.cancel(); ask(heard); return }
+                _state.value = State.Listening(heard, followUp, if (followUp) lastAnswer else "")
+            }
+            override fun onResults(results: Bundle?) {
+                main.removeCallbacks(followTimeout)
+                val q = best(results)
+                if (!q.isNullOrBlank()) { heardInSession = true; wakeSession = false; ask(q) }
+                else if (convo) { if (wakeSession) emptyWake(); endConvo() }
+                else _state.value = State.Error("I didn't catch that.")
+            }
+            override fun onError(error: Int) {
+                if (_state.value !is State.Listening) return
+                main.removeCallbacks(followTimeout)
+                // In a "Hey Drive" conversation, silence just closes it (no error card, back to quiet listening).
+                if (convo && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                    if (wakeSession && !heardInSession) emptyWake()
+                    endConvo(); return
+                }
+                convo = false
+                _state.value = when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> State.Error("I didn't catch that.")
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> State.Error("Allow the microphone for dreyev VLink to use the assistant.")
+                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> State.Error("No network for speech recognition.")
+                    else -> State.Error("Speech recognition error $error.")
+                }
+            }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        _state.value = State.Listening(followUp = followUp, previous = if (followUp) lastAnswer else "")
+        if (followUp) { heardInSession = false; wakeSession = false; main.removeCallbacks(followTimeout); main.postDelayed(followTimeout, FOLLOW_MS); muteBeep() }
+        r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1))
+    }
+
+    private val audio by lazy { app.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
+
+    /** The recognizer's start tone: silent for follow-ups (the panel shows it is listening). */
+    private fun muteBeep() {
+        val streams = intArrayOf(android.media.AudioManager.STREAM_SYSTEM, android.media.AudioManager.STREAM_NOTIFICATION)
+        for (st in streams) try { audio.adjustStreamVolume(st, android.media.AudioManager.ADJUST_MUTE, 0) } catch (_: Exception) {}
+        main.postDelayed({ for (st in streams) try { audio.adjustStreamVolume(st, android.media.AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {} }, 1_200)
+    }
+
+    private fun best(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+
+    /** Ask a typed or heard question. */
+    fun ask(question: String) {
+        job?.cancel()
+        LocalCommands.parse(question)?.let { runLocal(question, it); return }
+        _state.value = State.Thinking(question)
+        job = app.scope.launch {
+            val t0 = System.currentTimeMillis()
+            try {
+                val answer = gemini.ask(question, snapshot())
+                AppLog.event("assistant (${gemini.modelName}, ${System.currentTimeMillis() - t0} ms): \"$question\" -> \"$answer\"")
+                val ms = System.currentTimeMillis() - t0
+                _state.value = State.Answer(question, answer, "${prettyModel(gemini.modelName)} · ${"%.1f".format(Locale.US, ms / 1000.0)} s")
+                withContext(Dispatchers.Main) { speak(answer) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.event("assistant error: ${e.message}")
+                val msg = if (e is GeminiAssistant.AssistantException) e.message!! else "Couldn't reach Gemini (${e.message ?: e.javaClass.simpleName})."
+                convo = false
+                _state.value = State.Error(msg, question)
+            }
+        }
+    }
+
+    /** A simple command, done on the phone right away (no network). */
+    private fun runLocal(question: String, c: LocalCommands.Command) {
+        val t0 = System.currentTimeMillis()
+        if (c.tool == "mark_moment") app.maneuvers.mark()   // first, before anything else
+        job = app.scope.launch(Dispatchers.Main.immediate) {
+            try {
+                if (c.tool != "mark_moment") runTool(c.tool, JSONObject(c.args as Map<*, *>))
+                val ms = System.currentTimeMillis() - t0
+                AppLog.event("assistant (on phone, $ms ms): \"$question\" -> ${c.tool} ${c.args}")
+                _state.value = State.Answer(question, c.reply, "On phone · ${"%.1f".format(Locale.US, ms / 1000.0)} s", local = true)
+                speak(c.reply)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.event("assistant local error: ${e.message}")
+                _state.value = State.Error(e.message ?: "Couldn't do that.", question)
+            }
+        }
+    }
+
+    private fun snapshot(): String {
+        val extra = ArrayList<String>()
+        extra += "App page on screen: ${page.title}"
+        extra += "Trip log recording: ${if (app.trips.recordingFile.value != null) "on" else "off"}"
+        val review = app.maneuvers.review.value
+        if (review.isNotEmpty()) {
+            val fmt = SimpleDateFormat("HH:mm", Locale.US)
+            extra += "Maneuver log this drive: ${review.size} events, latest: " + review.takeLast(5).reversed()
+                .joinToString("; ") { "${it.event.type.label} at ${fmt.format(Date(it.event.startMs))}" + if (it.objected) " (marked wrong)" else "" }
+        }
+        app.tpms.info.value.let { i ->
+            if (i.ids.size == 4) extra += "TPMS sensor layout known since ${SimpleDateFormat("MMM d", Locale.US).format(Date(i.sinceMs))}" +
+                (i.events.lastOrNull()?.let { e -> "; last change ${SimpleDateFormat("MMM d", Locale.US).format(Date(e.timeMs))}: ${e.text}" } ?: "; no changes seen")
+        }
+        val st = app.settings.value
+        extra += "Settings: theme ${st.theme.name.lowercase()}, keep screen on ${onOff(st.keepScreenOn)}, lanes ${onOff(st.visionLanes)}, " +
+            "lane lines ${onOff(st.visionLanesDraw)}, lane fill ${onOff(st.visionLaneFill)}, path area ${onOff(st.visionLaneArea)}, " +
+            "lanes GPU ${onOff(st.visionGpu)}, accurate detector ${onOff(st.visionAccurate)}, event clips ${onOff(st.eventClips)}, satellite map ${onOff(st.mapSatellite)}"
+        extra += sceneLines(st.units.imperial)
+        extra += "Phone time: ${SimpleDateFormat("EEE HH:mm", Locale.US).format(Date())}"
+        return VehicleSnapshot.describe(app.store.state.value, st.units, extra = extra)
+    }
+
+    /** What the Camera page sees (vehicles, people, signs, distances, lane), for questions about the road. */
+    private fun sceneLines(imperial: Boolean): List<String> {
+        val f = app.vision.frame.value
+            ?: return listOf("Camera: not running now (the road camera runs while the Camera page is open, and during trips when the Road camera setting is on).")
+        val w = f.image.width.toFloat().coerceAtLeast(1f)
+        val objs = f.vehicles.filter { it.hits >= 2 }.map { v ->
+            val x = (v.box.left + v.box.right) / 2 / w
+            val c = f.cutIns[v.id]
+            com.dreyev.vlink.obd.SceneDescriber.Obj(v.box.label, v.group, v.distanceM, v.ttcS, x, f.inLane(v), c?.enterS, if (c != null) (if (x < 0.5f) "left" else "right") else null)
+        }
+        val lanes = f.lanes
+        return com.dreyev.vlink.obd.SceneDescriber.describe(objs, lanes?.offsetM, lanes?.left != null && lanes.right != null,
+            System.currentTimeMillis() - f.timeMs, imperial, f.fps)
+    }
+
+    /** "gemini-3.5-flash-lite" -> "3.5 Flash Lite". */
+    private fun prettyModel(id: String) = id.removePrefix("gemini-").split('-')
+        .joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+
+    private fun onOff(v: Boolean) = if (v) "on" else "off"
+
+    private suspend fun runTool(name: String, args: JSONObject): JSONObject {
+        val ok = JSONObject().put("ok", true)
+        when (name) {
+            "show_page" -> {
+                val p = args.optString("page")
+                val tab = Tab.entries.firstOrNull { it.name.equals(p, true) } ?: throw IllegalArgumentException("Unknown page $p")
+                _pages.emit(tab)
+                page = tab
+                return ok.put("page", tab.title)
+            }
+            "change_setting" -> {
+                val setting = args.optString("setting")
+                val value = args.optString("value").trim().lowercase()
+                val repo = app.settingsRepo
+                fun bool(): Boolean = when (value) {
+                    "on", "true", "yes", "enable", "enabled", "show" -> true
+                    "off", "false", "no", "disable", "disabled", "hide" -> false
+                    else -> throw IllegalArgumentException("$setting takes on or off")
+                }
+                when (setting) {
+                    "units" -> repo.setUnitSystem(when (value) {
+                        "metric" -> UnitSystem.METRIC; "imperial", "us" -> UnitSystem.IMPERIAL
+                        else -> throw IllegalArgumentException("units takes metric or imperial") })
+                    "temperature" -> repo.setTempUnit(when (value) {
+                        "c", "celsius" -> TempUnit.C; "f", "fahrenheit" -> TempUnit.F
+                        else -> throw IllegalArgumentException("temperature takes C or F") })
+                    "theme" -> repo.setTheme(ThemeMode.entries.firstOrNull { it.name.equals(value, true) }
+                        ?: throw IllegalArgumentException("theme takes dark, light or system"))
+                    "keep_screen_on" -> repo.setKeepScreenOn(bool())
+                    "lanes" -> repo.setVisionLanes(bool())
+                    "lane_lines" -> repo.setVisionLanesDraw(bool())
+                    "lane_fill" -> repo.setVisionLaneFill(bool())
+                    "path_area" -> repo.setVisionLaneArea(bool())
+                    "lanes_gpu" -> repo.setVisionGpu(bool())
+                    "accurate_detector" -> repo.setVisionAccurate(bool())
+                    "event_clips" -> repo.setEventClips(bool())
+                    "satellite_map" -> repo.setMapSatellite(bool())
+                    "wake_word" -> repo.setWakeWord(bool())
+                    else -> throw IllegalArgumentException("Unknown setting $setting")
+                }
+                return ok.put("setting", setting).put("value", value)
+            }
+            "mark_moment" -> { app.maneuvers.mark(); return ok }
+            "trip_recording" -> {
+                val start = args.optString("action") == "start"
+                val running = app.trips.recordingFile.value != null
+                if (start != running) app.trips.toggle()
+                return ok.put("recording", start).put("already", start == running)
+            }
+            else -> throw IllegalArgumentException("Unknown tool $name")
+        }
+    }
+
+    private suspend fun post(url: String, body: String, headers: Map<String, String>): Pair<Int, String> = withContext(Dispatchers.IO) {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.requestMethod = "POST"
+            c.connectTimeout = 6_000
+            c.readTimeout = 12_000 // an overloaded model can hang; the next one is tried
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            // Lets a key restricted to this Android app work (Cloud console: Android apps restriction).
+            c.setRequestProperty("X-Android-Package", app.packageName)
+            signingSha1()?.let { c.setRequestProperty("X-Android-Cert", it) }
+            headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+            c.outputStream.use { it.write(body.toByteArray()) }
+            val code = c.responseCode
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            code to text
+        } finally { c.disconnect() }
+    }
+
+    private val sha1 by lazy {
+        try {
+            val info = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+            val cert = info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray() ?: return@lazy null
+            java.security.MessageDigest.getInstance("SHA-1").digest(cert).joinToString("") { "%02X".format(it) }
+        } catch (_: Exception) { null }
+    }
+    private fun signingSha1(): String? = sha1
+
+    private fun warmUpTts() {
+        if (tts != null) return
+        tts = TextToSpeech(app) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            tts?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(id: String?) { _speaking.value = true }
+                override fun onDone(id: String?) { _speaking.value = false; main.post { afterSpeech() } }
+                @Deprecated("Deprecated in Java") override fun onError(id: String?) { _speaking.value = false; main.post { afterSpeech() } }
+                override fun onStop(id: String?, interrupted: Boolean) { _speaking.value = false }
+            })
+            pendingSpeech?.let { pendingSpeech = null; speak(it) }
+        }
+    }
+
+    private fun speak(text: String) {
+        val t = tts ?: run { main.post { afterSpeech() }; return }
+        if (!ttsReady) { pendingSpeech = text; return }
+        t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "answer")
+    }
+
+    companion object {
+        /** How long a "Hey Drive" conversation waits for the next command before going quiet. */
+        const val FOLLOW_MS = 8_000L
+    }
+}

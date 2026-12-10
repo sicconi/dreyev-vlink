@@ -32,6 +32,10 @@ data class TireState(
     val tempC: Reading<Double>? = null,
     val wheelSpeedKmh: Reading<Double>? = null,
     val caliperForceKn: Reading<Double>? = null,
+    /** ID the TPMS sensor transmits (unique per sensor); lets the app notice moved or replaced sensors. */
+    val sensorId: Reading<Long>? = null,
+    /** The car answered, but its TPMS has no reading from this wheel's sensor (it sent 0). */
+    val sensorSilent: Boolean = false,
 )
 
 data class Accel3(val longG: Double, val latG: Double, val vertG: Double)
@@ -60,6 +64,8 @@ data class LinkInfo(
     val elmVersion: String? = null,
     val protocol: String? = null,
     val pollHz: Double = 0.0,
+    /** What the speed check found, e.g. "Fast mode: quick timing, single-reply shortcut · 38 ms/request". */
+    val adapterNote: String? = null,
     val message: String? = null,
     val simulated: Boolean = false,
 )
@@ -83,6 +89,10 @@ data class VehicleState(
     val vin: Reading<String>? = null,
     val batteryV: Reading<Double>? = null,
     val engine: Reading<EngineState>? = null,
+    /** Fuel use: PID 5E when the car reports it (OBD), else from air flow PID 10 (EST). */
+    val fuelRateLph: Reading<Double>? = null,
+    /** Instant / trip / long-term efficiency, worked out in the app from speed and power or fuel. */
+    val efficiency: Efficiency? = null,
 
     // Manufacturer-specific
     val brakePedalOn: Reading<Boolean>? = null,
@@ -115,6 +125,10 @@ data class VehicleState(
     val hvPowerKw: Reading<Double>? = null,
     /** Rear motor mechanical power from the motor controller (torque × rpm); + traction, − regen. */
     val rearMotorKw: Reading<Double>? = null,
+    /** HV battery pack temperature: average of the module sensors, plus hottest and coldest. */
+    val batteryTempC: Reading<Double>? = null,
+    val batteryTempMaxC: Reading<Double>? = null,
+    val batteryTempMinC: Reading<Double>? = null,
 
     val profileName: String? = null,
     /** e.g. "Electric · fuel type PID 51 = electric" */
@@ -130,6 +144,9 @@ data class VehicleState(
         val frontRpm = motorRpmFront?.takeIf { it.isFresh(now, 3_000) }?.value
         if (frontRpm != null && kotlin.math.abs(frontRpm) < 30) return Reading(0.0, Source.EST, "front idle", rear.timeMs)
         val total = hvPowerKw?.takeIf { it.isFresh(now, 3_000) } ?: return null
+        // Plugged in and parked: the battery power is the charger, not the motors.
+        val speed = speedKmh?.value ?: gps?.value?.speedKmh
+        if (total.value < -0.5 && speed != null && speed < 1.0) return null
         return Reading(total.value - rear.value, Source.EST, "battery − rear", maxOf(total.timeMs, rear.timeMs))
     }
 

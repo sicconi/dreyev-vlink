@@ -27,6 +27,34 @@ data class AppSettings(
     val mountCalibration: String? = null,
     /** System (follow the phone), or always Dark / always Light. */
     val theme: ThemeMode = ThemeMode.SYSTEM,
+    /** Reconnect to the saved adapter in the background after the phone restarts. Off by default. */
+    val startAtBoot: Boolean = false,
+    /** Use adapter speed-ups that pass the check on connect. */
+    val fastAdapter: Boolean = true,
+    /** Map page shows satellite imagery (remembered across pages and app restarts). */
+    val mapSatellite: Boolean = false,
+    /** Rear-camera clip around each detected maneuver (6 s before to 6 s after). Off by default. */
+    val eventClips: Boolean = false,
+    /** Road camera runs during every trip, whatever page is open, for near-miss detection. On by default. */
+    val roadCamera: Boolean = true,
+    /** Camera page: the larger, slower detector (EfficientDet-Lite2) instead of Lite0. */
+    val visionAccurate: Boolean = false,
+    /** Camera page: run the detector on the GPU. */
+    val visionGpu: Boolean = false,
+    /** Camera page: lane lines on. */
+    val visionLanes: Boolean = true,
+    /** Draw the lane lines (when off, lanes are still found and used, just not shown). */
+    val visionLanesDraw: Boolean = true,
+    /** Tint the "in our path" area between the lane lines. */
+    val visionLaneArea: Boolean = true,
+    /** Light green fill between our lane's lines. */
+    val visionLaneFill: Boolean = true,
+    /** Listen for "Hey Drive" (on the phone) while the car is on and the app is open. */
+    val wakeWord: Boolean = true,
+    /** "Hey Drive" also when the car is off (app open), e.g. to try it at a desk. */
+    val wakeWordAlways: Boolean = false,
+    /** "Hey Drive" through the quiet model trained on the driver's voice (off = the beeping recognizer). */
+    val wakeQuiet: Boolean = true,
 )
 
 /** Persisted settings (DataStore). First launch = Imperial + °F. */
@@ -39,8 +67,22 @@ class SettingsRepository(private val context: Context) {
         val devKind = stringPreferencesKey("device_kind")
         val profile = stringPreferencesKey("profile_id")
         val screenOn = booleanPreferencesKey("keep_screen_on")
+        val wakeWord = booleanPreferencesKey("wake_word")
+        val wakeWordAlways = booleanPreferencesKey("wake_word_always")
+        val wakeQuiet = booleanPreferencesKey("wake_quiet")
         val mount = stringPreferencesKey("mount_calibration")
         val theme = stringPreferencesKey("theme_mode")
+        val boot = booleanPreferencesKey("start_at_boot")
+        val fast = booleanPreferencesKey("fast_adapter")
+        val satellite = booleanPreferencesKey("map_satellite")
+        val clips = booleanPreferencesKey("event_clips")
+        val roadCamera = booleanPreferencesKey("road_camera")
+        val visionAccurate = booleanPreferencesKey("vision_accurate")
+        val visionGpu = booleanPreferencesKey("vision_gpu")
+        val visionLanes = booleanPreferencesKey("vision_lanes")
+        val visionLanesDraw = booleanPreferencesKey("vision_lanes_draw")
+        val visionLaneArea = booleanPreferencesKey("vision_lane_area")
+        val visionLaneFill = booleanPreferencesKey("vision_lane_fill")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p -> p.toSettings() }
@@ -58,6 +100,20 @@ class SettingsRepository(private val context: Context) {
             keepScreenOn = this[K.screenOn] ?: true,
             mountCalibration = this[K.mount],
             theme = this[K.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+            startAtBoot = this[K.boot] ?: false,
+            fastAdapter = this[K.fast] ?: true,
+            mapSatellite = this[K.satellite] ?: false,
+            eventClips = this[K.clips] ?: false,
+            roadCamera = this[K.roadCamera] ?: true,
+            visionAccurate = this[K.visionAccurate] ?: false,
+            visionGpu = this[K.visionGpu] ?: false,
+            visionLanes = this[K.visionLanes] ?: true,
+            visionLanesDraw = this[K.visionLanesDraw] ?: true,
+            visionLaneArea = this[K.visionLaneArea] ?: true,
+            visionLaneFill = this[K.visionLaneFill] ?: true,
+            wakeWord = this[K.wakeWord] ?: true,
+            wakeWordAlways = this[K.wakeWordAlways] ?: false,
+            wakeQuiet = this[K.wakeQuiet] ?: true,
         )
     }
 
@@ -72,6 +128,20 @@ class SettingsRepository(private val context: Context) {
     }
     suspend fun setProfile(id: String) = context.dataStore.edit { it[K.profile] = id }
     suspend fun setTheme(t: ThemeMode) = context.dataStore.edit { it[K.theme] = t.name }
+    suspend fun setStartAtBoot(v: Boolean) = context.dataStore.edit { it[K.boot] = v }
+    suspend fun setFastAdapter(v: Boolean) = context.dataStore.edit { it[K.fast] = v }
+    suspend fun setMapSatellite(v: Boolean) = context.dataStore.edit { it[K.satellite] = v }
+    suspend fun setEventClips(v: Boolean) = context.dataStore.edit { it[K.clips] = v }
+    suspend fun setRoadCamera(v: Boolean) = context.dataStore.edit { it[K.roadCamera] = v }
+    suspend fun setVisionAccurate(v: Boolean) = context.dataStore.edit { it[K.visionAccurate] = v }
+    suspend fun setVisionGpu(v: Boolean) = context.dataStore.edit { it[K.visionGpu] = v }
+    suspend fun setVisionLanes(v: Boolean) = context.dataStore.edit { it[K.visionLanes] = v }
+    suspend fun setVisionLanesDraw(v: Boolean) = context.dataStore.edit { it[K.visionLanesDraw] = v }
+    suspend fun setVisionLaneArea(v: Boolean) = context.dataStore.edit { it[K.visionLaneArea] = v }
+    suspend fun setVisionLaneFill(v: Boolean) = context.dataStore.edit { it[K.visionLaneFill] = v }
+    suspend fun setWakeWord(v: Boolean) = context.dataStore.edit { it[K.wakeWord] = v }
+    suspend fun setWakeWordAlways(v: Boolean) = context.dataStore.edit { it[K.wakeWordAlways] = v }
+    suspend fun setWakeQuiet(v: Boolean) = context.dataStore.edit { it[K.wakeQuiet] = v }
     suspend fun setKeepScreenOn(v: Boolean) = context.dataStore.edit { it[K.screenOn] = v }
     suspend fun setMountCalibration(v: String?) = context.dataStore.edit {
         if (v == null) it.remove(K.mount) else it[K.mount] = v

@@ -53,8 +53,8 @@ class Ioniq5ProfileTest {
         assertEquals(-10.0, value(MfrSignal.BATTERY_CURRENT, b))
         assertEquals(360.0, value(MfrSignal.BATTERY_VOLTAGE, b))
         assertEquals(1.0, value(MfrSignal.READY, b))
-        val s = IntArray(20); s[12] = 0x4C; s[13] = 0xFF   // M=0x4C, N=0xFF → signed(0xFF4C)/10 = -18.0°
-        assertEquals(-18.0, value(MfrSignal.STEERING_ANGLE, s))
+        val s = IntArray(20); s[12] = 0x4C; s[13] = 0xFF   // M=0x4C, N=0xFF → signed(0xFF4C)/10 = -18.0 raw
+        assertEquals(18.0, value(MfrSignal.STEERING_ANGLE, s))  // car counts + to the left; app shows + = clockwise
     }
 
     // ---- Real 2022 Ioniq 5 captures (OBDb/Hyundai-IONIQ-5 test cases, CC BY-SA 4.0) ----
@@ -79,20 +79,17 @@ class Ioniq5ProfileTest {
             "738102262F010FFFF00", "7382100010409040904", "7382206041300847E0F",
             "73823814E80000001FC", "73824362B052E0D9113",
         )
-        assertEquals(1.9, value(MfrSignal.STEERING_ANGLE, b), 1e-6)
-        assertEquals(32.28125, value(MfrSignal.WHEEL_SPEED_FL, b), 1e-6)
-        assertEquals(32.03125, value(MfrSignal.WHEEL_SPEED_FR, b), 1e-6)
-        assertEquals(32.1875, value(MfrSignal.WHEEL_SPEED_RL, b), 1e-6)
-        assertEquals(32.28125, value(MfrSignal.WHEEL_SPEED_RR, b), 1e-6)
+        assertEquals(-1.9, value(MfrSignal.STEERING_ANGLE, b), 1e-6)
+        // Wheel speeds in this reply only exist on 2021 cars; the profile reads them from 7D1 now.
         assertEquals(-0.04838 / 9.80665, value(MfrSignal.ACCEL_LAT, b), 1e-5)
         assertEquals(0.03461 / 9.80665, value(MfrSignal.ACCEL_LONG, b), 1e-5)
     }
 
     @Test fun steeringFromMdpsCapture() {
         val b = fromCan("7DC1016620101FFF800", "7DC21007E7CFFFFC9FF", "7DC22FC012401651010", "7DC232701AAAAAAAAAA")
-        assertEquals(-5.5, value(MfrSignal.STEERING_ANGLE_ALT, b), 1e-6)
+        assertEquals(5.5, value(MfrSignal.STEERING_ANGLE_ALT, b), 1e-6)
         val c = fromCan("7DC1016620101FFF800", "7DC21007D7C000013FF", "7DC22F4FE67040A1010", "7DC232701AAAAAAAAAA")
-        assertEquals(1.9, value(MfrSignal.STEERING_ANGLE_ALT, c), 1e-6)
+        assertEquals(-1.9, value(MfrSignal.STEERING_ANGLE_ALT, c), 1e-6)
     }
 
     @Test fun rearMotorPowerFromMcuCapture() {
@@ -128,5 +125,42 @@ class Ioniq5ProfileTest {
         )
         assertEquals(1.0, value(MfrSignal.READY, b))         // capacitor 619 V while driving
         assertEquals(-179.0, value(MfrSignal.MOTOR_RPM_REAR, b))
+    }
+
+    @Test fun batteryPackTemperature() {
+        // OBDb 2023 capture: pack sensors 32, 31, 32, 30, 31 °C, max 33, min 30
+        val b = fromCan(
+            "7EC103E620101EFFBE7", "7EC21EF8E0000000000", "7EC22000F1D3E211E20", "7EC231F201E1F004BC3",
+            "7EC2411C2A900008700", "7EC2505957100058B78", "7EC2600042F41000408",
+            "7EC27A202B4C8C00002", "7EC28E8000000000BB8",
+        )
+        assertEquals(31.2, value(MfrSignal.BATTERY_TEMP, b), 1e-9)
+        assertEquals(33.0, value(MfrSignal.BATTERY_TEMP_MAX, b), 1e-9)
+        assertEquals(30.0, value(MfrSignal.BATTERY_TEMP_MIN, b), 1e-9)
+    }
+
+    // ---- Roberto's 2022 Ioniq 5, Signal finder watch log (2026-11-28) ----
+    private fun hex(h: String) = Elm327.hexToInts(h).toIntArray()
+
+    @Test fun turnSignalsFromBcm() {
+        val left = hex("3800133E00000844AAAA"); val right = hex("3800133E00000848AAAA")
+        val hazards = hex("3800133E0000084CAAAA"); val off = hex("3800133E00000840AAAA")
+        assertEquals(1.0, value(MfrSignal.TURN_LEFT, left)); assertEquals(0.0, value(MfrSignal.TURN_RIGHT, left))
+        assertEquals(0.0, value(MfrSignal.TURN_LEFT, right)); assertEquals(1.0, value(MfrSignal.TURN_RIGHT, right))
+        assertEquals(1.0, value(MfrSignal.TURN_LEFT, hazards)); assertEquals(1.0, value(MfrSignal.TURN_RIGHT, hazards))
+        assertEquals(0.0, value(MfrSignal.TURN_LEFT, off)); assertEquals(0.0, value(MfrSignal.TURN_RIGHT, off))
+    }
+
+    @Test fun brakePressureFromBrakeModule() {
+        val firm = hex("FFFEFFFC0000000001BD000000000474194E7FFF00F0F0F4FCD5FD000011D4009DF500000000145AFD0003AAAA")
+        val rest = hex("FFFEFFFC0000000001BD000000000012FFEE7FFF00F0F0F0FCD5FC000011D0009DF5000000000032FD0004AAAA")
+        assertEquals(64.78, value(MfrSignal.BRAKE_PRESSURE, firm), 1e-9)
+        assertEquals(0.0, value(MfrSignal.BRAKE_PRESSURE, rest), 1e-9)
+    }
+
+    @Test fun fastSteeringFromBrakeModule() {
+        // Watch log, wheel at full right lock: + = right, like the main sensor.
+        val right = hex("FFFEFFFC0000000001BE000000000012FFEE7FFF00F0F0F0FCD5FC000011D0ED0BF5FFFE00000032FD0003AAAA")
+        assertEquals(485.3, value(MfrSignal.STEERING_ANGLE_FAST, right), 1e-6)
     }
 }

@@ -1,5 +1,9 @@
 package com.dreyev.vlink.ui
 
+import com.dreyev.vlink.obd.UnitPrefs
+import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,6 +31,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -73,7 +80,7 @@ fun Badge(text: String, color: Color, dashed: Boolean, modifier: Modifier = Modi
             )
             .padding(horizontal = 5.dp, vertical = 1.dp),
     ) {
-        Text(text, color = color, fontSize = if (small) 8.sp else 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp, maxLines = 1)
+        Text(text, color = color, fontSize = if (small) 10.sp else 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.4.sp, maxLines = 1)
     }
 }
 
@@ -86,7 +93,7 @@ private fun Modifier.dashedBorder(color: Color) = this.drawBehind {
 
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(text.uppercase(), modifier = modifier, color = C.textDim, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, maxLines = 1)
+    Text(text.uppercase(), modifier = modifier, color = C.textDim, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, maxLines = 1)
 }
 
 @Composable
@@ -182,11 +189,11 @@ fun Gauge(
                 Text(unit, color = C.textMuted, fontSize = maxOf(9f, size.value * 0.068f).sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 if (sub != null) Text(sub, color = C.textMuted, fontSize = maxOf(9f, size.value * 0.05f).sp, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
             }
-            Text(fmtScale(min), Modifier.align(Alignment.BottomStart).padding(start = size * 0.2f), color = C.scaleText, fontSize = 9.sp)
-            Text(fmtScale(max), Modifier.align(Alignment.BottomEnd).padding(end = size * 0.2f), color = C.scaleText, fontSize = 9.sp)
+            Text(fmtScale(min), Modifier.align(Alignment.BottomStart).padding(start = size * 0.2f), color = C.scaleText, fontSize = 11.sp)
+            Text(fmtScale(max), Modifier.align(Alignment.BottomEnd).padding(end = size * 0.2f), color = C.scaleText, fontSize = 11.sp)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(label.uppercase(), color = C.textDim, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, textAlign = TextAlign.Center, maxLines = 1)
+            Text(label.uppercase(), color = C.textDim, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, textAlign = TextAlign.Center, maxLines = 1)
             SourceBadge(source, sourceTag)
         }
     }
@@ -267,31 +274,102 @@ fun BeltStatus(buckled: Boolean?, passenger: Boolean, source: Reading<*>?) {
     val txt = when (buckled) { true -> "Buckled"; false -> "UNBUCKLED"; null -> "N/A" }
     Column(Modifier.width(56.dp).semantics { contentDescription = (if (passenger) "Passenger" else "Driver") + " seatbelt $txt" }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         SeatbeltIcon(buckled, passenger)
-        Text(txt, color = color, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        Text(source?.source?.name ?: "MFR", color = if (source == null) C.textFaint else C.source(source.source), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text(txt, color = color, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(source?.source?.name ?: "MFR", color = if (source == null) C.textFaint else C.source(source.source), fontSize = 11.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 /** Friction circle: lateral (x) vs longitudinal (y) g, ring = 1 g, dashed = 0.5 g. */
+/** Rolling 5-second history of the G-force dot, so the friction circle can draw a trail. */
+class GTrail(private val windowMs: Long = 5_000) {
+    private val pts = ArrayDeque<Triple<Double, Double, Long>>()
+    fun add(lat: Double?, lon: Double?, t: Long): List<Triple<Double, Double, Long>> {
+        if (lat != null && lon != null && (pts.isEmpty() || t - pts.last().third >= 40)) pts.addLast(Triple(lat, lon, t))
+        while (pts.isNotEmpty() && t - pts.first().third > windowMs) pts.removeFirst()
+        return pts.toList()
+    }
+}
+
+/** Friction-circle zones: hard driving from 0.35 g, extreme from 0.5 g. */
+val G_HARD = Color(0xFFFFC53D)
+val G_EXTREME = Color(0xFFFF8A3D)
+
+/** Full-scale steps of the friction circle, in g. Normal driving stays on the first one. */
+private val G_SCALES = floatArrayOf(0.6f, 1.0f, 1.5f, 2.0f, 3.0f)
+
+/** Zoom state: jumps out right away when a reading needs it, comes back in after a few quiet seconds. */
+private class GZoom { var level = G_SCALES[0]; var holdUntil = 0L }
+
+/** Smallest scale step that fits [g] with a little margin. */
+internal fun gScaleFor(g: Double): Float = G_SCALES.firstOrNull { it >= g * 1.05 } ?: G_SCALES.last()
+
+/**
+ * Friction circle that zooms itself: normally the edge is 0.6 g, so the 0.35 g (yellow, hard) and
+ * 0.5 g (orange, extreme) rings fill the circle. A stronger reading zooms out to 1, 1.5, 2 or 3 g
+ * at once and stays there for 6 seconds after the last one. Fading trail of the last 5 seconds.
+ */
 @Composable
-fun FrictionCircle(latG: Double?, longG: Double?, size: Dp = 120.dp) {
+fun FrictionCircle(latG: Double?, longG: Double?, size: Dp = 120.dp, now: Long = System.currentTimeMillis()) {
+    val history = remember { GTrail() }
+    val trail = history.add(latG, longG, now)
+    val zoom = remember { GZoom() }
+    val peak = trail.maxOfOrNull { kotlin.math.hypot(it.first, it.second) } ?: 0.0
+    val need = gScaleFor(maxOf(peak, if (latG != null && longG != null) kotlin.math.hypot(latG, longG) else 0.0))
+    if (need > G_SCALES[0] && need >= zoom.level) { zoom.level = need; zoom.holdUntil = now + ZOOM_HOLD_MS }
+    else if (now > zoom.holdUntil) zoom.level = need
+    val full by animateFloatAsState(zoom.level, tween(350), label = "gZoom")
     Canvas(Modifier.size(size).semantics { contentDescription = "Friction circle" }) {
         val k = this.size.width / 100f
         scale(k, k, pivot = Offset.Zero) {
-            drawCircle(C.cardInner, 44f, Offset(50f, 50f))
-            drawCircle(C.grid, 44f, Offset(50f, 50f), style = Stroke(1f))
-            drawCircle(C.grid, 22f, Offset(50f, 50f), style = Stroke(1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 2f))))
+            val c = Offset(50f, 50f); val r = 44f
+            fun rad(g: Float) = r * g / full
+            drawCircle(C.cardInner, r, c)
+            drawCircle(C.grid, r, c, style = Stroke(1f))
+            val dashed = PathEffect.dashPathEffect(floatArrayOf(2f, 2f))
+            for (g in floatArrayOf(0.75f, 1f, 1.5f, 2f, 3f)) if (g < full * 0.98f) {
+                drawCircle(C.tick, rad(g), c, style = Stroke(0.9f, pathEffect = if (g == 1f) null else dashed))
+            }
+            drawCircle(G_EXTREME.copy(alpha = 0.9f), rad(0.5f), c, style = Stroke(1.2f))
+            drawCircle(G_HARD.copy(alpha = 0.9f), rad(0.35f), c, style = Stroke(1.2f))
             drawLine(C.grid, Offset(6f, 50f), Offset(94f, 50f), 0.8f)
             drawLine(C.grid, Offset(50f, 6f), Offset(50f, 94f), 0.8f)
+            // Ring labels along the top of the vertical axis (0.35 left, the rest right, so they don't collide).
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 5.2f; isFakeBoldText = true }
+            fun label(t: String, gy: Float, color: Color, left: Boolean) {
+                paint.color = color.toArgb()
+                paint.textAlign = if (left) android.graphics.Paint.Align.RIGHT else android.graphics.Paint.Align.LEFT
+                drawContext.canvas.nativeCanvas.drawText(t, if (left) 49f else 51f, 50f - rad(gy) + 4.6f, paint)
+            }
+            // Inner labels get crowded when zoomed out to 1.5 g and beyond, so only the big rings are named then.
+            if (full < 1.4f) { label(".35", 0.35f, G_HARD, true); label(".5", 0.5f, G_EXTREME, false) }
+            if (full > 0.8f && full < 1.4f) label(".75", 0.75f, C.textMuted, false)
+            for (g in floatArrayOf(1f, 1.5f, 2f, 3f)) if (g < full * 0.98f && (g >= 1.5f || full < 2.5f)) label(if (g == 1f) "1g" else "${UnitPrefs.fmt(g.toDouble(), 1).removeSuffix(".0")}g", g, C.textMuted, false)
+            // Edge value, bottom right, so it's clear what the circle shows right now.
+            paint.color = C.textDim.toArgb(); paint.textAlign = android.graphics.Paint.Align.RIGHT; paint.textSize = 6f
+            drawContext.canvas.nativeCanvas.drawText("edge ${UnitPrefs.fmt(zoom.level.toDouble(), 1)} g", 99f, 99f, paint)
+            fun pos(lat: Double, lon: Double): Offset {
+                val m = full.toDouble()
+                return Offset(50f + (lat.coerceIn(-m, m) / m * r).toFloat(), 50f - (lon.coerceIn(-m, m) / m * r).toFloat())
+            }
+            // Trail: older points fade out.
+            for (i in 1 until trail.size) {
+                val a = trail[i - 1]; val b = trail[i]
+                val age = ((now - b.third) / 5_000f).coerceIn(0f, 1f)
+                drawLine(C.phone.copy(alpha = 0.85f * (1f - age * 0.85f)), pos(a.first, a.second), pos(b.first, b.second), 1.8f, StrokeCap.Round)
+            }
             if (latG != null && longG != null) {
-                val x = 50f + (latG.coerceIn(-1.0, 1.0) * 44).toFloat()
-                val y = 50f - (longG.coerceIn(-1.0, 1.0) * 44).toFloat()
-                drawLine(C.phone.copy(alpha = 0.6f), Offset(50f, 50f), Offset(x, y), 1.5f)
-                drawCircle(C.phone, 5f, Offset(x, y))
+                val p = pos(latG, longG)
+                val mag = kotlin.math.hypot(latG, longG)
+                val dot = when { mag >= 0.5 -> G_EXTREME; mag >= 0.35 -> G_HARD; else -> C.phone }
+                // Small dot with a dark rim, so the trail stays visible around it.
+                drawCircle(C.cardInner, 3.6f, p)
+                drawCircle(dot, 2.6f, p)
             }
         }
     }
 }
+
+private const val ZOOM_HOLD_MS = 6_000L
 
 @Composable
 fun SteeringWheel(deg: Double?, size: Dp = 120.dp) {
@@ -405,5 +483,39 @@ fun ageText(r: Reading<*>?, now: Long): String? {
         s < 60 -> "${s}s ago"
         s < 3600 -> "${s / 60} min ago"
         else -> "${s / 3600} h ago"
+    }
+}
+
+/**
+ * Fills the whole area with [content] so a page never needs scrolling while driving.
+ * When the page is taller than the area it is laid out wider and then shrunk evenly, so it still
+ * spans the full width instead of leaving bands at the sides. The page is always given the full
+ * (scaled) height too, so cards that fill their height reach the bottom of the screen.
+ */
+@Composable
+fun FitToHeight(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content, modifier) { measurables, constraints ->
+        val m = measurables.first()
+        val w0 = constraints.maxWidth
+        val h0 = constraints.maxHeight
+        // Laid out at width w and shrunk by w0 / w, the page fits when its height × w0 / w ≤ h0.
+        fun fits(w: Int) = m.minIntrinsicHeight(w).toLong() * w0 <= h0.toLong() * w
+        var w = w0
+        if (!fits(w0)) {
+            var lo = w0
+            var hi = w0 * 2
+            while (!fits(hi) && hi < w0 * 4) { lo = hi; hi *= 2 }
+            repeat(10) { val mid = (lo + hi) / 2; if (fits(mid)) hi = mid else lo = mid }
+            w = hi
+        }
+        val scale = w0.toFloat() / w
+        val h = (h0 / scale).toInt()
+        val p = m.measure(androidx.compose.ui.unit.Constraints(minWidth = w, maxWidth = w, minHeight = h, maxHeight = h))
+        layout(w0, h0) {
+            p.placeWithLayer(0, 0) {
+                scaleX = scale; scaleY = scale
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+            }
+        }
     }
 }

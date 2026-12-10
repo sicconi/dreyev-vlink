@@ -17,6 +17,14 @@ class SimulatedElm327(
     private val latencyMs: Long = 25,
     /** Answer like an electric car: no engine RPM, fuel type PID 51 = electric. */
     private val electric: Boolean = false,
+    /** Tests: the car stays switched off (no ECU answers) until this clock time. */
+    private val carOnAt: Long = 0L,
+    /** Tests: until this time only the gateway answers, listing PID 01 alone (car still waking). */
+    private val wakingUntil: Long = 0L,
+    /** Tests: from this time no ECU answers any more, though the adapter still does. */
+    private val carSilentAt: Long = Long.MAX_VALUE,
+    /** Tests: the gateway keeps answering 0100 (PID 01 alone) before the real ECU, even when awake. */
+    private val gatewayFirst: Boolean = false,
 ) : ObdTransport() {
     override val name = "VLink simulator"
     override val kind = "Simulator"
@@ -58,6 +66,9 @@ class SimulatedElm327(
         )
     }
 
+    /** Battery power of the electric demo: traction with the pedal, regen (negative) under braking. */
+    private fun evKw(s: Sim) = if (s.brakeBar > 0) -s.brakeBar * 0.6 else 4 + s.pedal * 1.2 + s.speedKmh * 0.08
+
     private fun hx(vararg v: Int) = v.joinToString("") { String.format("%02X", it and 0xFF) }
     private fun u16(v: Int) = intArrayOf((v shr 8) and 0xFF, v and 0xFF)
 
@@ -75,11 +86,14 @@ class SimulatedElm327(
                 else -> "OK"
             }
         }
+        if (clock() < carOnAt) return "UNABLE TO CONNECT"
+        if (clock() >= carSilentAt) return "NO DATA"
+        if (clock() < wakingUntil) return if (header == "7DF" && cmd == "0100") "410080000000" else "NO DATA"
         val mode = cmd.take(2)
         val pid = cmd.drop(2)
         if (header == "7DF" && mode == "01") {
             return when (pid) {
-                "00" -> if (electric) "4100182B8013" else "4100183B8013"   // 04,05,(0C),0D,0F,10,11,1C,1F,20
+                "00" -> (if (gatewayFirst) "410080000000\r" else "") + if (electric) "4100182B8013" else "4100183B8013"   // 04,05,(0C),0D,0F,10,11,1C,1F,20
                 "51" -> if (electric) "415108" else "415101"
                 "0C" -> if (electric) "NO DATA" else "410C" + hx(*u16((s.rpm * 4).roundToInt()))
                 "20" -> "412080000001"   // 21 … 40
@@ -89,6 +103,7 @@ class SimulatedElm327(
                 "A0" -> "41A004000000"   // A6
                 "0D" -> "410D" + hx(min(255, s.speedKmh.roundToInt()))
                 "04" -> "4104" + hx((s.load * 2.55).roundToInt())
+                "10" -> if (electric) "NO DATA" else "4110" + hx(*u16(((4 + s.load * 0.35 + s.speedKmh * 0.05) * 100).roundToInt()))
                 "11" -> "4111" + hx((s.pedal * 2.55).roundToInt())
                 "49" -> "4149" + hx((s.pedal * 2.55).roundToInt())
                 "46" -> "4146" + hx(23 + 40)
@@ -122,10 +137,18 @@ class SimulatedElm327(
                 "F031" -> "62F031" + hx(32 + 40)
                 "F032" -> "62F032" + hx(30 + 40)
                 "F033" -> "62F033" + hx(31 + 40)
+                "F070" -> "62F070" + "1A2B3C4D" + "1A2B3C5E" + "2C7D9E01" + "2C7D9E12"
                 "F040" -> "62F040" + hx((if (s.turnL) 1 else 0) or (if (s.turnR) 2 else 0))
                 "F041" -> "62F041" + hx(1 or (if (s.beltP) 2 else 0))
                 "F050" -> "62F050" + hx(*u16((s.longG * 1000).roundToInt() and 0xFFFF))
                 "F051" -> "62F051" + hx(*u16((s.latG * 1000).roundToInt() and 0xFFFF))
+                // Electric demo only: high-voltage battery and motor (see DEMO_EV_PROFILE_JSON).
+                "F060" -> if (electric) "62F060" + hx(*u16(((78.5 - t * 0.002).coerceAtLeast(5.0) * 10).roundToInt())) else "7F2231"
+                "F061" -> if (electric) "62F061" + hx(*u16(((712 - evKw(s) * 0.15) * 10).roundToInt())) else "7F2231"
+                "F062" -> if (electric) "62F062" + hx(*u16((evKw(s) * 1000 / (712 - evKw(s) * 0.15) * 10).roundToInt() and 0xFFFF)) else "7F2231"
+                "F063" -> if (electric) "62F063" + hx(31 + 40) else "7F2231"
+                "F064" -> if (electric) "62F064" + hx(*u16((evKw(s) * 0.78 * 10).roundToInt() and 0xFFFF)) else "7F2231"
+                "F065" -> if (electric) "62F065" + hx(1) else "7F2231"
                 else -> "7F2231"
             }
         }
@@ -157,6 +180,10 @@ class SimulatedElm327(
     { "signal": "tireTempFR",      "header": "750", "request": "22F031", "formula": "A-40", "unit": "C", "intervalMs": 10000 },
     { "signal": "tireTempRL",      "header": "750", "request": "22F032", "formula": "A-40", "unit": "C", "intervalMs": 10000 },
     { "signal": "tireTempRR",      "header": "750", "request": "22F033", "formula": "A-40", "unit": "C", "intervalMs": 10000 },
+    { "signal": "tpmsIdFL",        "header": "750", "request": "22F070", "formula": "A*16777216+B*65536+C*256+D", "unit": "", "intervalMs": 60000 },
+    { "signal": "tpmsIdFR",        "header": "750", "request": "22F070", "formula": "E*16777216+F*65536+G*256+H", "unit": "", "intervalMs": 60000 },
+    { "signal": "tpmsIdRL",        "header": "750", "request": "22F070", "formula": "I*16777216+J*65536+K*256+L", "unit": "", "intervalMs": 60000 },
+    { "signal": "tpmsIdRR",        "header": "750", "request": "22F070", "formula": "M*16777216+N*65536+O*256+P", "unit": "", "intervalMs": 60000 },
     { "signal": "turnLeft",        "header": "7E0", "request": "22F040", "formula": "bit(A,0)", "intervalMs": 200 },
     { "signal": "turnRight",       "header": "7E0", "request": "22F040", "formula": "bit(A,1)", "intervalMs": 200 },
     { "signal": "seatbeltDriver",  "header": "7E0", "request": "22F041", "formula": "bit(A,0)", "intervalMs": 2000 },
@@ -166,5 +193,21 @@ class SimulatedElm327(
   ]
 }
 """
+
+        /** Electric demo: the same car plus battery, motor and READY signals, so the EV layout shows. */
+        val DEMO_EV_PROFILE_JSON: String = DEMO_PROFILE_JSON
+            .replace("\"id\": \"demo\"", "\"id\": \"demo-ev\", \"powertrain\": \"ev\"")
+            .replace("Demo car (simulator)", "Demo EV (simulator)")
+            .replace(
+                "\"intervalMs\": 150 }\n  ]",
+                """"intervalMs": 150 },
+    { "signal": "batterySoc",      "header": "7E0", "request": "22F060", "formula": "(A*256+B)/10", "unit": "%", "intervalMs": 2000 },
+    { "signal": "batteryVoltage",  "header": "7E0", "request": "22F061", "formula": "(A*256+B)/10", "unit": "V", "intervalMs": 500 },
+    { "signal": "batteryCurrent",  "header": "7E0", "request": "22F062", "formula": "signed(A*256+B,16)/10", "unit": "A", "intervalMs": 300 },
+    { "signal": "batteryTemp",     "header": "7E0", "request": "22F063", "formula": "A-40", "unit": "C", "intervalMs": 5000 },
+    { "signal": "rearMotorPower",  "header": "7E0", "request": "22F064", "formula": "signed(A*256+B,16)/10", "unit": "kW", "intervalMs": 500 },
+    { "signal": "ready",           "header": "7E0", "request": "22F065", "formula": "A", "intervalMs": 2000 }
+  ]""",
+            )
     }
 }

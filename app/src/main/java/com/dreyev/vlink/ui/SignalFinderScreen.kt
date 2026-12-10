@@ -63,7 +63,8 @@ fun SignalFinderScreen(app: VLinkApp, onBack: () -> Unit) {
             StatusCard(st, onStop = { app.finder.stop() }, onShare = {
                 // Latest check + scan + watch logs and the latest trip, in one share.
                 val logs = app.finder.allLogs().groupBy { it.name.substringBefore("-2") }.values.map { it.first() }
-                app.finder.share(context, logs + listOfNotNull(app.finder.latestTrip()))
+                val appLogs = com.dreyev.vlink.data.AppLog.dir(context).listFiles()?.sortedByDescending { it.lastModified() }?.take(3).orEmpty()
+                app.finder.share(context, logs + listOfNotNull(app.finder.latestTrip()) + appLogs)
             })
 
             DashCard(Modifier.fillMaxWidth()) {
@@ -126,6 +127,26 @@ fun SignalFinderScreen(app: VLinkApp, onBack: () -> Unit) {
                     }
                 }
             }
+            DashCard(Modifier.fillMaxWidth()) {
+                SectionLabel("4 · Seat belt hunt")
+                Text(
+                    "Parked, car on (READY). Tap Start, then tap the button below that matches what you do, every time you do it: " +
+                        "the log only knows a belt changed if its button is tapped. Hold each state about 20 seconds, do each belt twice, then tap Stop.",
+                    color = C.textFaint, fontSize = 11.sp,
+                )
+                ActionButton(if (st.running) "Watching…" else "Start belt hunt", C.mfr) { app.finder.start(SignalFinder.Mode.BELT_HUNT) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("driver belt buckled", "driver belt unbuckled", "passenger belt buckled", "passenger belt unbuckled").forEach { m ->
+                        val sel = m == marker
+                        Box(
+                            Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp)).background(if (sel) C.selected else C.cardInner)
+                                .border(1.dp, if (sel) C.mfr else C.border, RoundedCornerShape(22.dp))
+                                .clickable(role = Role.Button) { app.finder.marker.value = m }.padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { Text(m, color = if (sel) C.text else C.textDim, fontSize = 14.sp) }
+                    }
+                }
+            }
             Text(
                 "Every log is also copied to Downloads/dreyev-vlink on your phone when a run ends (tap Stop to end a watch). Trip recordings are copied there too.",
                 color = C.textFaint, fontSize = 11.sp, modifier = Modifier.padding(bottom = 24.dp),
@@ -143,7 +164,7 @@ private fun StatusCard(st: FinderState, onStop: () -> Unit, onShare: () -> Unit)
             Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(C.track)) {
                 Box(Modifier.fillMaxWidth(st.progress.coerceIn(0.02f, 1f)).height(6.dp).clip(RoundedCornerShape(3.dp)).background(C.obd))
             }
-            ActionButton("Stop and save log", C.red, onStop)
+            ActionButton("Stop and save log", C.red, onClick = onStop)
         } else if (st.file != null) {
             Text(
                 st.savedPath?.let { "Log saved to $it" } ?: "Log saved in the app (${st.file.name}). Use Send logs below.",
@@ -152,7 +173,7 @@ private fun StatusCard(st: FinderState, onStop: () -> Unit, onShare: () -> Unit)
         }
         SendLogsButton(enabled = !st.running, onShare)
         Text(
-            "Send logs opens your phone's share menu with the latest check, scan and watch logs plus your latest trip. " +
+            "Send logs opens your phone's share menu with the latest check, scan and watch logs, your latest trip and the app's diagnostic log. " +
                 "Pick Save to Drive, email or Files, or find them later in Downloads/dreyev-vlink.",
             color = C.textFaint, fontSize = 11.sp,
         )

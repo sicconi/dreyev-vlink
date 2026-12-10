@@ -49,11 +49,26 @@ fun powerColor(kw: Double?): Color = when {
     else -> C.textMuted
 }
 
-fun powerState(kw: Double?): String = when {
+/** Negative power while parked is the charger filling the battery, not regen. */
+fun isCharging(s: VehicleState): Boolean {
+    val kw = s.hvPowerKw?.value ?: return false
+    val speed = s.speedKmh?.value ?: s.gps?.value?.speedKmh ?: return false
+    return kw < -0.5 && speed < 1.0
+}
+
+fun powerState(kw: Double?, charging: Boolean = false): String = when {
     kw == null -> "N/A"
+    charging -> "CHARGING"
     kw < -0.5 -> "REGEN"
     kw > 0.5 -> "TRACTION"
     else -> "COASTING"
+}
+
+/** HV battery temperature: pack average, with the coldest–hottest sensors, e.g. "88 °F (86–91 °F)". */
+fun batteryTempText(s: VehicleState, u: UnitPrefs): String {
+    val avg = s.batteryTempC?.value ?: return "N/A"
+    val lo = s.batteryTempMinC?.value; val hi = s.batteryTempMaxC?.value
+    return u.fmtTemp(avg) + if (lo != null && hi != null) " (${u.fmtTemp(lo).substringBefore(' ')}–${u.fmtTemp(hi)})" else ""
 }
 
 /** EV speed gauge: same look as the other gauges, arc = speed. */
@@ -81,8 +96,9 @@ fun PowerGauge(s: VehicleState, size: Dp, now: Long = System.currentTimeMillis()
     val rear = s.rearMotorKw?.takeIf { it.isFresh(now, 3_000) }
     val front = s.frontMotorKwEst(now)
     val color = powerColor(total)
+    val charging = isCharging(s)
     val h = size * 0.88f
-    Column(Modifier.width(size).semantics { contentDescription = "Power ${total?.let { "%.0f kW".format(it) } ?: "not available"}, ${powerState(total)}" }, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(size).semantics { contentDescription = "Power ${total?.let { "%.0f kW".format(it) } ?: "not available"}, ${powerState(total, charging)}" }, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(size, h)) {
             Canvas(Modifier.size(size, h)) {
                 val k = this.size.width / 100f
@@ -96,13 +112,13 @@ fun PowerGauge(s: VehicleState, size: Dp, now: Long = System.currentTimeMillis()
                     fontSize = if (total == null) main * 0.7f else main, lineHeight = main, maxLines = 1,
                 )
                 Text("kW", color = C.textMuted, fontSize = maxOf(9f, size.value * 0.068f).sp, fontWeight = FontWeight.Medium)
-                Text(powerState(total), color = color, fontSize = maxOf(9f, size.value * 0.055f).sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, modifier = Modifier.padding(top = 2.dp))
+                Text(powerState(total, charging), color = color, fontSize = maxOf(9f, size.value * 0.055f).sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, modifier = Modifier.padding(top = 2.dp))
             }
-            Text("${POWER_MIN.toInt()}", Modifier.align(Alignment.BottomStart).padding(start = size * 0.17f), color = C.scaleText, fontSize = 9.sp)
-            Text("+${POWER_MAX.toInt()}", Modifier.align(Alignment.BottomEnd).padding(end = size * 0.15f), color = C.scaleText, fontSize = 9.sp)
+            Text("${POWER_MIN.toInt()}", Modifier.align(Alignment.BottomStart).padding(start = size * 0.17f), color = C.scaleText, fontSize = 11.sp)
+            Text("+${POWER_MAX.toInt()}", Modifier.align(Alignment.BottomEnd).padding(end = size * 0.15f), color = C.scaleText, fontSize = 11.sp)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("POWER", color = C.textDim, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, textAlign = TextAlign.Center)
+            Text("POWER", color = C.textDim, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, textAlign = TextAlign.Center)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MotorLegend("Rear", rear, size)
                 MotorLegend("Front", front, size)
@@ -121,7 +137,7 @@ private fun MotorLegend(name: String, r: Reading<Double>?, size: Dp) {
             v?.let { String.format(Locale.US, "%.0f kW", it) } ?: "N/A",
             color = powerColor(v), fontSize = maxOf(9f, size.value * 0.058f).sp, fontWeight = FontWeight.Bold, maxLines = 1,
         )
-        if (r?.source == Source.EST) Text("est", color = C.est, fontSize = 8.sp)
+        if (r?.source == Source.EST) Text("est", color = C.est, fontSize = 10.sp)
     }
 }
 
