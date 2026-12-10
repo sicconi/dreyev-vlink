@@ -92,6 +92,14 @@ data class ManeuverEvent(
     val swerved: Boolean = false,
     /** Sideways move during a swerve (m). */
     val swerveM: Double? = null,
+    /** In-cabin camera, the 3 s before the event: "eyes on road", "looking away", "eyes closed", "no face"; null = camera off. */
+    val driverLook: String? = null,
+    /** Seconds looking away from the road in those 3 s. */
+    val driverOffRoadS: Double? = null,
+    /** Longest single look away overlapping those 3 s. */
+    val driverGlanceS: Double? = null,
+    /** Seconds with eyes closed in those 3 s. */
+    val driverEyesClosedS: Double? = null,
 ) {
     val durationS get() = (endMs - startMs) / 1000.0
     val needsReview get() = type != ManeuverType.LANE_CHANGE_SMOOTH

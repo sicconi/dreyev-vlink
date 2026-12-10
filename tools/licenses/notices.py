@@ -64,6 +64,7 @@ Kotlin, MediaPipe Tasks, LiteRT (TensorFlow Lite), Guava, Maps Compose and their
 == Models ==
 Models (Apache License 2.0):
   - EfficientDet-Lite0 / EfficientDet-Lite2 object detection models (MediaPipe / TensorFlow)
+  - MediaPipe Face Landmarker (face detector, Face Mesh V2 and blendshapes models; Google)
   - openWakeWord melspectrogram and speech embedding feature models (github.com/dscripka/openWakeWord;
     the embedding model is derived from Google's speech_embedding model, Apache License 2.0).
     The "Hey Drive" classifier on top of them was trained for this app.

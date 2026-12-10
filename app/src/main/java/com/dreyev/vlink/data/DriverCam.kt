@@ -1,0 +1,176 @@
+package com.dreyev.vlink.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.os.SystemClock
+import android.util.Size
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import com.dreyev.vlink.obd.DriverMonitor
+import com.dreyev.vlink.obd.DriverState
+import com.dreyev.vlink.obd.FaceSample
+import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.util.concurrent.Executors
+import kotlin.math.atan2
+
+/**
+ * In-cabin camera: the phone's front camera watches the driver, alongside the road camera
+ * (Android concurrent cameras, through [CameraHub]). An on-phone MediaPipe Face Landmarker
+ * (no network, nothing recorded) gives head angle, eye gaze and eye closure ~[FPS] times a
+ * second; [DriverMonitor] turns those into attention (eyes on road, long glances, PERCLOS,
+ * microsleeps). Users like [LiveDetector]: the Camera page and/or a trip.
+ */
+class DriverCam(private val context: Context, private val hub: CameraHub) {
+    /** A small upright copy of the last frame with the eye points, for the Camera page. */
+    class View(val bitmap: Bitmap, val eyes: List<Pair<Float, Float>>, val faceBox: android.graphics.RectF?, val ms: Int, val fps: Float)
+
+    private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "driver-cam").apply { priority = Thread.NORM_PRIORITY - 1 } }
+    private var analysis: ImageAnalysis? = null
+    private var landmarker: FaceLandmarker? = null
+    private val users = LinkedHashSet<String>()
+    private var lastT = 0L
+    private var fps = 0f
+    @Volatile var speedKmh: () -> Double = { 0.0 }
+
+    /** Attention, fed on the camera thread; read [state] anywhere. */
+    val monitor = DriverMonitor { AppLog.event("driver: $it") }
+    private val _state = MutableStateFlow<DriverState?>(null)
+    val state: StateFlow<DriverState?> = _state
+    private val _view = MutableStateFlow<View?>(null)
+    val view: StateFlow<View?> = _view
+    private val _last = MutableStateFlow<FaceSample?>(null)
+    /** The last raw face numbers (for the drive log). */
+    val last: StateFlow<FaceSample?> = _last
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error
+    private val _running = MutableStateFlow(false)
+    val running: StateFlow<Boolean> = _running
+    /** Why the cabin camera can't run with the road camera on this phone, if so. */
+    val note: StateFlow<String?> get() = hub.frontNote
+
+    fun setRotation(rotation: Int) { analysis?.let { if (it.targetRotation != rotation) it.targetRotation = rotation } }
+
+    fun start(user: String, rotation: Int) {
+        users += user
+        if (analysis != null) { setRotation(rotation); return }
+        _error.value = null
+        val ia = ImageAnalysis.Builder()
+            .setResolutionSelector(
+                ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                    .build(),
+            )
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+            .setTargetRotation(rotation)
+            .build()
+        ia.setAnalyzer(exec) { img -> try { analyze(img) } catch (e: Throwable) { onError(e) } finally { img.close() } }
+        analysis = ia
+        hub.attach(KEY, ia, frontCamera = true) { cam -> if (cam == null && hub.frontNote.value == null) _error.value = "Cabin camera could not start" }
+        _running.value = true
+        AppLog.event("driver cam: started for $users")
+    }
+
+    fun stop(user: String) {
+        if (!users.remove(user) || users.isNotEmpty()) return
+        val ia = analysis ?: return
+        analysis = null
+        ia.clearAnalyzer()
+        hub.detach(KEY)
+        exec.execute { landmarker?.close(); landmarker = null; synchronized(monitor) { monitor.reset() }; lastT = 0; fps = 0f }
+        _state.value = null; _view.value = null; _last.value = null
+        _running.value = false
+        AppLog.event("driver cam: stopped")
+    }
+
+    private fun onError(e: Throwable) {
+        AppLog.error("driver cam: frame failed", e)
+        _error.value = e.message ?: e.javaClass.simpleName
+    }
+
+    private fun analyze(img: ImageProxy) {
+        val t = SystemClock.uptimeMillis()
+        if (t - lastT < 1000 / FPS) return
+        val now = System.currentTimeMillis()
+        val lm = landmarker ?: FaceLandmarker.createFromOptions(
+            context,
+            FaceLandmarker.FaceLandmarkerOptions.builder()
+                .setBaseOptions(BaseOptions.builder().setModelAssetPath(MODEL).build())
+                .setRunningMode(RunningMode.VIDEO)
+                .setNumFaces(2)
+                .setMinFaceDetectionConfidence(0.5f)
+                .setMinFacePresenceConfidence(0.5f)
+                .setMinTrackingConfidence(0.5f)
+                .setOutputFaceBlendshapes(true)
+                .setOutputFacialTransformationMatrixes(true)
+                .build(),
+        ).also { landmarker = it; AppLog.event("driver cam: face model on CPU, frames ${img.width}x${img.height}") }
+        val raw = img.toBitmap()
+        val deg = img.imageInfo.rotationDegrees
+        val bmp = if (deg == 0) raw else Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(deg.toFloat()) }, true)
+        val result = lm.detectForVideo(BitmapImageBuilder(bmp).build(), t)
+        val ms = (SystemClock.uptimeMillis() - t).toInt()
+        if (lastT > 0) { val inst = 1000f / (t - lastT).coerceAtLeast(1); fps = if (fps == 0f) inst else fps + (inst - fps) * 0.2f }
+        lastT = t
+        // The driver = the biggest face (nearest the phone); a passenger may be in view too.
+        val faces = result.faceLandmarks()
+        val idx = faces.indices.maxByOrNull { i ->
+            val xs = faces[i].map { it.x() }; val ys = faces[i].map { it.y() }
+            (xs.max() - xs.min()) * (ys.max() - ys.min())
+        }
+        val sample = if (idx == null) FaceSample(now, false, speedKmh = speedKmh()) else {
+            val shapes = result.faceBlendshapes().orElse(null)?.getOrNull(idx)?.associate { it.categoryName() to it.score().toDouble() } ?: emptyMap()
+            fun b(n: String) = shapes[n] ?: 0.0
+            val m = result.facialTransformationMatrixes().orElse(null)?.getOrNull(idx)
+            // Column-major 4x4; rotation R(row, col) = m[col * 4 + row]. Yaw + = toward the
+            // driver's left, pitch + = nose up (canonical face model axes). Signs to check in the car.
+            val yaw = if (m != null) Math.toDegrees(atan2(m[8].toDouble(), m[10].toDouble())) else 0.0
+            val pitch = if (m != null) Math.toDegrees(atan2(m[9].toDouble(), m[10].toDouble())) else 0.0
+            val gazeLeft = ((b("eyeLookOutLeft") - b("eyeLookInLeft")) + (b("eyeLookInRight") - b("eyeLookOutRight"))) / 2
+            val gazeUp = ((b("eyeLookUpLeft") + b("eyeLookUpRight")) - (b("eyeLookDownLeft") + b("eyeLookDownRight"))) / 2
+            FaceSample(
+                now, true, yaw, pitch, GAZE_SIGN * gazeLeft * GAZE_YAW_DEG, gazeUp * GAZE_PITCH_DEG,
+                (b("eyeBlinkLeft") + b("eyeBlinkRight")) / 2, speedKmh(),
+            )
+        }
+        _last.value = sample
+        _state.value = synchronized(monitor) { monitor.add(sample) }
+        // Thumbnail with the eye outline points.
+        val scale = THUMB_PX.toFloat() / maxOf(bmp.width, bmp.height)
+        val thumb = Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
+        val eyes = idx?.let { i -> EYE_POINTS.mapNotNull { p -> faces[i].getOrNull(p)?.let { it.x() to it.y() } } } ?: emptyList()
+        val box = idx?.let { i ->
+            val xs = faces[i].map { it.x() }; val ys = faces[i].map { it.y() }
+            android.graphics.RectF(xs.min(), ys.min(), xs.max(), ys.max())
+        }
+        _view.value = View(thumb, eyes, box, ms, fps)
+        if (_error.value != null) _error.value = null
+    }
+
+    companion object {
+        const val USER_PAGE = LiveDetector.USER_PAGE
+        const val USER_TRIP = LiveDetector.USER_TRIP
+        /** Face frames a second: plenty for blinks (100-400 ms) and glances. */
+        const val FPS = 10
+        private const val KEY = "driver"
+        private const val MODEL = "face_landmarker.task"
+        private const val THUMB_PX = 240
+        /** Blendshape eye-look (0..1) to degrees: eyes turn about +-30° sideways, +-20° up/down. */
+        private const val GAZE_YAW_DEG = 30.0
+        private const val GAZE_PITCH_DEG = 20.0
+        /** Flip if eye gaze turns out mirrored against the head yaw in the drive logs. */
+        private const val GAZE_SIGN = 1.0
+        /** Eye outline points of the 478-point face mesh (both eyes) for the thumbnail. */
+        private val EYE_POINTS = listOf(33, 160, 158, 133, 153, 144, 362, 385, 387, 263, 373, 380, 468, 473)
+    }
+}

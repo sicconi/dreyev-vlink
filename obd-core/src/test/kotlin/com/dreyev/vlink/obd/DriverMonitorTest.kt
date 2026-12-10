@@ -1,0 +1,118 @@
+package com.dreyev.vlink.obd
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class DriverMonitorTest {
+    // The phone sits to the driver's right: looking at the road = head turned 25° left, 5° down.
+    private val roadYaw = 25.0
+    private val roadPitch = -5.0
+
+    private fun run(
+        m: DriverMonitor, fromMs: Long, toMs: Long, stepMs: Long = 100,
+        f: (Long) -> FaceSample,
+    ): DriverState {
+        var s: DriverState? = null
+        var t = fromMs
+        while (t <= toMs) { s = m.add(f(t)); t += stepMs }
+        return s!!
+    }
+
+    private fun road(t: Long, closed: Double = 0.05) = FaceSample(t, true, roadYaw, roadPitch, 0.0, 0.0, closed, 80.0)
+
+    /** Normal driving: blink 0.15 s every 4 s. */
+    private fun normal(t: Long) = road(t, if (t % 4000 < 150) 0.9 else 0.05)
+
+    @Test
+    fun attentiveDriverCalibratesAndStaysOnRoad() {
+        val m = DriverMonitor()
+        val s = run(m, 0, 70_000, f = ::normal)
+        assertEquals(Attention.ATTENTIVE, s.attention)
+        assertEquals(true, s.onRoad)
+        val p = assertNotNull(s.perclos)
+        assertTrue(p < 0.06, "perclos $p")
+        val rate = assertNotNull(s.blinksPerMin)
+        assertTrue(rate in 12.0..18.0, "blinks $rate")
+        assertEquals(0, s.microsleeps5Min)
+    }
+
+    @Test
+    fun longGlanceAtPhoneIsDistraction() {
+        val events = mutableListOf<String>()
+        val m = DriverMonitor { events += it }
+        run(m, 0, 30_000, f = ::normal)
+        // Looks down-right at the phone for 2.5 s (eyes partly lowered, not shut).
+        val mid = run(m, 30_100, 32_600) { t -> FaceSample(t, true, roadYaw - 20, roadPitch - 25, 0.0, -5.0, 0.6, 80.0) }
+        assertEquals(Attention.DISTRACTED, mid.attention)
+        assertTrue(mid.glanceS >= 2.0)
+        assertTrue(!mid.eyesClosed, "looking down is not eyes closed")
+        val after = run(m, 32_700, 34_000, f = ::normal)
+        assertEquals(Attention.DISTRACTED, after.attention, "stays flagged for a few seconds")
+        assertTrue(events.any { it.startsWith("looked away") }, "$events")
+        val later = run(m, 34_100, 40_000, f = ::normal)
+        assertEquals(Attention.ATTENTIVE, later.attention)
+        assertTrue(later.longestGlance30S >= 2.4)
+    }
+
+    @Test
+    fun mirrorCheckIsOnlyAGlance() {
+        val m = DriverMonitor()
+        run(m, 0, 30_000, f = ::normal)
+        val s = run(m, 30_100, 30_800) { t -> FaceSample(t, true, roadYaw + 35, roadPitch, 10.0, 0.0, 0.05, 80.0) }
+        assertEquals(Attention.GLANCING, s.attention)
+        val back = run(m, 30_900, 32_000, f = ::normal)
+        assertEquals(Attention.ATTENTIVE, back.attention)
+    }
+
+    @Test
+    fun microsleepIsDrowsy() {
+        val events = mutableListOf<String>()
+        val m = DriverMonitor { events += it }
+        run(m, 0, 30_000, f = ::normal)
+        run(m, 30_100, 31_000) { t -> road(t, 0.9) }
+        val s = run(m, 31_100, 32_000, f = ::normal)
+        assertEquals(Attention.DROWSY, s.attention)
+        assertEquals(1, s.microsleeps5Min)
+        assertTrue(events.any { it.startsWith("eyes closed") })
+    }
+
+    @Test
+    fun slowHeavyBlinksRaisePerclos() {
+        val m = DriverMonitor()
+        // 0.4 s closures every 3 s: ~13% of the time closed -> tired, not yet drowsy.
+        val s = run(m, 0, 70_000) { t -> road(t, if (t % 3000 < 400) 0.9 else 0.1) }
+        val p = assertNotNull(s.perclos)
+        assertTrue(p in 0.10..0.15, "perclos $p")
+        assertEquals(Attention.TIRED, s.attention)
+    }
+
+    @Test
+    fun noFaceAfterTwoSeconds() {
+        val m = DriverMonitor()
+        run(m, 0, 20_000, f = ::normal)
+        val s = run(m, 20_100, 23_000) { t -> FaceSample(t, false) }
+        assertEquals(Attention.NO_FACE, s.attention)
+        assertNull(s.onRoad)
+    }
+
+    @Test
+    fun annotateEventWithLookBeforeIt() {
+        val m = DriverMonitor()
+        run(m, 0, 30_000, f = ::normal)
+        // Looking away from 30.0 to 31.8 s, then hard brake at 32.0 s.
+        run(m, 30_100, 31_800) { t -> FaceSample(t, true, roadYaw - 40, roadPitch, 0.0, 0.0, 0.05, 80.0) }
+        run(m, 31_900, 36_000, f = ::normal)
+        val e = ManeuverEvent(ManeuverType.NEAR_MISS, 0, 32_000, 33_500, 70.0, 0.0, 0.0, 0.0, 0.0, 0.0, false, false)
+        val a = m.annotate(e)
+        assertEquals("looking away", a.driverLook)
+        assertTrue((a.driverGlanceS ?: 0.0) >= 1.6, "${a.driverGlanceS}")
+        // Earlier event with eyes on road.
+        val calm = m.annotate(e.copy(startMs = 29_000, endMs = 29_500))
+        assertEquals("eyes on road", calm.driverLook)
+        // Before the camera ran: unchanged.
+        assertNull(DriverMonitor().annotate(e).driverLook)
+    }
+}

@@ -272,12 +272,28 @@ class ScreenshotTest {
         val e = com.dreyev.vlink.obd.ManeuverEvent(
             com.dreyev.vlink.obd.ManeuverType.NEAR_MISS_SWERVE, 1, 1_796_254_797_200, 1_796_254_799_600, 62.0, 0.8, 0.8, 4.0, 0.21, 0.0, false, false,
             peakDecelG = 0.68, minTtcS = 0.8, minHeadwayS = 0.5, minDistanceM = 8.5, leadLabel = "car", swerved = true, swerveM = 0.8,
+            driverLook = "looking away", driverOffRoadS = 1.9, driverGlanceS = 2.3, driverEyesClosedS = 0.0,
         )
         paparazzi.snapshot {
             VLinkTheme {
                 Box(Modifier.fillMaxSize().background(C.bg)) {
                     com.dreyev.vlink.ui.ManeuverChip(e, Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top = 24.dp)) {}
                     Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) { com.dreyev.vlink.ui.ManeuverDetailsCard(com.dreyev.vlink.data.ManeuverLogger.Reviewed(e.startMs, e), UnitPrefs(), com.dreyev.vlink.obd.ManeuverTuning(), {}, {}, android.net.Uri.parse("content://clip")) {} }
+                }
+            }
+        }
+    }
+
+    @Test fun driverPanel() {
+        val st = com.dreyev.vlink.obd.DriverState(
+            0, com.dreyev.vlink.obd.Attention.DISTRACTED, true, false, false, 2.4, 2.4, 3.1, 0.04, 15.0, 160.0, 0, -22.0, -18.0,
+        )
+        val bmp = android.graphics.Bitmap.createBitmap(180, 240, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF505860.toInt()) }
+        val eyes = listOf(0.35f to 0.42f, 0.42f to 0.40f, 0.48f to 0.42f, 0.58f to 0.42f, 0.64f to 0.40f, 0.70f to 0.42f)
+        paparazzi.snapshot {
+            VLinkTheme {
+                Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
+                    com.dreyev.vlink.ui.DriverPanelContent(st, com.dreyev.vlink.data.DriverCam.View(bmp, eyes, null, 18, 10f), null, Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(8.dp))
                 }
             }
         }

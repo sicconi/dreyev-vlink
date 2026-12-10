@@ -346,6 +346,12 @@ class Assistant(private val app: VLinkApp) {
             "lane lines ${onOff(st.visionLanesDraw)}, lane fill ${onOff(st.visionLaneFill)}, path area ${onOff(st.visionLaneArea)}, " +
             "lanes GPU ${onOff(st.visionGpu)}, accurate detector ${onOff(st.visionAccurate)}, event clips ${onOff(st.eventClips)}, satellite map ${onOff(st.mapSatellite)}"
         extra += sceneLines(st.units.imperial)
+        app.driverCam.state.value?.takeIf { System.currentTimeMillis() - it.timeMs < 3_000 }?.let { d ->
+            extra += "Driver (cabin camera): ${d.attention.label}" +
+                (d.perclos?.let { ", eyes closed %.0f%% of the last minute".format(Locale.US, it * 100) } ?: "") +
+                (d.blinksPerMin?.let { ", %.0f blinks/min".format(Locale.US, it) } ?: "") +
+                ", longest look away in 30 s %.1f s, microsleeps in 5 min ${d.microsleeps5Min}".format(Locale.US, d.longestGlance30S)
+        }
         extra += "Phone time: ${SimpleDateFormat("EEE HH:mm", Locale.US).format(Date())}"
         return VehicleSnapshot.describe(app.store.state.value, st.units, extra = extra)
     }

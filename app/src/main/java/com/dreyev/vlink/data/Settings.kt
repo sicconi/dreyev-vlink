@@ -37,6 +37,8 @@ data class AppSettings(
     val eventClips: Boolean = false,
     /** Road camera runs during every trip, whatever page is open, for near-miss detection. On by default. */
     val roadCamera: Boolean = true,
+    /** In-cabin (front) camera for driver attention, alongside the road camera. */
+    val cabinCamera: Boolean = false,
     /** Questions answered by Gemini Live in its own voice (falls back to the phone's voice). On by default. */
     val liveVoice: Boolean = true,
     /** Camera page: the larger, slower detector (EfficientDet-Lite2) instead of Lite0. */
@@ -79,6 +81,7 @@ class SettingsRepository(private val context: Context) {
         val satellite = booleanPreferencesKey("map_satellite")
         val clips = booleanPreferencesKey("event_clips")
         val roadCamera = booleanPreferencesKey("road_camera")
+        val cabinCamera = booleanPreferencesKey("cabin_camera")
         val liveVoice = booleanPreferencesKey("live_voice")
         val visionAccurate = booleanPreferencesKey("vision_accurate")
         val visionGpu = booleanPreferencesKey("vision_gpu")
@@ -108,6 +111,7 @@ class SettingsRepository(private val context: Context) {
             mapSatellite = this[K.satellite] ?: false,
             eventClips = this[K.clips] ?: false,
             roadCamera = this[K.roadCamera] ?: true,
+            cabinCamera = this[K.cabinCamera] ?: false,
             liveVoice = this[K.liveVoice] ?: true,
             visionAccurate = this[K.visionAccurate] ?: false,
             visionGpu = this[K.visionGpu] ?: false,
@@ -137,6 +141,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMapSatellite(v: Boolean) = context.dataStore.edit { it[K.satellite] = v }
     suspend fun setEventClips(v: Boolean) = context.dataStore.edit { it[K.clips] = v }
     suspend fun setRoadCamera(v: Boolean) = context.dataStore.edit { it[K.roadCamera] = v }
+    suspend fun setCabinCamera(v: Boolean) = context.dataStore.edit { it[K.cabinCamera] = v }
     suspend fun setLiveVoice(v: Boolean) = context.dataStore.edit { it[K.liveVoice] = v }
     suspend fun setVisionAccurate(v: Boolean) = context.dataStore.edit { it[K.visionAccurate] = v }
     suspend fun setVisionGpu(v: Boolean) = context.dataStore.edit { it[K.visionGpu] = v }

@@ -38,6 +38,7 @@ class ManeuverLogger(
     private val scope: CoroutineScope,
     /** The road camera, for near misses and camera-seen lane changes (when it runs). */
     private val vision: LiveDetector? = null,
+    private val driverCam: DriverCam? = null,
 ) {
     private var job: Job? = null
     private val pendingMark = MutableStateFlow(false)
@@ -201,11 +202,11 @@ class ManeuverLogger(
                             f(s.brakePressureBar?.value, 1), if (mark) "1" else "0",
                             dbg?.timeMs?.toString() ?: "", f(dbg?.roadDps), f(dbg?.driverDps), f(dbg?.psiDeg), f(dbg?.yM, 2),
                             frame?.let { (now - it.timeMs).toString() } ?: "", f(road?.laneOffsetM, 2), road?.leadLabel ?: "", f(road?.leadDistanceM, 1), f(road?.leadTtcS, 2),
-                        ).joinToString(","),
+                        ).joinToString(",") + driverColumns(now),
                     )
                     d.w.newLine()
                     if (mark) {
-                        val row = MutableList(31) { "" }
+                        val row = MutableList(35) { "" }
                         row[0] = now.toString(); row[1] = "MARK"; row[18] = f(gps?.lat, 6); row[19] = f(gps?.lon, 6)
                         d.ev.write(row.joinToString(",")); d.ev.newLine(); d.ev.flush()
                         AppLog.event("maneuver: passenger mark")
@@ -219,6 +220,18 @@ class ManeuverLogger(
         }
     }
 
+    /** Cabin camera columns: the last face numbers if fresh (under 500 ms), else blanks. */
+    private fun driverColumns(now: Long): String {
+        fun f(v: Double?, digits: Int = 1) = v?.let { "%.${digits}f".format(Locale.US, it) } ?: ""
+        val s = driverCam?.last?.value?.takeIf { now - it.timeMs < 500 }
+        val st = driverCam?.state?.value?.takeIf { now - it.timeMs < 500 }
+        if (s == null) return ",,,,,,,,,"
+        return "," + listOf(
+            if (s.face) "1" else "0", f(s.headYawDeg), f(s.headPitchDeg), f(s.gazeYawDeg), f(s.gazePitchDeg), f(s.eyeClosed, 2),
+            f(st?.yawOffDeg), f(st?.pitchOffDeg), st?.attention?.name ?: "",
+        ).joinToString(",")
+    }
+
     private fun open(now: Long): Drive {
         val dir = File(context.getExternalFilesDir(null) ?: context.filesDir, "maneuvers").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now))
@@ -227,18 +240,20 @@ class ManeuverLogger(
         val w = samples.bufferedWriter()
         w.write(
             "time_ms,speed_kmh,speed_src,yaw_dps,lat_g,long_g,vert_g,phone_rot_dps,steer_deg,steer_age_ms,turn_l,turn_r," +
-                "gps_heading,lat,lon,brake_bar,mark,det_time_ms,road_dps,driver_dps,psi_deg,y_m,cam_age_ms,lane_off_m,lead,lead_m,lead_ttc_s\n",
+                "gps_heading,lat,lon,brake_bar,mark,det_time_ms,road_dps,driver_dps,psi_deg,y_m,cam_age_ms,lane_off_m,lead,lead_m,lead_ttc_s," +
+                "drv_face,drv_head_yaw,drv_head_pitch,drv_gaze_yaw,drv_gaze_pitch,drv_eyes_closed,drv_yaw_off,drv_pitch_off,drv_attention\n",
         )
         val ev = events.bufferedWriter()
         ev.write(
             "time_ms,type,side,start_ms,end_ms,duration_s,speed_kmh,net_offset_m,peak_offset_m,peak_heading_deg,peak_lat_g," +
                 "peak_jerk_gps,signaled,wrong_signal,creep_m,creep_steer_dps,steer_reversals,busy_after_ratio,lat,lon,mismatch_pct,merged,fit_t," +
-                "peak_decel_g,min_ttc_s,min_headway_s,min_dist_m,lead,lane_crossed,lateral_mps,swerved\n",
+                "peak_decel_g,min_ttc_s,min_headway_s,min_dist_m,lead,lane_crossed,lateral_mps,swerved,driver_look,driver_off_road_s,driver_glance_s,driver_eyes_closed_s\n",
         )
         lateinit var drive: Drive
         lateinit var nearMiss: com.dreyev.vlink.obd.NearMissDetector
         // Gyro events get what the camera saw (lane line crossed, gap ahead) before they are shown.
         val detector = ManeuverDetector { e -> write(drive, nearMiss.annotate(e)) }
+        // Every event also gets where the driver was looking just before (cabin camera, if on).
         nearMiss = com.dreyev.vlink.obd.NearMissDetector { e -> write(drive, e) }
         nearMiss.trace = { AppLog.event("maneuver: $it") }
         detector.trace = { AppLog.event("maneuver: $it") }
@@ -256,7 +271,8 @@ class ManeuverLogger(
     /** Called for every detected event (the app saves a camera clip around it when enabled). */
     var onEvent: (ManeuverEvent) -> Unit = {}
 
-    private fun write(d: Drive, e: ManeuverEvent) {
+    private fun write(d: Drive, ev: ManeuverEvent) {
+        val e = driverCam?.takeIf { it.running.value }?.let { c -> try { synchronized(c.monitor) { c.monitor.annotate(ev) } } catch (_: Exception) { ev } } ?: ev
         try { onEvent(e) } catch (x: Exception) { AppLog.error("maneuver: onEvent failed", x) }
         _lastEvent.value = e
         recordFix()
@@ -279,6 +295,7 @@ class ManeuverLogger(
                 f(e.busyAfterRatio), f(where?.first, 6), f(where?.second, 6), f(e.mismatchPct, 0), e.merged.toString(), f(e.fitT, 1),
                 f(e.peakDecelG), f(e.minTtcS), f(e.minHeadwayS), f(e.minDistanceM, 1), e.leadLabel ?: "",
                 e.laneCrossed?.let { if (it) "1" else "0" } ?: "", f(e.lateralMps), if (e.swerved) "1" else "0",
+                e.driverLook ?: "", f(e.driverOffRoadS), f(e.driverGlanceS), f(e.driverEyesClosedS),
             ).joinToString(","),
         )
         d.ev.newLine(); d.ev.flush()

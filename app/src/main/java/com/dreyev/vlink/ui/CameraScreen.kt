@@ -30,6 +30,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -130,13 +134,24 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
         // After a GPU crash the setting goes back to CPU, so the page opens without crashing again.
         androidx.compose.runtime.LaunchedEffect(gpuCrashed) { if (gpuCrashed != null) app.settingsRepo.setVisionGpu(false) }
         val scope = androidx.compose.runtime.rememberCoroutineScope()
-        CameraView(frame, error, modifier, settings.units.temp == com.dreyev.vlink.obd.TempUnit.F,
+        // Cabin camera (driver attention) runs with the page too when its setting is on.
+        DisposableEffect(owner, settings.cabinCamera) {
+            @Suppress("DEPRECATION")
+            val rotation = view.display?.rotation ?: (ctx.getSystemService(WindowManager::class.java).defaultDisplay.rotation)
+            if (settings.cabinCamera) app.driverCam.start(com.dreyev.vlink.data.DriverCam.USER_PAGE, rotation)
+            onDispose { app.driverCam.stop(com.dreyev.vlink.data.DriverCam.USER_PAGE) }
+        }
+        androidx.compose.runtime.LaunchedEffect(orientation) { view.display?.rotation?.let { app.driverCam.setRotation(it) } }
+        Box(modifier.fillMaxSize()) {
+        CameraView(frame, error, Modifier.fillMaxSize(), settings.units.temp == com.dreyev.vlink.obd.TempUnit.F,
             gpuNote = gpuCrashed?.let { "The GPU crashed the app last time, so the camera is back on CPU." },
             gpuOn = settings.visionGpu && gpuCrashed == null, lanesOn = settings.visionLanes, lanesDraw = settings.visionLanesDraw, laneArea = settings.visionLaneArea, laneFill = settings.visionLaneFill,
             onLaneFill = { v -> scope.launch { app.settingsRepo.setVisionLaneFill(v) } },
             onLanes = { on, lines, area -> scope.launch { app.settingsRepo.setVisionLanes(on); app.settingsRepo.setVisionLanesDraw(lines); app.settingsRepo.setVisionLaneArea(area) } },
             onGpu = { v -> if (v) app.vision.retryGpu(); scope.launch { app.settingsRepo.setVisionGpu(v) } }) { v ->
             scope.launch { app.settingsRepo.setVisionAccurate(v) }
+        }
+            if (settings.cabinCamera) DriverPanel(app.driverCam, Modifier.align(Alignment.BottomEnd).padding(8.dp))
         }
     } else {
         Column(modifier.fillMaxSize().background(C.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -330,6 +345,61 @@ private fun <T> Segmented(options: List<Pair<T, String>>, current: T, onPick: (T
                 Modifier.clip(RoundedCornerShape(999.dp)).background(if (sel) Color(0xFF2A3A4A) else Color.Transparent)
                     .clickable { onPick(v) }.padding(horizontal = 11.dp, vertical = 10.dp),
             ) { Text(name, color = if (sel) Color(0xFF4CC9F0) else Color(0xFFDDE3E9), fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+        }
+    }
+}
+
+/** Cabin camera: a small mirrored view of the driver with the eye points, and the attention readout. */
+@Composable
+fun DriverPanel(cam: com.dreyev.vlink.data.DriverCam, modifier: Modifier = Modifier) {
+    val st by cam.state.collectAsState()
+    val v by cam.view.collectAsState()
+    val note by cam.note.collectAsState()
+    val err by cam.error.collectAsState()
+    DriverPanelContent(st, v, note ?: err, modifier)
+}
+
+fun attentionColor(a: com.dreyev.vlink.obd.Attention?): Color = when (a) {
+    com.dreyev.vlink.obd.Attention.ATTENTIVE -> Color(0xFF4CD964)
+    com.dreyev.vlink.obd.Attention.GLANCING, com.dreyev.vlink.obd.Attention.TIRED -> TtcAmber
+    com.dreyev.vlink.obd.Attention.DISTRACTED, com.dreyev.vlink.obd.Attention.DROWSY -> TtcRed
+    else -> Color(0xFFB0B0B0)
+}
+
+@Composable
+fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlink.data.DriverCam.View?, note: String?, modifier: Modifier = Modifier) {
+    Column(
+        modifier.widthIn(max = 150.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xB3000000)).padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Driver", color = Color(0xFFB0B0B0), fontSize = 11.sp)
+        if (v != null) {
+            val bmp = v.bitmap
+            Box(
+                Modifier.heightIn(max = 110.dp).aspectRatio(bmp.width.toFloat() / bmp.height)
+                    .graphicsLayer { scaleX = -1f },   // mirrored, like a selfie
+            ) {
+                androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize())
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                    val c = attentionColor(st?.attention)
+                    v.eyes.forEach { (x, y) -> drawCircle(c, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)) }
+                }
+            }
+        }
+        if (note != null) Text(note, color = TtcAmber, fontSize = 11.sp)
+        else if (st == null) Text("Starting the cabin camera…", color = Color.White, fontSize = 12.sp)
+        else {
+            Text(st.attention.label, color = attentionColor(st.attention), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            val lines = buildList {
+                if (st.glanceS >= 0.3) add("Looking away %.1f s".format(st.glanceS))
+                if (st.eyesClosed) add("Eyes closed")
+                st.perclos?.let { add("Eyes closed %.0f%% (1 min)".format(it * 100)) }
+                st.blinksPerMin?.let { b -> add("%.0f blinks/min".format(b) + (st.meanBlinkMs?.let { " · %.0f ms".format(it) } ?: "")) }
+                if (st.longestGlance30S >= 1.0) add("Longest look away %.1f s".format(st.longestGlance30S))
+                if (st.microsleeps5Min > 0) add("Microsleeps (5 min): ${st.microsleeps5Min}")
+            }
+            lines.forEach { Text(it, color = Color.White, fontSize = 11.sp, lineHeight = 13.sp) }
+            v?.let { Text("face %d ms · %.0f/s".format(it.ms, it.fps), color = Color(0xFF8A8A8A), fontSize = 10.sp) }
         }
     }
 }

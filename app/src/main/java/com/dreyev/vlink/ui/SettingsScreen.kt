@@ -250,6 +250,34 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                     }
                 }
             }
+            // ---- Cabin camera (driver attention) ----
+            run {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+                    if (ok) scope.launch { app.settingsRepo.setCabinCamera(true) }
+                }
+                val running by app.driverCam.running.collectAsState()
+                val note by app.driverCam.note.collectAsState()
+                val granted = ctx.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                DashCard(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Cabin camera: driver attention (test)", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "The front camera watches the driver's face during trips and on the Camera page: eyes on the road, long looks away, " +
+                                    "eyes closing (drowsiness). Each near miss notes where the driver was looking just before. Runs on the phone; no video is saved or sent. " +
+                                    "Needs a phone that can run both cameras at once and a lit face (no night vision)." +
+                                    (if (settings.cabinCamera && !granted) " Needs camera access." else "") + (note?.let { " $it." } ?: if (running) " Running now." else ""),
+                                color = C.textFaint, fontSize = 11.sp,
+                            )
+                        }
+                        Switch(settings.cabinCamera && granted, { v ->
+                            if (v && !granted) askCamera.launch(android.Manifest.permission.CAMERA)
+                            else scope.launch { app.settingsRepo.setCabinCamera(v) }
+                        }, colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                    }
+                }
+            }
             // ---- Event clips (rear camera) ----
             run {
                 val ctx = androidx.compose.ui.platform.LocalContext.current

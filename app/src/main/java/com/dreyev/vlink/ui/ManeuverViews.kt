@@ -207,6 +207,14 @@ fun maneuverFacts(e: ManeuverEvent, u: UnitPrefs, t: ManeuverTuning?): List<Pair
         add("Duration" to "%.1f s".format(Locale.US, e.durationS))
         add("Speed" to UnitPrefs.fmt(u.speed(e.speedKmh), 0) + " " + u.speedUnit)
         val secs = { s: Double -> "%.1f s".format(Locale.US, s) }
+        e.driverLook?.let { look ->
+            val extra = when {
+                (e.driverGlanceS ?: 0.0) >= 0.5 -> " · " + secs(e.driverGlanceS!!)
+                (e.driverEyesClosedS ?: 0.0) >= 0.5 -> " · " + secs(e.driverEyesClosedS!!)
+                else -> ""
+            }
+            add("Driver just before" to look + extra)
+        }
         e.peakDecelG?.let { add("Hardest braking" to "%.2f g".format(Locale.US, it)) }
         e.minTtcS?.let { add("Shortest time to collision" to secs(it) + (e.leadLabel?.let { l -> " ($l)" } ?: "")) }
         e.minHeadwayS?.let { add("Closest gap ahead" to secs(it) + (e.minDistanceM?.let { m -> " · " + metres(m) } ?: "")) }

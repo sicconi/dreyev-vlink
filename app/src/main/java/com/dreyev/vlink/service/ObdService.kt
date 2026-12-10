@@ -66,11 +66,12 @@ class ObdService : LifecycleService() {
         // Road camera (near misses): runs during a trip, whatever page is open, even in the background.
         lifecycleScope.launch {
             kotlinx.coroutines.flow.combine(
-                app.settings.map { it.eventClips to it.roadCamera }.distinctUntilChanged(), app.maneuvers.active, tripActive(app), app.visible, app.cameraGranted,
-            ) { set, logging, trip, visible, _ -> listOf(set.first, set.second, logging, trip, visible) }
-                .collect { (clipsOn, roadOn, logging, trip, visible) ->
+                app.settings.map { listOf(it.eventClips, it.roadCamera, it.cabinCamera) }.distinctUntilChanged(), app.maneuvers.active, tripActive(app), app.visible, app.cameraGranted,
+            ) { set, logging, trip, visible, _ -> set + listOf(logging, trip, visible) }
+                .collect { l ->
+                    val clipsOn = l[0]; val roadOn = l[1]; val cabinOn = l[2]; val logging = l[3]; val trip = l[4]; val visible = l[5]
                     val granted = checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                    if ((clipsOn || roadOn) && granted && !cameraType) {
+                    if ((clipsOn || roadOn || cabinOn) && granted && !cameraType) {
                         cameraType = if (visible) addCameraType() else false
                         if (!cameraType && !cameraTypeNoted && (logging || trip)) {
                             cameraTypeNoted = true
@@ -84,6 +85,9 @@ class ObdService : LifecycleService() {
                     if (roadOn && granted && (trip || logging) && cameraType) {
                         app.vision.start(com.dreyev.vlink.data.LiveDetector.USER_TRIP, rot)
                     } else app.vision.stop(com.dreyev.vlink.data.LiveDetector.USER_TRIP)
+                    // Cabin camera (driver attention): same rules, alongside the road camera.
+                    if (cabinOn && granted && (trip || logging) && cameraType) app.driverCam.start(com.dreyev.vlink.data.DriverCam.USER_TRIP, rot)
+                    else app.driverCam.stop(com.dreyev.vlink.data.DriverCam.USER_TRIP)
                 }
         }
         return START_STICKY
@@ -130,6 +134,7 @@ class ObdService : LifecycleService() {
     override fun onDestroy() {
         (application as VLinkApp).clips.stop()
         (application as VLinkApp).vision.stop(com.dreyev.vlink.data.LiveDetector.USER_TRIP)
+        (application as VLinkApp).driverCam.stop(com.dreyev.vlink.data.DriverCam.USER_TRIP)
         super.onDestroy()
     }
 
