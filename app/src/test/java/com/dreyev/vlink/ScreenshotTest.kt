@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
@@ -128,9 +129,9 @@ class ScreenshotTest {
                     ) {
                         com.dreyev.vlink.ui.LogoChip()
                         com.dreyev.vlink.ui.LinkIcon(s) {}
-                        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                        com.dreyev.vlink.ui.LandscapeStatus(s)
+                        Box(Modifier.weight(1f).clipToBounds(), contentAlignment = androidx.compose.ui.Alignment.CenterEnd) { com.dreyev.vlink.ui.LandscapeStatus(s) }
                         com.dreyev.vlink.ui.TopTabs(Tab.entries, Tab.DRIVE) {}
+                        com.dreyev.vlink.ui.MicButton(com.dreyev.vlink.data.Assistant.State.Idle, true) {}
                         com.dreyev.vlink.ui.SettingsButton {}
                     }
                     FitToHeight(Modifier.fillMaxWidth().weight(1f)) { Box(Modifier.fillMaxWidth()) { DriveLandscape(s, UnitPrefs(), {}, {}) } }

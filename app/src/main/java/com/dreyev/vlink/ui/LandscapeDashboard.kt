@@ -14,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import com.dreyev.vlink.obd.UnitPrefs
 import com.dreyev.vlink.obd.VehicleState
@@ -56,8 +57,8 @@ fun LandscapeDashboard(
             LogoChip()
             // Icon instead of the status text, which wrapped ("Reconnecting…") and squeezed the page.
             LinkIcon(s) { onSettings?.invoke() }
-            Spacer(Modifier.weight(1f))
-            LandscapeStatus(s)
+            // The status pills give way (clipped) before the mic and Settings buttons: those must always be on screen.
+            Box(Modifier.weight(1f).clipToBounds(), contentAlignment = Alignment.CenterEnd) { LandscapeStatus(s) }
             TopTabs(if (camera != null) Tab.entries else CarTabs, tab, onTab)
             LocalAssistantButton.current?.invoke()
             if (onSettings != null) SettingsButton(onSettings)
