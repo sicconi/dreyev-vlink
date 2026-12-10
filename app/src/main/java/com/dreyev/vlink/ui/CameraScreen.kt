@@ -34,6 +34,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -369,57 +371,74 @@ fun attentionColor(a: com.dreyev.vlink.obd.Attention?): Color = when (a) {
 
 @Composable
 fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlink.data.DriverCam.View?, note: String?, modifier: Modifier = Modifier) {
+    // Fixed size throughout: every row has a reserved slot, so nothing jumps when a line comes or goes.
+    val small = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 11.sp, lineHeight = 13.sp)
+    @Composable fun line(t: String, color: Color = Color.White, lines: Int = 1, style: androidx.compose.ui.text.TextStyle = small) =
+        Text(t, style = style.copy(color = color), minLines = lines, maxLines = lines, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     Column(
-        modifier.widthIn(max = 150.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xB3000000)).padding(8.dp),
+        modifier.width(160.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xB3000000)).padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text("Driver", color = Color(0xFFB0B0B0), fontSize = 11.sp)
-        if (v != null) {
-            val bmp = v.bitmap
-            Box(
-                Modifier.heightIn(max = 110.dp).aspectRatio(bmp.width.toFloat() / bmp.height)
-                    .graphicsLayer { scaleX = -1f },   // mirrored, like a selfie
-            ) {
-                androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize())
-                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                    // Eye points: green = eyes open, red = closed (this frame).
-                    val c = when { st?.face != true -> Color(0xFFB0B0B0); st.eyesClosed -> TtcRed; else -> Color(0xFF4CD964) }
-                    v.eyes.forEach { (x, y) -> drawCircle(c, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)) }
-                    // Head direction: X sideways (red), Y up (green), Z forward out of the face (blue).
-                    if (v.axes.size == 4) {
-                        val o = androidx.compose.ui.geometry.Offset(v.axes[0].first * size.width, v.axes[0].second * size.height)
-                        listOf(Color(0xFFFF5252), Color(0xFF4CD964), Color(0xFF40A9FF)).forEachIndexed { i, col ->
-                            val e = v.axes[i + 1]
-                            drawLine(col, o, androidx.compose.ui.geometry.Offset(e.first * size.width, e.second * size.height), 2.dp.toPx())
+        Box(Modifier.fillMaxWidth().height(110.dp), contentAlignment = Alignment.Center) {
+            if (v != null) {
+                val bmp = v.bitmap
+                Box(
+                    Modifier.aspectRatio(bmp.width.toFloat() / bmp.height, matchHeightConstraintsFirst = bmp.height >= bmp.width)
+                        .graphicsLayer { scaleX = -1f },   // mirrored, like a selfie
+                ) {
+                    androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize())
+                    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                        // Eye points: green = eyes open, red = closed (this frame).
+                        val c = when { st?.face != true -> Color(0xFFB0B0B0); st.eyesClosed -> TtcRed; else -> Color(0xFF4CD964) }
+                        v.eyes.forEach { (x, y) -> drawCircle(c, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)) }
+                        // Head direction: X sideways (red), Y up (green), Z forward out of the face (blue).
+                        if (v.axes.size == 4) {
+                            val o = androidx.compose.ui.geometry.Offset(v.axes[0].first * size.width, v.axes[0].second * size.height)
+                            listOf(Color(0xFFFF5252), Color(0xFF4CD964), Color(0xFF40A9FF)).forEachIndexed { i, col ->
+                                val e = v.axes[i + 1]
+                                drawLine(col, o, androidx.compose.ui.geometry.Offset(e.first * size.width, e.second * size.height), 2.dp.toPx())
+                            }
                         }
                     }
                 }
             }
         }
-        if (st != null) LookDial(st, Modifier.size(64.dp).align(Alignment.CenterHorizontally))
-        if (note != null) Text(note, color = TtcAmber, fontSize = 11.sp)
-        else if (st == null) Text("Starting the cabin camera…", color = Color.White, fontSize = 12.sp)
-        else {
-            Text(st.attention.label, color = attentionColor(st.attention), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            st.reason?.takeIf { st.attention == com.dreyev.vlink.obd.Attention.DROWSY || st.attention == com.dreyev.vlink.obd.Attention.TIRED }
-                ?.let { Text(it, color = attentionColor(st.attention), fontSize = 11.sp, lineHeight = 13.sp) }
-            val lines = buildList {
-                if (st.yawOffDeg != null && st.pitchOffDeg != null) add(
-                    "Look vs road: %.0f° %s, %.0f° %s".format(kotlin.math.abs(st.yawOffDeg!!), if (st.yawOffDeg!! >= 0) "left" else "right",
-                        kotlin.math.abs(st.pitchOffDeg!!), if (st.pitchOffDeg!! >= 0) "up" else "down"),
-                )
-                st.eyeScore?.let { add((if (st.eyesClosed) "Eyes closed" else "Eyes open") + " · %.0f%% (closed ≥ %.0f%%)".format(it * 100, st.closedLevel * 100)) }
-                if (st.glanceS >= 0.3) add("Looking away %.1f s".format(st.glanceS))
-                st.perclos?.let { add("Eyes closed %.0f%% (1 min)".format(it * 100)) }
-                st.blinksPerMin?.let { b -> add("%.0f blinks/min".format(b) + (st.meanBlinkMs?.let { " · %.0f ms".format(it) } ?: "")) }
-                if (st.longestGlance30S >= 1.0) add("Longest look away %.1f s".format(st.longestGlance30S))
-                if (st.microsleeps5Min > 0) add("Microsleeps (5 min): ${st.microsleeps5Min}")
-            }
-            lines.forEach { Text(it, color = Color.White, fontSize = 11.sp, lineHeight = 13.sp) }
-            v?.let { Text("face %d ms · %.0f/s".format(it.ms, it.fps), color = Color(0xFF8A8A8A), fontSize = 10.sp) }
+        Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
+            if (st != null) LookDial(st, Modifier.size(64.dp))
         }
+        val title: String; val titleColor: Color
+        when {
+            note != null -> { title = "Cabin camera"; titleColor = TtcAmber }
+            st == null -> { title = "Starting…"; titleColor = Color.White }
+            else -> { title = st.attention.label; titleColor = attentionColor(st.attention) }
+        }
+        line(title, titleColor, 2, small.copy(fontSize = 14.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold))
+        val rows = MutableList(SLOT_ROWS) { "" }
+        if (note != null) {
+            Text(note, style = small.copy(color = TtcAmber), minLines = SLOT_ROWS + 1, maxLines = SLOT_ROWS + 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        } else {
+            val reason = st?.reason?.takeIf { st.attention == com.dreyev.vlink.obd.Attention.DROWSY || st.attention == com.dreyev.vlink.obd.Attention.TIRED }
+            line(reason ?: "", st?.let { attentionColor(it.attention) } ?: Color.White)
+            if (st != null) {
+                // Fixed order: each fact always sits on the same row.
+                if (st.yawOffDeg != null && st.pitchOffDeg != null) rows[0] =
+                    "Look: %.0f° %s, %.0f° %s".format(kotlin.math.abs(st.yawOffDeg!!), if (st.yawOffDeg!! >= 0) "left" else "right",
+                        kotlin.math.abs(st.pitchOffDeg!!), if (st.pitchOffDeg!! >= 0) "up" else "down")
+                st.eyeScore?.let { rows[1] = (if (st.eyesClosed) "Eyes closed" else "Eyes open") + " %.0f%% (≥ %.0f%%)".format(it * 100, st.closedLevel * 100) }
+                rows[2] = if (st.glanceS >= 0.3) "Looking away %.1f s".format(st.glanceS) else ""
+                st.perclos?.let { rows[3] = "Closed %.0f%% of last min".format(it * 100) }
+                st.blinksPerMin?.let { b -> rows[4] = "%.0f blinks/min".format(b) + (st.meanBlinkMs?.let { " · %.0f ms".format(it) } ?: "") }
+                rows[5] = if (st.longestGlance30S >= 1.0) "Longest away %.1f s".format(st.longestGlance30S) else ""
+                rows[6] = if (st.microsleeps5Min > 0) "Microsleeps (5 min): ${st.microsleeps5Min}" else ""
+            }
+            rows.forEach { line(it) }
+        }
+        line(v?.let { "face %d ms · %.0f/s".format(it.ms, it.fps) } ?: "", Color(0xFF8A8A8A), style = small.copy(fontSize = 10.sp))
     }
 }
+
+private const val SLOT_ROWS = 7
 
 /**
  * Where the driver looks (head + eyes) relative to the learned road direction (the center):
