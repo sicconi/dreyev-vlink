@@ -131,7 +131,8 @@ val VoiceHelp = listOf(
 /** What the assistant heard and answered, over the top of the page. Answers fade away on their own. */
 @Composable
 fun AssistantPanel(state: State, onDismiss: () -> Unit, onRetry: (String) -> Unit) {
-    if (state is State.Idle) return
+    // A "Hey Drive" that nobody followed with speech stays invisible (likely a false wake).
+    if (state is State.Idle || (state is State.Listening && state.quiet)) return
     LaunchedEffect(state) {
         when (state) {
             is State.Answer -> { delay(9_000L + state.answer.length * 80L); onDismiss() }

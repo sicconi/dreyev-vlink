@@ -39,7 +39,7 @@ class Assistant(private val app: VLinkApp) {
     sealed interface State {
         data object Idle : State
         /** [followUp]: the "Hey Drive" conversation is still open, no need to say it again. */
-        data class Listening(val heard: String = "", val followUp: Boolean = false, val previous: String = "") : State
+        data class Listening(val heard: String = "", val followUp: Boolean = false, val previous: String = "", val quiet: Boolean = false) : State
         data class Thinking(val question: String) : State
         /** [local]: handled on the phone (no Gemini). */
         data class Answer(val question: String, val answer: String, val via: String = "", val local: Boolean = false) : State
@@ -111,7 +111,9 @@ class Assistant(private val app: VLinkApp) {
         convo = true; heardInSession = false; wakeSession = true
         if (rest.length > 2) { warmUpTts(); ask(rest) }
         // Give the wake recognizer a moment to let go of the microphone.
-        else { _state.value = State.Listening(); main.postDelayed({ if (_state.value is State.Listening) listen() }, 300) }
+        // Quiet until speech starts: no beep and no panel, only the red mic. A false wake then
+        // passes unnoticed; real speech brings the panel up at once.
+        else { _state.value = State.Listening(quiet = true); main.postDelayed({ if (_state.value is State.Listening) listen(quiet = true) }, 300) }
     }
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -169,13 +171,14 @@ class Assistant(private val app: VLinkApp) {
         if (_state.value is State.Listening || _state.value is State.Thinking) _state.value = State.Idle
     }
 
-    private fun listen(followUp: Boolean = false) {
+    private fun listen(followUp: Boolean = false, quiet: Boolean = false) {
+        var silent = quiet
         if (!hasKey) { _state.value = State.Error("The assistant needs a Gemini API key in the build."); return }
         if (!SpeechRecognizer.isRecognitionAvailable(app)) { _state.value = State.Error("Speech recognition isn't available on this phone."); return }
         warmUpTts()
         val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(app).also { recognizer = it }
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { _state.value = State.Listening(followUp = followUp, previous = if (followUp) lastAnswer else "") }
+            override fun onReadyForSpeech(params: Bundle?) { _state.value = State.Listening(followUp = followUp, previous = if (followUp) lastAnswer else "", quiet = silent) }
             override fun onPartialResults(partial: Bundle?) {
                 val heard = best(partial) ?: return
                 if (_state.value !is State.Listening) return
@@ -207,13 +210,16 @@ class Assistant(private val app: VLinkApp) {
                     else -> State.Error("Speech recognition error $error.")
                 }
             }
-            override fun onBeginningOfSpeech() {}
+            override fun onBeginningOfSpeech() {
+                if (silent) { silent = false; (_state.value as? State.Listening)?.let { _state.value = it.copy(quiet = false) } }
+            }
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        _state.value = State.Listening(followUp = followUp, previous = if (followUp) lastAnswer else "")
+        _state.value = State.Listening(followUp = followUp, previous = if (followUp) lastAnswer else "", quiet = silent)
+        if (quiet) muteBeep()
         if (followUp) { heardInSession = false; wakeSession = false; main.removeCallbacks(followTimeout); main.postDelayed(followTimeout, FOLLOW_MS); muteBeep() }
         r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

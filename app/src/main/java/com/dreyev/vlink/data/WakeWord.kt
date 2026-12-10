@@ -50,6 +50,8 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
     /** Audio for the candidate being checked (null = none). Filled by the detector thread. */
     @Volatile private var feed: LinkedBlockingQueue<ShortArray>? = null
     private var checker: SpeechRecognizer? = null
+    /** The phone's on-device recognizer refused our audio (Samsung: error 5): try the default (Google) recognizer instead. */
+    private var useDefaultChecker = false
 
     val isRunning get() = running
 
@@ -183,7 +185,7 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
             .putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, 16_000)
         val sr = try {
-            checker ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(context).also { checker = it }
+            checker ?: (if (useDefaultChecker) SpeechRecognizer.createSpeechRecognizer(context) else SpeechRecognizer.createOnDeviceSpeechRecognizer(context)).also { checker = it }
         } catch (e: Exception) { pipe[0].close(); giveUp("recognizer: ${e.message}"); return }
         sr.setRecognitionListener(object : RecognitionListener {
             override fun onResults(b: Bundle?) {
@@ -197,7 +199,16 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
             override fun onError(error: Int) {
                 if (checkDone) return
                 if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) verifyFailures = 0
-                else if (++verifyFailures >= 3) { giveUp("recognizer error $error"); return }
+                else if (++verifyFailures >= 3) {
+                    if (!useDefaultChecker) {
+                        // Try the other recognizer before letting the model decide alone.
+                        AppLog.event("wake check: on-device recognizer error $error, trying the default recognizer")
+                        useDefaultChecker = true; verifyFailures = 0
+                        endCheck(); checker?.destroy(); checker = null
+                        return
+                    }
+                    giveUp("recognizer error $error"); return
+                }
                 AppLog.event("wake candidate %.2f: recognizer %d".format(score, error))
                 finish(null)
             }
