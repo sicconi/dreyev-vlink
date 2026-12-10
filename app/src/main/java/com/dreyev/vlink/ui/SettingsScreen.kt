@@ -262,7 +262,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text("Event clips (rear camera)", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "While a drive is logged, the rear camera records and keeps only the last 50 s. Each detected maneuver saves a 12 s clip " +
+                                "During every trip (car on or moving, on any page), the rear camera records and keeps only the last 50 s. Each detected event saves a 12 s clip " +
                                     "(6 s before to 6 s after, no sound) to Downloads/dreyev-vlink/clips. Uses more battery and warms the phone. Off by default." +
                                     if (recording) " Recording now." else "",
                                 color = C.textFaint, fontSize = 11.sp,

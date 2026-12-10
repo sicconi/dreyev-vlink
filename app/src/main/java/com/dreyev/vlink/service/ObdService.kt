@@ -77,10 +77,11 @@ class ObdService : LifecycleService() {
                             com.dreyev.vlink.data.AppLog.event("camera: trip started with the app in the background; road camera waits until the app is opened once")
                         }
                     }
-                    if (clipsOn && granted && logging && cameraType) app.clips.start(displayRotation())
+                    // The ring buffer fills all trip long (READY or moving), not only once the drive log starts.
+                    val rot = if (visible) displayRotation() else app.motion.mountRotation() ?: displayRotation()
+                    if (clipsOn && granted && (trip || logging) && cameraType) app.clips.start(rot)
                     else app.clips.stop()
                     if (roadOn && granted && (trip || logging) && cameraType) {
-                        val rot = if (visible) displayRotation() else app.motion.mountRotation() ?: displayRotation()
                         app.vision.start(com.dreyev.vlink.data.LiveDetector.USER_TRIP, rot)
                     } else app.vision.stop(com.dreyev.vlink.data.LiveDetector.USER_TRIP)
                 }
