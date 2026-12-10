@@ -32,6 +32,13 @@ enum class ManeuverType(val label: String, val severity: Int) {
     QUICK_LANE_CHANGE("Quick lane change", 3),
     ABORTED_LANE_CHANGE("Aborted lane change", 4),
     DRIFT_CORRECTED("Drift, then correction", 5),
+    // From the road camera + braking ([NearMissDetector]); need the camera running during the trip.
+    HARD_BRAKE("Hard braking", 3),
+    UNSAFE_LANE_CHANGE("Lane change into a tight gap", 5),
+    CLOSE_CALL("Close call: very short time to collision", 6),
+    EVASIVE_SWERVE("Swerve to avoid a vehicle ahead", 6),
+    NEAR_MISS("Near miss: hard braking, short time to collision", 7),
+    NEAR_MISS_SWERVE("Near miss: braked and swerved", 8),
 }
 
 /** A detected maneuver. Side: +1 = left, −1 = right. */
@@ -62,10 +69,29 @@ data class ManeuverEvent(
     val merged: Int = 0,
     /** How clearly the lane-change shape stood out from the gyro noise (template fit t-value). */
     val fitT: Double = 0.0,
+    // ---- Road camera and braking (null when not measured) ----
+    /** Strongest deceleration, in g. */
+    val peakDecelG: Double? = null,
+    /** Shortest time to collision with the vehicle ahead in our path, around the event (s). */
+    val minTtcS: Double? = null,
+    /** Shortest gap to the vehicle ahead, in seconds at our speed (distance / speed). */
+    val minHeadwayS: Double? = null,
+    /** Nearest distance to the vehicle ahead (m). */
+    val minDistanceM: Double? = null,
+    /** What was ahead ("car", "truck", ...). */
+    val leadLabel: String? = null,
+    /** The camera saw us cross a lane line (true), stay in lane (false), or couldn't tell (null). */
+    val laneCrossed: Boolean? = null,
+    /** Sideways speed across the lane line, from the camera (m/s). */
+    val lateralMps: Double? = null,
+    /** Steered sharply away during braking. */
+    val swerved: Boolean = false,
+    /** Sideways move during a swerve (m). */
+    val swerveM: Double? = null,
 ) {
     val durationS get() = (endMs - startMs) / 1000.0
     val needsReview get() = type != ManeuverType.LANE_CHANGE_SMOOTH
-    val sideName get() = if (side > 0) "left" else "right"
+    val sideName get() = if (side > 0) "left" else if (side < 0) "right" else "ahead"
 }
 
 /**
@@ -561,6 +587,7 @@ data class ManeuverTuning(
         ManeuverType.QUICK_LANE_CHANGE -> copy(quickT = minOf(quickT + 1.0, ManeuverDetector.FIT_T_UNSIGNALED + 6))
         ManeuverType.ABORTED_LANE_CHANGE -> copy(abortT = minOf(abortT + 1.0, ManeuverDetector.FIT_T_ABORT + 6))
         ManeuverType.DRIFT_CORRECTED -> copy(driftCreepM = minOf(driftCreepM + 0.1, 1.0))
+        else -> this   // camera / braking events: fixed thresholds for now (objections are logged)
     }
 
     /** A kind that was flagged and not objected to during a drive: ease back a little. */
@@ -570,6 +597,7 @@ data class ManeuverTuning(
         ManeuverType.QUICK_LANE_CHANGE -> copy(quickT = maxOf(quickT - 0.2, ManeuverDetector.FIT_T_UNSIGNALED))
         ManeuverType.ABORTED_LANE_CHANGE -> copy(abortT = maxOf(abortT - 0.2, ManeuverDetector.FIT_T_ABORT))
         ManeuverType.DRIFT_CORRECTED -> copy(driftCreepM = maxOf(driftCreepM - 0.02, ManeuverDetector.CREEP_MIN_M))
+        else -> this
     }
 
     fun encode() = listOf(laneT, unsignaledT, quickT, abortT, driftCreepM).joinToString(",")
@@ -590,6 +618,10 @@ data class ManeuverTuning(
                     ManeuverType.QUICK_LANE_CHANGE -> 1.5
                     ManeuverType.ABORTED_LANE_CHANGE -> 2.5
                     ManeuverType.DRIFT_CORRECTED -> 4.0
+                    ManeuverType.HARD_BRAKE -> 2.0
+                    ManeuverType.UNSAFE_LANE_CHANGE -> 4.0
+                    ManeuverType.CLOSE_CALL, ManeuverType.EVASIVE_SWERVE -> 5.0
+                    ManeuverType.NEAR_MISS, ManeuverType.NEAR_MISS_SWERVE -> 6.0
                 }
             }
             return (100.0 * good / (good + bad)).toInt()

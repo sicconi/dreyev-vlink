@@ -297,7 +297,7 @@ class Assistant(private val app: VLinkApp) {
     /** What the Camera page sees (vehicles, people, signs, distances, lane), for questions about the road. */
     private fun sceneLines(imperial: Boolean): List<String> {
         val f = app.vision.frame.value
-            ?: return listOf("Camera: not running now (the road camera works only while the Camera page is open).")
+            ?: return listOf("Camera: not running now (the road camera runs while the Camera page is open, and during trips when the Road camera setting is on).")
         val w = f.image.width.toFloat().coerceAtLeast(1f)
         val objs = f.vehicles.filter { it.hits >= 2 }.map { v ->
             val x = (v.box.left + v.box.right) / 2 / w

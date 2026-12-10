@@ -45,6 +45,9 @@ fun maneuverColor(t: ManeuverType): Color = when (t) {
     ManeuverType.QUICK_LANE_CHANGE -> C.lowAmber
     ManeuverType.ABORTED_LANE_CHANGE -> Color(0xFFFF8C42)
     ManeuverType.DRIFT_CORRECTED -> C.red
+    ManeuverType.HARD_BRAKE -> Color(0xFFFF8C42)
+    ManeuverType.UNSAFE_LANE_CHANGE, ManeuverType.CLOSE_CALL, ManeuverType.EVASIVE_SWERVE -> C.red
+    ManeuverType.NEAR_MISS, ManeuverType.NEAR_MISS_SWERVE -> Color(0xFFFF2D55)
 }
 
 fun maneuverShortName(t: ManeuverType): String = when (t) {
@@ -53,7 +56,17 @@ fun maneuverShortName(t: ManeuverType): String = when (t) {
     ManeuverType.QUICK_LANE_CHANGE -> "Quick lane change"
     ManeuverType.ABORTED_LANE_CHANGE -> "Aborted change"
     ManeuverType.DRIFT_CORRECTED -> "Drift corrected"
+    ManeuverType.HARD_BRAKE -> "Hard braking"
+    ManeuverType.UNSAFE_LANE_CHANGE -> "Tight lane change"
+    ManeuverType.CLOSE_CALL -> "Close call"
+    ManeuverType.EVASIVE_SWERVE -> "Evasive swerve"
+    ManeuverType.NEAR_MISS -> "Near miss"
+    ManeuverType.NEAR_MISS_SWERVE -> "Near miss + swerve"
 }
+
+/** Braking and close calls: found with the road camera, no lane-change shape. */
+private val ManeuverType.braking get() = this == ManeuverType.HARD_BRAKE || this == ManeuverType.CLOSE_CALL ||
+    this == ManeuverType.NEAR_MISS || this == ManeuverType.NEAR_MISS_SWERVE || this == ManeuverType.EVASIVE_SWERVE
 
 /** Small pill shown for a few seconds after an event: arrow for the side, short name, color. */
 @Composable
@@ -61,7 +74,12 @@ fun ManeuverChip(e: ManeuverEvent, modifier: Modifier = Modifier, onReject: (() 
     // Large enough to read at a glance from the driver's seat; on the phone a tap on
     // "Not right" rejects the detection without opening the review.
     val color = maneuverColor(e.type)
-    val arrow = if (e.type == ManeuverType.ABORTED_LANE_CHANGE) "⇄" else if (e.side > 0) "←" else "→"
+    val arrow = when {
+        e.type == ManeuverType.ABORTED_LANE_CHANGE -> "⇄"
+        e.type.braking && (e.side == 0 || !e.swerved) -> "!"
+        e.side > 0 -> "←"
+        else -> "→"
+    }
     Row(
         modifier.clip(RoundedCornerShape(30.dp)).background(C.card).border(3.dp, color, RoundedCornerShape(30.dp))
             .padding(start = 22.dp, end = if (onReject != null) 6.dp else 22.dp, top = if (onReject != null) 6.dp else 10.dp, bottom = if (onReject != null) 6.dp else 10.dp),
@@ -102,7 +120,7 @@ fun ManeuverReviewDialog(
             Column {
                 Text("Trip review", color = C.text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (items.isEmpty()) "No lane changes or corrections detected yet."
+                    if (items.isEmpty()) "No lane changes, hard braking or close calls detected yet."
                     else "Smoothness $score / 100 · ${kept.count { it.type == ManeuverType.LANE_CHANGE_SMOOTH }} smooth · ${kept.count { it.needsReview }} to review",
                     color = C.textDim, fontSize = 13.sp,
                 )
@@ -126,8 +144,14 @@ fun ManeuverReviewDialog(
                                     color = C.textFaint, fontSize = 12.sp,
                                 )
                                 Text(
-                                    "%.2f g · %.1f° · ".format(Locale.US, e.peakLatG, kotlin.math.abs(e.peakHeadingDeg)) +
-                                        (if (e.signaled) "signal on" else "no signal") + (if (e.fitT != 0.0) " · strength %.1f".format(Locale.US, kotlin.math.abs(e.fitT)) else ""),
+                                    if (e.type.braking) listOfNotNull(
+                                        e.peakDecelG?.let { "braking %.2f g".format(Locale.US, it) },
+                                        e.minTtcS?.let { "TTC %.1f s".format(Locale.US, it) },
+                                        if (e.swerved) "swerved" else null,
+                                    ).joinToString(" · ")
+                                    else "%.2f g · %.1f° · ".format(Locale.US, e.peakLatG, kotlin.math.abs(e.peakHeadingDeg)) +
+                                        (if (e.signaled) "signal on" else "no signal") + (if (e.fitT != 0.0) " · strength %.1f".format(Locale.US, kotlin.math.abs(e.fitT)) else "") +
+                                        (e.minHeadwayS?.takeIf { e.type == ManeuverType.UNSAFE_LANE_CHANGE }?.let { " · gap %.1f s".format(Locale.US, it) } ?: ""),
                                     color = C.textFaint, fontSize = 12.sp,
                                 )
                             }
@@ -167,16 +191,28 @@ fun maneuverFacts(e: ManeuverEvent, u: UnitPrefs, t: ManeuverTuning?): List<Pair
             ManeuverType.LANE_CHANGE_UNSIGNALED -> it.unsignaledT
             ManeuverType.QUICK_LANE_CHANGE -> if (e.signaled) it.laneT else it.quickT
             ManeuverType.ABORTED_LANE_CHANGE -> it.abortT
-            ManeuverType.DRIFT_CORRECTED -> null
+            else -> null
         }
     }
     return buildList {
         add("Started" to fmt.format(Date(e.startMs)))
         add("Duration" to "%.1f s".format(Locale.US, e.durationS))
         add("Speed" to UnitPrefs.fmt(u.speed(e.speedKmh), 0) + " " + u.speedUnit)
+        val secs = { s: Double -> "%.1f s".format(Locale.US, s) }
+        e.peakDecelG?.let { add("Hardest braking" to "%.2f g".format(Locale.US, it)) }
+        e.minTtcS?.let { add("Shortest time to collision" to secs(it) + (e.leadLabel?.let { l -> " ($l)" } ?: "")) }
+        e.minHeadwayS?.let { add("Closest gap ahead" to secs(it) + (e.minDistanceM?.let { m -> " · " + metres(m) } ?: "")) }
+        if (e.type.braking) {
+            if (e.swerved) add("Swerved" to e.sideName + (e.swerveM?.let { " · " + metres(it) } ?: ""))
+            e.laneCrossed?.let { if (it) add("Lane line" to "crossed") }
+            if (e.minTtcS == null && e.peakDecelG != null) add("Road camera" to "no vehicle closing ahead")
+            return@buildList
+        }
         add("Turn signal" to when { e.signaled -> "on, " + e.sideName; e.wrongSignal -> "wrong side"; else -> "off" })
-        add("Peak lateral" to "%.2f g".format(Locale.US, e.peakLatG))
-        add("Peak heading change" to "%.1f°".format(Locale.US, kotlin.math.abs(e.peakHeadingDeg)))
+        e.laneCrossed?.let { add("Lane line (camera)" to if (it) "crossed" else "not crossed") }
+        e.lateralMps?.let { add("Sideways speed" to "%.1f m/s".format(Locale.US, it)) }
+        if (e.peakLatG != 0.0) add("Peak lateral" to "%.2f g".format(Locale.US, e.peakLatG))
+        if (e.peakHeadingDeg != 0.0) add("Peak heading change" to "%.1f°".format(Locale.US, kotlin.math.abs(e.peakHeadingDeg)))
         when (e.type) {
             ManeuverType.DRIFT_CORRECTED -> {
                 add("Drift before correction" to metres(e.creepM) + t?.let { " (needs ≥ " + metres(it.driftCreepM) + ")" }.orEmpty())

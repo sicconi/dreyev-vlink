@@ -79,13 +79,10 @@ fun ttcColor(ttc: Float?): Color = when {
 fun cutInColor(c: com.dreyev.vlink.obd.CutInEstimator.CutIn): Color = if (c.enterS < 1.5f) TtcRed else TtcAmber
 
 /** In our path: in our lane when the lane lines are known, else in the middle third of the frame. */
-fun inPath(f: LiveDetector.Frame, v: TrackedVehicle): Boolean =
-    f.inLane(v) ?: (abs((v.box.left + v.box.right) / 2 - f.image.width / 2f) < f.image.width / 6f)
+fun inPath(f: LiveDetector.Frame, v: TrackedVehicle): Boolean = f.inPath(v)
 
 /** The object straight ahead: the nearest one in our path (signs aside). */
-fun vehicleAhead(f: LiveDetector.Frame): TrackedVehicle? =
-    f.vehicles.filter { it.hits >= 2 && it.distanceM != null && it.group != com.dreyev.vlink.obd.ObjectGroup.SIGN && inPath(f, it) }
-        .minByOrNull { it.distanceM!! }
+fun vehicleAhead(f: LiveDetector.Frame): TrackedVehicle? = f.ahead()
 
 /** "0.4 m right" of the lane center, or "centered". */
 fun laneText(offsetM: Float): String = when {
@@ -109,12 +106,12 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
             @Suppress("DEPRECATION")
             val rotation = view.display?.rotation ?: (ctx.getSystemService(WindowManager::class.java).defaultDisplay.rotation)
             val obs = LifecycleEventObserver { _, e ->
-                if (e == Lifecycle.Event.ON_START) app.vision.start(rotation)
-                if (e == Lifecycle.Event.ON_STOP) app.vision.stop()
+                if (e == Lifecycle.Event.ON_START) app.vision.start(LiveDetector.USER_PAGE, rotation)
+                if (e == Lifecycle.Event.ON_STOP) app.vision.stop(LiveDetector.USER_PAGE)
             }
             owner.lifecycle.addObserver(obs)
-            if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) app.vision.start(rotation)
-            onDispose { owner.lifecycle.removeObserver(obs); app.vision.stop() }
+            if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) app.vision.start(LiveDetector.USER_PAGE, rotation)
+            onDispose { owner.lifecycle.removeObserver(obs); app.vision.stop(LiveDetector.USER_PAGE) }
         }
         // Watching the camera isn't touching the screen: keep it on while this page is open
         // (elsewhere the phone's own screen timeout applies).

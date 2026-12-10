@@ -268,6 +268,21 @@ class ScreenshotTest {
             }
         }
     }
+    @Test fun nearMissDetails() {
+        val e = com.dreyev.vlink.obd.ManeuverEvent(
+            com.dreyev.vlink.obd.ManeuverType.NEAR_MISS_SWERVE, 1, 1_796_254_797_200, 1_796_254_799_600, 62.0, 0.8, 0.8, 4.0, 0.21, 0.0, false, false,
+            peakDecelG = 0.68, minTtcS = 0.8, minHeadwayS = 0.5, minDistanceM = 8.5, leadLabel = "car", swerved = true, swerveM = 0.8,
+        )
+        paparazzi.snapshot {
+            VLinkTheme {
+                Box(Modifier.fillMaxSize().background(C.bg)) {
+                    com.dreyev.vlink.ui.ManeuverChip(e, Modifier.align(androidx.compose.ui.Alignment.TopCenter).padding(top = 24.dp)) {}
+                    Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) { com.dreyev.vlink.ui.ManeuverDetailsCard(com.dreyev.vlink.data.ManeuverLogger.Reviewed(e.startMs, e), UnitPrefs(), com.dreyev.vlink.obd.ManeuverTuning(), {}, {}, android.net.Uri.parse("content://clip")) {} }
+                }
+            }
+        }
+    }
+
     /** Large system font on a short landscape screen: the buttons must still be fully visible. */
     @Test fun maneuverDetailsLandscapeBigFont() {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE, fontScale = 1.3f))

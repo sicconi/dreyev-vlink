@@ -51,6 +51,10 @@ class VLinkApp : Application() {
     lateinit var clips: com.dreyev.vlink.data.ClipRecorder; private set
     lateinit var camera: com.dreyev.vlink.data.CameraHub; private set
     lateinit var vision: com.dreyev.vlink.data.LiveDetector; private set
+    /** The app is on screen (an activity is started). Android allows starting camera use in the background service only then. */
+    val visible = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Camera permission, refreshed whenever the app comes to the front (a grant re-checks the camera users). */
+    val cameraGranted = kotlinx.coroutines.flow.MutableStateFlow(false)
     lateinit var finder: com.dreyev.vlink.diag.SignalFinder; private set
     lateinit var tpms: com.dreyev.vlink.data.TpmsTracker; private set
     /** Voice assistant (Gemini); created on first use. */
@@ -78,10 +82,10 @@ class VLinkApp : Application() {
                 ?: s.gps?.value?.takeIf { now - (s.gps?.timeMs ?: 0) < 5_000 }?.speedKmh
         }
         trips = com.dreyev.vlink.data.TripRecorder(this, store, scope)
-        maneuvers = com.dreyev.vlink.data.ManeuverLogger(this, store, motion, scope)
         camera = com.dreyev.vlink.data.CameraHub(this)
         clips = com.dreyev.vlink.data.ClipRecorder(this, scope, camera)
         vision = com.dreyev.vlink.data.LiveDetector(this, camera)
+        maneuvers = com.dreyev.vlink.data.ManeuverLogger(this, store, motion, scope, vision)
         maneuvers.onEvent = { e -> clips.request(e.startMs, e.startMs, e.endMs, e.type.name.lowercase().replace('_', '-')) }
         efficiency = com.dreyev.vlink.data.EfficiencyMonitor(this, store, scope)
         finder = com.dreyev.vlink.diag.SignalFinder(this)
@@ -110,6 +114,10 @@ class VLinkApp : Application() {
         }
         scope.launch {
             settings.collect { motion.calibration = MountCalibration.decode(it.mountCalibration) }
+        }
+        // Detector settings apply wherever the camera runs (Camera page or a trip in the background).
+        scope.launch(Dispatchers.Main) {
+            settings.collect { vision.setAccurate(it.visionAccurate); vision.setGpu(it.visionGpu); vision.setLanes(it.visionLanes) }
         }
         connection = ObdConnection(
             scope, store,

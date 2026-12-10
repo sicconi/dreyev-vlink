@@ -24,7 +24,7 @@ import java.util.Locale
 /**
  * Phase 1 of the maneuver detector: silent logging, no alerts.
  *
- * Runs by itself: a drive log starts the first time the car goes above 40 km/h and ends when
+ * Runs by itself: a drive log starts the first time the car goes above 25 km/h and ends when
  * READY goes off for 5 s, after 10 minutes below 15 km/h, or when the app closes. Each drive
  * writes two files, copied to Downloads/dreyev-vlink:
  *  - maneuver-<time>.csv: 20 rows a second (yaw rate, lateral g, steering, speed, signals, GPS,
@@ -36,6 +36,8 @@ class ManeuverLogger(
     private val store: VehicleStore,
     private val motion: PhoneMotion,
     private val scope: CoroutineScope,
+    /** The road camera, for near misses and camera-seen lane changes (when it runs). */
+    private val vision: LiveDetector? = null,
 ) {
     private var job: Job? = null
     private val pendingMark = MutableStateFlow(false)
@@ -136,7 +138,7 @@ class ManeuverLogger(
     /** "Something happened": a passenger marks this moment so the log can be checked around it. */
     fun mark() { pendingMark.value = true; _marks.value++ }
 
-    private class Drive(val samples: File, val events: File, val w: BufferedWriter, val ev: BufferedWriter, val detector: ManeuverDetector)
+    private class Drive(val samples: File, val events: File, val w: BufferedWriter, val ev: BufferedWriter, val detector: ManeuverDetector, val nearMiss: com.dreyev.vlink.obd.NearMissDetector)
 
     private suspend fun loop() {
         var drive: Drive? = null
@@ -180,7 +182,15 @@ class ManeuverLogger(
                         phoneMoving = other > PHONE_MOVED_DPS,
                     )
                     recordFix()
+                    // Road camera view, if it is running and the frame is recent.
+                    val frame = vision?.frame?.value?.takeIf { now - it.timeMs < 700 }
+                    val road = frame?.roadView()
                     d.detector.add(sample)
+                    d.nearMiss.add(
+                        com.dreyev.vlink.obd.NearMissSample(
+                            now, speed, motion.longG, motion.yawDps, sample.turnLeft, sample.turnRight, sample.phoneMoving, road,
+                        ),
+                    )
                     val dbg = d.detector.lastDebug
                     fun f(v: Double?, digits: Int = 3) = v?.let { "%.${digits}f".format(Locale.US, it) } ?: ""
                     d.w.write(
@@ -190,11 +200,12 @@ class ManeuverLogger(
                             if (sample.turnLeft) "1" else "0", if (sample.turnRight) "1" else "0", f(gps?.headingDeg, 1), f(gps?.lat, 6), f(gps?.lon, 6),
                             f(s.brakePressureBar?.value, 1), if (mark) "1" else "0",
                             dbg?.timeMs?.toString() ?: "", f(dbg?.roadDps), f(dbg?.driverDps), f(dbg?.psiDeg), f(dbg?.yM, 2),
+                            frame?.let { (now - it.timeMs).toString() } ?: "", f(road?.laneOffsetM, 2), road?.leadLabel ?: "", f(road?.leadDistanceM, 1), f(road?.leadTtcS, 2),
                         ).joinToString(","),
                     )
                     d.w.newLine()
                     if (mark) {
-                        val row = MutableList(23) { "" }
+                        val row = MutableList(31) { "" }
                         row[0] = now.toString(); row[1] = "MARK"; row[18] = f(gps?.lat, 6); row[19] = f(gps?.lon, 6)
                         d.ev.write(row.joinToString(",")); d.ev.newLine(); d.ev.flush()
                         AppLog.event("maneuver: passenger mark")
@@ -216,21 +227,26 @@ class ManeuverLogger(
         val w = samples.bufferedWriter()
         w.write(
             "time_ms,speed_kmh,speed_src,yaw_dps,lat_g,long_g,vert_g,phone_rot_dps,steer_deg,steer_age_ms,turn_l,turn_r," +
-                "gps_heading,lat,lon,brake_bar,mark,det_time_ms,road_dps,driver_dps,psi_deg,y_m\n",
+                "gps_heading,lat,lon,brake_bar,mark,det_time_ms,road_dps,driver_dps,psi_deg,y_m,cam_age_ms,lane_off_m,lead,lead_m,lead_ttc_s\n",
         )
         val ev = events.bufferedWriter()
         ev.write(
             "time_ms,type,side,start_ms,end_ms,duration_s,speed_kmh,net_offset_m,peak_offset_m,peak_heading_deg,peak_lat_g," +
-                "peak_jerk_gps,signaled,wrong_signal,creep_m,creep_steer_dps,steer_reversals,busy_after_ratio,lat,lon,mismatch_pct,merged,fit_t\n",
+                "peak_jerk_gps,signaled,wrong_signal,creep_m,creep_steer_dps,steer_reversals,busy_after_ratio,lat,lon,mismatch_pct,merged,fit_t," +
+                "peak_decel_g,min_ttc_s,min_headway_s,min_dist_m,lead,lane_crossed,lateral_mps,swerved\n",
         )
         lateinit var drive: Drive
-        val detector = ManeuverDetector { e -> write(drive, e) }
+        lateinit var nearMiss: com.dreyev.vlink.obd.NearMissDetector
+        // Gyro events get what the camera saw (lane line crossed, gap ahead) before they are shown.
+        val detector = ManeuverDetector { e -> write(drive, nearMiss.annotate(e)) }
+        nearMiss = com.dreyev.vlink.obd.NearMissDetector { e -> write(drive, e) }
+        nearMiss.trace = { AppLog.event("maneuver: $it") }
         detector.trace = { AppLog.event("maneuver: $it") }
         detector.tuning = tuning
         currentDetector = detector
         settleLastDrive()
         _review.value = emptyList()
-        drive = Drive(samples, events, w, ev, detector)
+        drive = Drive(samples, events, w, ev, detector, nearMiss)
         _active.value = true
         _marks.value = 0
         AppLog.event("maneuver log started: ${samples.name}" + if (!motion.hasGyro) " (no gyroscope on this phone!)" else "")
@@ -258,6 +274,8 @@ class ManeuverLogger(
                 f(e.speedKmh, 0), f(e.netOffsetM), f(e.peakOffsetM), f(e.peakHeadingDeg, 1), f(e.peakLatG, 3), f(e.peakJerkGps),
                 if (e.signaled) "1" else "0", if (e.wrongSignal) "1" else "0", f(e.creepM), f(e.creepSteerRateDps, 1), e.steerReversals.toString(),
                 f(e.busyAfterRatio), f(where?.first, 6), f(where?.second, 6), f(e.mismatchPct, 0), e.merged.toString(), f(e.fitT, 1),
+                f(e.peakDecelG), f(e.minTtcS), f(e.minHeadwayS), f(e.minDistanceM, 1), e.leadLabel ?: "",
+                e.laneCrossed?.let { if (it) "1" else "0" } ?: "", f(e.lateralMps), if (e.swerved) "1" else "0",
             ).joinToString(","),
         )
         d.ev.newLine(); d.ev.flush()
@@ -282,6 +300,7 @@ class ManeuverLogger(
 
     private fun close(d: Drive, why: String) {
         try { d.detector.finish() } catch (e: Exception) { AppLog.event("maneuver: finish failed: ${e.message}") }
+        try { d.nearMiss.finish() } catch (e: Exception) { AppLog.event("maneuver: near-miss finish failed: ${e.message}") }
         try { d.w.close() } catch (_: Exception) {}
         try { d.ev.close() } catch (_: Exception) {}
         _active.value = false
@@ -296,7 +315,8 @@ class ManeuverLogger(
 
     companion object {
         const val STEP_MS = 50L
-        const val START_KMH = 40.0
+        /** Low enough for city streets, where most near misses happen. */
+        const val START_KMH = 25.0
         const val SLOW_KMH = 15.0
         const val PHONE_MOVED_DPS = 25.0
         const val CHIP_MS = 10_000L

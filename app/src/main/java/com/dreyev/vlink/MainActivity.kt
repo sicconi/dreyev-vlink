@@ -81,8 +81,19 @@ class MainActivity : ComponentActivity() {
         app.autoConnect()
     }
 
+    override fun onStart() {
+        super.onStart()
+        app.visible.value = true
+    }
+
+    override fun onStop() {
+        app.visible.value = false
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
+        app.cameraGranted.value = checkSelfPermission(Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
         // Opening the app at the start of a trip: don't wait for the retry timer.
         app.retryLink()
     }

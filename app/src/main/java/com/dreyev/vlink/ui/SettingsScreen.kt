@@ -223,6 +223,33 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
                 }
             }
+            // ---- Road camera during trips (near misses) ----
+            run {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+                    if (ok) scope.launch { app.settingsRepo.setRoadCamera(true) }
+                }
+                val running by app.vision.running.collectAsState()
+                val granted = ctx.checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                DashCard(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Road camera during trips", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "While the car is on, the rear camera watches the road on every page, even with the screen off, to catch near misses " +
+                                    "(hard braking or swerving with a very short time to collision), close calls and lane changes into tight gaps. " +
+                                    "Everything stays on the phone. Android allows this only if the app was opened once during the trip. Uses more battery and warms the phone." +
+                                    (if (settings.roadCamera && !granted) " Needs camera access." else "") + (if (running) " Running now." else ""),
+                                color = C.textFaint, fontSize = 11.sp,
+                            )
+                        }
+                        Switch(settings.roadCamera && granted, { v ->
+                            if (v && !granted) askCamera.launch(android.Manifest.permission.CAMERA)
+                            else scope.launch { app.settingsRepo.setRoadCamera(v) }
+                        }, colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                    }
+                }
+            }
             // ---- Event clips (rear camera) ----
             run {
                 val ctx = androidx.compose.ui.platform.LocalContext.current

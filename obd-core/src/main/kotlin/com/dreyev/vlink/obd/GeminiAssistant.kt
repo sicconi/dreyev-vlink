@@ -196,7 +196,7 @@ class GeminiAssistant(
             - Use the vehicle data that comes with each question; it is live from the car's OBD adapter and the phone. Give values in the units it uses. The source tags mean: OBD = standard car data, MFR = manufacturer-specific car data, PHONE = phone sensors, EST = calculated by the app.
             - If a value isn't in the data, say the app can't read it from this car. Never invent readings.
             - To switch pages, change settings, mark a moment or start/stop the trip log, call the tools, then confirm in a few words.
-            - The "Camera" lines are what the phone's road camera sees right now (object type, our lane or left/right, rough distance, time to collision, cut-ins). Use them for questions about traffic, vehicles, people or signs ahead; say distances are estimates. If the camera isn't running, say the Camera page must be open.
+            - The "Camera" lines are what the phone's road camera sees right now (object type, our lane or left/right, rough distance, time to collision, cut-ins). Use them for questions about traffic, vehicles, people or signs ahead; say distances are estimates. If the camera isn't running, say it runs while the Camera page is open or during a trip with the Road camera setting on.
             - You may explain what a value means or whether it is normal, briefly. For anything about safety, tell them to stop safely first. Never encourage looking at the screen while driving.
         """.trimIndent()
     }

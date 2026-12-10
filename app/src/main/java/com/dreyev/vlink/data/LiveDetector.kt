@@ -29,10 +29,12 @@ import kotlin.math.max
 import kotlin.math.tan
 
 /**
- * Live vehicle detection for the Camera page: frames from the rear camera (through [CameraHub],
- * so event clips keep recording) go to an on-phone MediaPipe detector (EfficientDet-Lite0, COCO
- * classes, no network), then to [VehicleTracker] for distance and time to collision.
- * Runs only while the Camera page is on screen.
+ * Live vehicle detection: frames from the rear camera (through [CameraHub], so event clips keep
+ * recording) go to an on-phone MediaPipe detector (EfficientDet-Lite0, COCO classes, no network),
+ * then to [VehicleTracker] for distance and time to collision.
+ * Runs while anyone needs it: the Camera page ([USER_PAGE]) and/or an active trip ([USER_TRIP],
+ * for near-miss detection, in the background too). Without the page it runs at most
+ * [BACKGROUND_FPS] frames a second to save battery and heat.
  */
 class LiveDetector(private val context: Context, private val hub: CameraHub) {
     /** Phone load, sampled every 2 s. Android lets an app see only its own CPU use, not the GPU. */
@@ -64,6 +66,22 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     ) {
         /** Whether the object's box (its bottom center) is in our lane; null when the lane isn't known. */
         fun inLane(v: TrackedVehicle): Boolean? = lanes?.inLane((v.box.left + v.box.right) / 2, v.box.bottom)
+
+        /** In our path: in our lane when the lane lines are known, else in the middle third of the frame. */
+        fun inPath(v: TrackedVehicle): Boolean =
+            inLane(v) ?: (kotlin.math.abs((v.box.left + v.box.right) / 2 - image.width / 2f) < image.width / 6f)
+
+        /** The object straight ahead: the nearest one in our path (signs aside). */
+        fun ahead(): TrackedVehicle? =
+            vehicles.filter { it.hits >= 2 && it.distanceM != null && it.group != com.dreyev.vlink.obd.ObjectGroup.SIGN && inPath(it) }
+                .minByOrNull { it.distanceM!! }
+
+        /** What the near-miss detector needs from this frame. */
+        fun roadView(): com.dreyev.vlink.obd.RoadView {
+            val a = ahead()
+            val both = lanes?.left != null && lanes.right != null
+            return com.dreyev.vlink.obd.RoadView(timeMs, if (both) lanes?.offsetM?.toDouble() else null, a?.box?.label, a?.distanceM?.toDouble(), a?.ttcS?.toDouble())
+        }
     }
 
     private val _frame = MutableStateFlow<Frame?>(null)
@@ -102,6 +120,12 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     @Volatile private var activeH = 0f
     private var opticsLogged = false
     private var analysis: ImageAnalysis? = null
+    /** Who needs the camera now. Main thread. */
+    private val users = LinkedHashSet<String>()
+    @Volatile private var pageOpen = false
+    private val _running = MutableStateFlow(false)
+    /** True while the detector is running (for the page, a trip, or both). */
+    val running: StateFlow<Boolean> = _running
     private var lastT = 0L
     private var fps = 0f
     @Volatile private var accurate = false
@@ -161,9 +185,15 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         if (ia.targetRotation != rotation) { ia.targetRotation = rotation; resetLanes(); exec.execute { laneFinder.reset(); tracker.clear(); cutIn.clear() } }
     }
 
-    /** Main thread. [rotation] is the display rotation, so frames come out upright. */
-    fun start(rotation: Int) {
-        if (analysis != null) return
+    /**
+     * Main thread. [user] is who needs the frames ([USER_PAGE] or [USER_TRIP]); the camera keeps
+     * running until every user has called [stop]. [rotation] is the display rotation, so frames
+     * come out upright.
+     */
+    fun start(user: String, rotation: Int) {
+        users += user
+        pageOpen = USER_PAGE in users
+        if (analysis != null) { if (user == USER_PAGE) setRotation(rotation); return }
         _error.value = null
         val ia = ImageAnalysis.Builder()
             .setResolutionSelector(
@@ -179,10 +209,14 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         ia.setAnalyzer(exec) { img -> try { analyze(img) } catch (e: Throwable) { onError(e) } finally { img.close() } }
         analysis = ia
         hub.attach(KEY, ia) { cam -> if (cam == null) _error.value = "Camera could not start" else readOptics(cam) }
-        AppLog.event("vision: started")
+        _running.value = true
+        AppLog.event("vision: started for $users")
     }
 
-    fun stop() {
+    fun stop(user: String) {
+        if (!users.remove(user)) return
+        pageOpen = USER_PAGE in users
+        if (users.isNotEmpty()) { AppLog.event("vision: $user done, still running for $users"); return }
         val ia = analysis ?: return
         analysis = null
         ia.clearAnalyzer()
@@ -190,6 +224,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         resetLanes(close = true)
         exec.execute { tracker.clear(); cutIn.clear(); laneFinder.reset(); detector?.close(); detector = null; lastT = 0; fps = 0f; lastCpuMs = -1 }
         _frame.value = null
+        _running.value = false
         AppLog.event("vision: stopped")
     }
 
@@ -246,7 +281,12 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         _error.value = e.message ?: e.javaClass.simpleName
     }
 
+    private var lastAnalyzedT = 0L
     private fun analyze(img: ImageProxy) {
+        // Only a trip needs the frames (page closed): fewer frames, less battery and heat.
+        val t0 = SystemClock.uptimeMillis()
+        if (!pageOpen && t0 - lastAnalyzedT < 1000 / BACKGROUND_FPS) return
+        lastAnalyzedT = t0
         if (detector != null && loadedAccurate != accurate) { detector?.close(); detector = null; tracker.clear(); lastT = 0 }
         val gpuNow = gpu
         val det = detector ?: createDetector(img)
@@ -359,13 +399,17 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         return Load(pct, head ?: load?.headroomPct, batt)
     }
 
-    private companion object {
-        const val KEY = "vision"
-        const val MODEL = "efficientdet_lite0.tflite"
-        const val MODEL_ACCURATE = "efficientdet_lite2.tflite"
-        const val GPU_OK_FRAMES = 30
-        const val MODEL_GPU = "efficientdet_lite0_fp16.tflite"
-        const val MODEL_ACCURATE_GPU = "efficientdet_lite2_fp16.tflite"
-        const val MIN_SCORE = 0.35f
+    companion object {
+        const val USER_PAGE = "page"
+        const val USER_TRIP = "trip"
+        /** Frame rate cap while only a trip uses the camera (TTC needs ~10/s). */
+        const val BACKGROUND_FPS = 12
+        private const val KEY = "vision"
+        private const val MODEL = "efficientdet_lite0.tflite"
+        private const val MODEL_ACCURATE = "efficientdet_lite2.tflite"
+        private const val GPU_OK_FRAMES = 30
+        private const val MODEL_GPU = "efficientdet_lite0_fp16.tflite"
+        private const val MODEL_ACCURATE_GPU = "efficientdet_lite2_fp16.tflite"
+        private const val MIN_SCORE = 0.35f
     }
 }

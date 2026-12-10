@@ -92,6 +92,19 @@ class PhoneMotion(context: Context, private val store: VehicleStore) : SensorEve
 
     fun stop() = sm.unregisterListener(this)
 
+    /**
+     * How the phone stands in its mount, as a display rotation (Surface.ROTATION_*), from which
+     * way is up. Used for the road camera while the app is in the background, when the display
+     * rotation no longer says how the phone is held. Null when unknown or lying flat.
+     */
+    fun mountRotation(): Int? {
+        val up = calibration?.up ?: upEst ?: lastUp ?: return null
+        val x = up[0]; val y = up[1]
+        if (kotlin.math.abs(x) < 0.5f && kotlin.math.abs(y) < 0.5f) return null
+        return if (kotlin.math.abs(x) > kotlin.math.abs(y)) (if (x > 0) android.view.Surface.ROTATION_90 else android.view.Surface.ROTATION_270)
+        else (if (y > 0) android.view.Surface.ROTATION_0 else android.view.Surface.ROTATION_180)
+    }
+
     fun beginCalibration() {
         calSamples.clear(); calUp = null
         calStart = System.currentTimeMillis()

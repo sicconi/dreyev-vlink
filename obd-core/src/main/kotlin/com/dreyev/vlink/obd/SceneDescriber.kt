@@ -21,7 +21,7 @@ object SceneDescriber {
     fun describe(objs: List<Obj>, laneOffsetM: Float?, lanesKnown: Boolean, ageMs: Long, imperial: Boolean, fps: Float? = null): List<String> {
         val out = ArrayList<String>()
         if (ageMs > 3_000) {
-            out += "Camera: not running now (the road camera works only while the Camera page is open). Last view ${ageMs / 1000} s ago, not current."
+            out += "Camera: not running now (the road camera runs while the Camera page is open, and during trips when the Road camera setting is on). Last view ${ageMs / 1000} s ago, not current."
             return out
         }
         out += "Camera (phone camera facing the road, live" + (fps?.let { ", %.0f fps".format(Locale.US, it) } ?: "") + "; distances are rough estimates from box size, about ±20 %):"
