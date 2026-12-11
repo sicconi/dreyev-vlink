@@ -107,6 +107,19 @@ class VLinkApp : Application() {
                 retryLink()
             }
         }, btFilter, ContextCompat.RECEIVER_EXPORTED)
+        // Driving (GPS) but no adapter yet: the adapter is surely awake by now, so don't let a
+        // connection attempt that began while it slept hold things up. At most every 20 s.
+        scope.launch {
+            var lastNudge = 0L
+            store.state.collect { st ->
+                val now = System.currentTimeMillis()
+                val moving = st.gps?.takeIf { now - it.timeMs < 5_000 }?.value?.speedKmh?.let { it > 10 } == true
+                if (moving && st.link.state != com.dreyev.vlink.obd.LinkState.CONNECTED && isConnectionRunning && now - lastNudge > 20_000) {
+                    lastNudge = now
+                    retryLink()
+                }
+            }
+        }
         // Keep a copy of today's app log in Downloads/dreyev-vlink, next to the trip and maneuver
         // files, so everything can be found and sent from one folder.
         scope.launch(Dispatchers.IO) {

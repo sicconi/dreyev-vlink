@@ -19,6 +19,8 @@ data class FaceSample(
     val speedKmh: Double = 0.0,
     /** Head tilt (roll), + = toward the camera's clockwise; only logged and shown. */
     val headRollDeg: Double = 0.0,
+    /** Mouth opening (face model jawOpen, 0..1), for yawns. */
+    val mouthOpen: Double = 0.0,
 )
 
 enum class Attention(val label: String) {
@@ -80,6 +82,10 @@ data class DriverState(
     val lastMicrosleepAgoS: Double? = null,
     /** Why the state is Drowsy / Tired, in words. */
     val reason: String? = null,
+    /** Yawns in the last 15 minutes. */
+    val yawns15Min: Int = 0,
+    /** How long a look away may last at the current speed before it counts as distraction. */
+    val glanceLimitS: Double = DriverMonitor.glanceLimitS(0.0),
 )
 
 /**
@@ -102,6 +108,10 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
     private val blinks = ArrayDeque<Pair<Long, Long>>() // (end time, duration) of closures < MICROSLEEP_MS
     private val sleeps = ArrayDeque<Pair<Long, Long>>() // (end time, duration) of closures >= MICROSLEEP_MS
     private val glances = ArrayDeque<Pair<Long, Long>>() // (end time, duration) of finished looks away
+    private val longGlances = ArrayDeque<Long>()          // end times of looks away past the limit
+    private val yawns = ArrayDeque<Long>()
+    private var yawnSince = -1L
+    private var yawnCounted = false
     private var closedSince = -1L
     private var offSince = -1L
     private var lastFaceT = -1L
@@ -113,7 +123,8 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
     var state: DriverState? = null; private set
 
     fun reset() {
-        history.clear(); dirs.clear(); blinks.clear(); sleeps.clear(); glances.clear()
+        history.clear(); dirs.clear(); blinks.clear(); sleeps.clear(); glances.clear(); longGlances.clear(); yawns.clear()
+        yawnSince = -1; yawnCounted = false
         closedSince = -1; offSince = -1; lastFaceT = -1; off = false; road = null; state = null; lastDirT = 0
         scores.clear(); closedLevel = CLOSED
     }
@@ -148,7 +159,14 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
                 val open = scores.sorted()[scores.size / 5]
                 closedLevel = (open + CLOSED_ABOVE_OPEN).coerceIn(CLOSED, CLOSED_MAX)
             }
-            closed = s.eyeClosed >= closedLevel && !lookingDown
+            // Yawn: mouth wide open for [YAWN_MS] or more (talking opens it only briefly).
+            val yawning = s.mouthOpen >= YAWN_OPEN
+            if (yawning) {
+                if (yawnSince < 0) yawnSince = t
+                if (!yawnCounted && t - yawnSince >= YAWN_MS) { yawnCounted = true; yawns.addLast(t); onEvent("yawn") }
+            } else { yawnSince = -1; yawnCounted = false }
+            // Eyes squeeze shut during a yawn: that isn't drowsy eye closure.
+            closed = s.eyeClosed >= closedLevel && !lookingDown && !yawning
         } else if (lastFaceT >= 0 && t - lastFaceT > FACE_LOST_MS) {
             off = false
         }
@@ -166,7 +184,7 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         if (!isOff && offSince >= 0) {
             val dur = t - offSince
             glances.addLast(t to dur)
-            if (dur >= LONG_GLANCE_MS) onEvent("looked away %.1f s".format(dur / 1000.0))
+            if (dur >= glanceLimitS(s.speedKmh) * 1000) { longGlances.addLast(t); onEvent("looked away %.1f s".format(dur / 1000.0)) }
             offSince = -1
         }
         history.addLast(Rec(t, s.face, isOff, closed))
@@ -174,6 +192,9 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         while (blinks.isNotEmpty() && t - blinks.first().first > 60_000) blinks.removeFirst()
         while (sleeps.isNotEmpty() && t - sleeps.first().first > 300_000) sleeps.removeFirst()
         while (glances.isNotEmpty() && t - glances.first().first > 30_000) glances.removeFirst()
+        while (longGlances.isNotEmpty() && t - longGlances.first() > 30_000) longGlances.removeFirst()
+        while (yawns.isNotEmpty() && t - yawns.first() > 15 * 60_000L) yawns.removeFirst()
+        val limitS = glanceLimitS(s.speedKmh)
 
         val glanceNow = if (offSince >= 0) (t - offSince) / 1000.0 else 0.0
         val longest = maxOf(glanceNow, (glances.maxOfOrNull { it.second } ?: 0L) / 1000.0)
@@ -186,13 +207,13 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         val lastSleep = sleeps.lastOrNull()?.first
         val recentSleep = (lastSleep != null && t - lastSleep <= MICROSLEEP_HOLD_MS) || closedNowMs >= MICROSLEEP_MS
         val noFace = lastFaceT < 0 || t - lastFaceT > FACE_LOST_MS
-        val recentLong = glances.any { t - it.first <= 5_000 && it.second >= LONG_GLANCE_MS }
+        val recentLong = longGlances.any { t - it <= 5_000 }
         val attention = when {
             noFace -> Attention.NO_FACE
             recentSleep || (perclos ?: 0.0) >= PERCLOS_DROWSY -> Attention.DROWSY
             road == null -> Attention.CALIBRATING
-            glanceNow * 1000 >= LONG_GLANCE_MS || recentLong -> Attention.DISTRACTED
-            (perclos ?: 0.0) >= PERCLOS_TIRED -> Attention.TIRED
+            glanceNow >= limitS || recentLong -> Attention.DISTRACTED
+            (perclos ?: 0.0) >= PERCLOS_TIRED || yawns.size >= YAWNS_TIRED -> Attention.TIRED
             isOff -> Attention.GLANCING
             else -> Attention.ATTENTIVE
         }
@@ -200,12 +221,14 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
             closedNowMs >= MICROSLEEP_MS -> "eyes closed %.1f s".format(closedNowMs / 1000.0)
             recentSleep && lastSleep != null -> "microsleep %.0f s ago".format((t - lastSleep) / 1000.0)
             (perclos ?: 0.0) >= PERCLOS_TIRED -> "eyes closed %.0f%% of the last minute".format((perclos ?: 0.0) * 100)
+            yawns.size >= YAWNS_TIRED -> "${yawns.size} yawns in 15 min"
             else -> null
         }
         return DriverState(
             t, attention, s.face, if (s.face && road != null) !isOff else null, closed, glanceNow, longest, offRoad30,
             perclos, blinkRate, meanBlink, sleeps.size + if (closedNowMs >= MICROSLEEP_MS) 1 else 0, yawOff, pitchOff,
             if (s.face) s.eyeClosed else null, closedLevel, lastSleep?.let { (t - it) / 1000.0 }, reason,
+            yawns.size, limitS,
         ).also { state = it }
     }
 
@@ -268,7 +291,16 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         const val CAL_MIN = 20
         const val MIN_BLINK_MS = 60L
         const val MICROSLEEP_MS = 500L
-        const val LONG_GLANCE_MS = 2_000L
+        /**
+         * Look-away limit: the time to drive ~[BLIND_M] m without seeing the road, between 2 s
+         * (NHTSA, highway speeds) and 4 s (Roberto, Dec 2026: ~4 s in town). 50 km/h -> 4 s,
+         * 100 km/h -> 2 s.
+         */
+        const val BLIND_M = 55.0
+        fun glanceLimitS(speedKmh: Double): Double = if (speedKmh < 5) 4.0 else (BLIND_M / (speedKmh / 3.6)).coerceIn(2.0, 4.0)
+        const val YAWN_OPEN = 0.5
+        const val YAWN_MS = 1_500L
+        const val YAWNS_TIRED = 3
         const val FACE_LOST_MS = 2_000L
         const val PERCLOS_MIN_S = 20.0
         const val PERCLOS_TIRED = 0.08

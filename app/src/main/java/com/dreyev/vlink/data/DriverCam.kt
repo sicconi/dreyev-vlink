@@ -33,7 +33,7 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
     /** A small upright copy of the last frame with the eye points, for the Camera page. */
     class View(
         val bitmap: Bitmap, val eyes: List<Pair<Float, Float>>, val faceBox: android.graphics.RectF?, val ms: Int, val fps: Float,
-        /** Head axes drawn from the nose: origin and the ends of the X (sideways), Y (up) and Z (forward) axes, 0..1 of the frame. */
+        /** Head axes from the nose: origin, then the ends of the X (sideways), Y (up) and Z (facing) axes, 0..1 of the frame. */
         val axes: List<Pair<Float, Float>> = emptyList(),
     )
 
@@ -145,7 +145,7 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
             val gazeUp = ((b("eyeLookUpLeft") + b("eyeLookUpRight")) - (b("eyeLookDownLeft") + b("eyeLookDownRight"))) / 2
             FaceSample(
                 now, true, yaw, pitch, GAZE_SIGN * gazeLeft * GAZE_YAW_DEG, gazeUp * GAZE_PITCH_DEG,
-                (b("eyeBlinkLeft") + b("eyeBlinkRight")) / 2, speedKmh(), roll,
+                (b("eyeBlinkLeft") + b("eyeBlinkRight")) / 2, speedKmh(), roll, b("jawOpen"),
             )
         }
         _last.value = sample
@@ -164,7 +164,7 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
             val m = result.facialTransformationMatrixes().orElse(null)?.getOrNull(i) ?: return@let null
             val nose = faces[i].getOrNull(1) ?: return@let null
             val w = bmp.width.toFloat(); val h = bmp.height.toFloat()
-            val len = 0.12f * minOf(w, h)
+            val len = 0.22f * minOf(w, h)
             val ox = nose.x() * w; val oy = nose.y() * h
             listOf(nose.x() to nose.y()) + listOf(0, 4, 8).map { c -> (ox + len * m[c]) / w to (oy - len * m[c + 1]) / h }
         } ?: emptyList()

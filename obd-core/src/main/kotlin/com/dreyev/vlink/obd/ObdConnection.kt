@@ -38,7 +38,12 @@ class ObdConnection(
                     store.clearCarData(
                         LinkInfo(LinkState.CONNECTING, transport.name, transport.kind, simulated = simulated, message = "Connecting…")
                     )
-                    transport.open()
+                    val t0 = System.currentTimeMillis()
+                    opening = true
+                    try { transport.open() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                        throw Exception("${e.message} (after %.1f s, attempt ${attempt + 1})".format((System.currentTimeMillis() - t0) / 1000.0), e)
+                    } finally { opening = false }
+                    log("adapter link open after %.1f s (attempt ${attempt + 1})".format((System.currentTimeMillis() - t0) / 1000.0))
                     attempt = 0
                     val elm = Elm327(transport, trace)
                     ObdPoller(elm, store, transport.name, transport.kind, simulated, profileFor, log = log, fastMode = fastMode).run()
@@ -61,8 +66,17 @@ class ObdConnection(
         }
     }
 
-    /** Skip the wait before the next connection attempt (the adapter just appeared). */
-    fun retryNow() { kick.trySend(Unit) }
+    @Volatile private var opening = false
+
+    /**
+     * Try again now (app opened, Bluetooth on, the user asked): skip the wait before the next
+     * attempt, and cut short an attempt that is still waiting on an adapter that was asleep when
+     * it began (Dec 2026: half the trips the link waited minutes until a manual connect).
+     */
+    fun retryNow() {
+        kick.trySend(Unit)
+        if (opening) { log("retry now: restarting the connection attempt"); current?.abort() }
+    }
 
     fun stop() {
         job?.cancel()

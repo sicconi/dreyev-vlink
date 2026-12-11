@@ -129,7 +129,7 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
             r.laneOffsetM?.let { onOffset(r.timeMs, it, s) }
         }
         val v = s.speedKmh ?: 0.0
-        val decel = decelG(s)
+        val decel = smoothDecel(s.timeMs, decelG(s))
         val yawDev = s.yawDps - yawBase(s.timeMs)
         stepBrake(s, v, decel, yawDev)
         if (brake == null) { stepSwerve(s, v, yawDev); stepClose(s, v) }
@@ -157,8 +157,19 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
         val b = brake
         if (b == null) {
             if (decel != null && decel >= START_G && v >= MIN_KMH && !s.phoneMoving) {
-                brake = Brake(s.timeMs, v, yawBase(s.timeMs), medianOffset(s.timeMs - 1_500, s.timeMs))
+                // The average lags by half its window: braking really began that much earlier.
+                val t0 = s.timeMs - DECEL_AVG_MS / 2
+                val nb = Brake(t0, v, yawBase(t0), medianOffset(t0 - 1_500, t0))
+                brake = nb
                 swerve = null; close = null; closeRun = 0   // braking explains these: one event, not three
+                // Catch up the sideways move over that lag.
+                for (h in hist) if (h.timeMs in t0 until s.timeMs && !h.phoneMoving) {
+                    val dev = h.yawDps - nb.yawBase
+                    if (abs(dev) > abs(nb.peakYawDev)) nb.peakYawDev = dev
+                    nb.psi += dev * PI / 180 * 0.05
+                    nb.y += (h.speedKmh ?: v) / 3.6 * sin(nb.psi) * 0.05
+                    if (abs(nb.y) > abs(nb.maxY)) nb.maxY = nb.y
+                }
             }
             return
         }
@@ -475,13 +486,29 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
         onEvent(e)
     }
 
-    /** Slowing down, in g (+ = braking): speed trend over the last 0.8 s, checked against the phone. */
+    private val decels = ArrayDeque<Pair<Long, Double>>()
+
+    /** Braking averaged over the last [DECEL_AVG_MS]: one noisy sample can't make a hard brake. */
+    private fun smoothDecel(t: Long, d: Double?): Double? {
+        if (d == null) { decels.clear(); return null }
+        decels.addLast(t to d)
+        while (decels.isNotEmpty() && t - decels.first().first > DECEL_AVG_MS) decels.removeFirst()
+        return decels.sumOf { it.second } / decels.size
+    }
+
+    /**
+     * Slowing down, in g (+ = braking): the speed trend over the last [SPEED_SLOPE_MS], checked
+     * against the phone. Car speed arrives in steps (1 km/h, a few times a second), so a short
+     * window over a step (or a late reading after a polling pause) reads far too steep (Dec 2026:
+     * 0.7 g reported for ~0.3 g stops). When the two disagree the phone, which measures directly
+     * and without delay, is believed; speed is used alone only when the phone can't be.
+     */
     private fun decelG(s: NearMissSample): Double? {
-        val pts = hist.filter { s.timeMs - it.timeMs <= 800 && it.speedKmh != null }.map { it.timeMs to it.speedKmh!! / 3.6 }
-        val sd = if (pts.size >= 4 && pts.last().first - pts.first().first >= 400) -slope(pts) / G else null
+        val pts = hist.filter { s.timeMs - it.timeMs <= SPEED_SLOPE_MS && it.speedKmh != null }.map { it.timeMs to it.speedKmh!! / 3.6 }
+        val sd = if (pts.size >= 8 && pts.last().first - pts.first().first >= SPEED_SLOPE_MS * 2 / 3) -slope(pts) / G else null
         val pd = if (s.phoneMoving) null else s.longG?.let { -it }
         return when {
-            sd != null && pd != null -> if (abs(sd - pd) < 0.2) (sd + pd) / 2 else sd
+            sd != null && pd != null -> if (abs(sd - pd) < 0.15) (sd + pd) / 2 else pd
             sd != null -> sd
             else -> pd
         }
@@ -536,14 +563,17 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
         const val G = 9.80665
         const val HIST_MS = 15_000L
         const val MIN_KMH = 15.0
-        // Braking (g). Everyday stops are ~0.1–0.25 g; 0.4 g is a hard stop; 0.55 g an emergency.
+        // Braking (g), averaged over [DECEL_AVG_MS]. Everyday stops are ~0.1–0.25 g; Roberto (Dec 2026):
+        // hard brake 0.35 g, extreme 0.5 g.
+        const val DECEL_AVG_MS = 500L
+        const val SPEED_SLOPE_MS = 1_500L
         const val START_G = 0.25
         const val END_G = 0.12
         const val END_HOLD_MS = 600L
         const val MODERATE_G = 0.28
-        const val HARD_G = 0.40
-        const val HARD_MS = 250L
-        const val VERY_HARD_G = 0.55
+        const val HARD_G = 0.35
+        const val HARD_MS = 500L
+        const val VERY_HARD_G = 0.50
         const val MAX_BRAKE_MS = 8_000L
         /** Looked at before braking begins (the threat shows up first) and after it ends. */
         const val PRE_MS = 1_500L

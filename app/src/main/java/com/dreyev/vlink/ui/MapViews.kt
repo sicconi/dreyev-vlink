@@ -124,10 +124,27 @@ fun TraceMap(
             problem = text
         }
     }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val tapPx = with(density) { 36.dp.toPx() }.toDouble()
+    val pinHeadPx = with(density) { 20.dp.toPx() }.toDouble()
     Box(modifier) {
     GoogleMap(
         modifier = Modifier.fillMaxSize(),
         onMapLoaded = { loaded = true; problem = null },
+        // Pins are small targets for a finger: a tap near one (within ~36 dp) opens it too.
+        onMapClick = { tap ->
+            if (onPinClick != null && pins.isNotEmpty()) {
+                val proj = camera.projection
+                if (proj != null) {
+                    val tp = proj.toScreenLocation(tap)
+                    val near = pins.map { p -> p to proj.toScreenLocation(LatLng(p.lat, p.lon)) }
+                        // The default pin's head sits ~20 dp above its point.
+                        .map { (p, pt) -> p to kotlin.math.hypot((pt.x - tp.x).toDouble(), (pt.y - pinHeadPx - tp.y).toDouble()) }
+                        .minByOrNull { it.second }
+                    if (near != null && near.second <= tapPx) onPinClick(near.first.id)
+                }
+            }
+        },
         cameraPositionState = camera,
         properties = MapProperties(mapStyleOptions = style, isBuildingEnabled = false, isTrafficEnabled = false, mapType = if (satellite) MapType.HYBRID else MapType.NORMAL),
         uiSettings = MapUiSettings(

@@ -392,13 +392,19 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
                         // Eye points: green = eyes open, red = closed (this frame).
                         val c = when { st?.face != true -> Color(0xFFB0B0B0); st.eyesClosed -> TtcRed; else -> Color(0xFF4CD964) }
                         v.eyes.forEach { (x, y) -> drawCircle(c, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)) }
-                        // Head direction: X sideways (red), Y up (green), Z forward out of the face (blue).
+                        // Facing direction: one arrow out of the face from the nose; green = on the road,
+                        // amber = looking away, red = away too long.
                         if (v.axes.size == 4) {
                             val o = androidx.compose.ui.geometry.Offset(v.axes[0].first * size.width, v.axes[0].second * size.height)
-                            listOf(Color(0xFFFF5252), Color(0xFF4CD964), Color(0xFF40A9FF)).forEachIndexed { i, col ->
-                                val e = v.axes[i + 1]
-                                drawLine(col, o, androidx.compose.ui.geometry.Offset(e.first * size.width, e.second * size.height), 2.dp.toPx())
+                            val e = androidx.compose.ui.geometry.Offset(v.axes[3].first * size.width, v.axes[3].second * size.height)
+                            val col = when {
+                                st?.attention == com.dreyev.vlink.obd.Attention.DISTRACTED -> TtcRed
+                                st?.onRoad == false -> TtcAmber
+                                st?.onRoad == true -> Color(0xFF4CD964)
+                                else -> Color(0xFFB0B0B0)
                             }
+                            drawLine(col, o, e, 3.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
+                            drawCircle(col, 3.5.dp.toPx(), e)
                         }
                     }
                 }
@@ -426,11 +432,14 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
                     "Look: %.0f° %s, %.0f° %s".format(kotlin.math.abs(st.yawOffDeg!!), if (st.yawOffDeg!! >= 0) "left" else "right",
                         kotlin.math.abs(st.pitchOffDeg!!), if (st.pitchOffDeg!! >= 0) "up" else "down")
                 st.eyeScore?.let { rows[1] = (if (st.eyesClosed) "Eyes closed" else "Eyes open") + " %.0f%% (≥ %.0f%%)".format(it * 100, st.closedLevel * 100) }
-                rows[2] = if (st.glanceS >= 0.3) "Looking away %.1f s".format(st.glanceS) else ""
+                rows[2] = if (st.glanceS >= 0.3) "Looking away %.1f / %.1f s".format(st.glanceS, st.glanceLimitS) else ""
                 st.perclos?.let { rows[3] = "Closed %.0f%% of last min".format(it * 100) }
                 st.blinksPerMin?.let { b -> rows[4] = "%.0f blinks/min".format(b) + (st.meanBlinkMs?.let { " · %.0f ms".format(it) } ?: "") }
                 rows[5] = if (st.longestGlance30S >= 1.0) "Longest away %.1f s".format(st.longestGlance30S) else ""
-                rows[6] = if (st.microsleeps5Min > 0) "Microsleeps (5 min): ${st.microsleeps5Min}" else ""
+                rows[6] = listOfNotNull(
+                    st.microsleeps5Min.takeIf { it > 0 }?.let { "$it microsleeps" },
+                    st.yawns15Min.takeIf { it > 0 }?.let { "$it yawns" },
+                ).joinToString(" · ")
             }
             rows.forEach { line(it) }
         }

@@ -235,4 +235,23 @@ class NearMissDetectorTest {
         assertEquals(ManeuverType.TAILGATING, e.type, "$ev")
         assertTrue(e.minHeadwayS!! < 0.5)
     }
+
+    @Test
+    fun steppySpeedDuringAFirmStopIsNotAHardBrake() {
+        // 0.3 g stop from 80 km/h; the car's speed reading pauses for 1.2 s at a time and then jumps,
+        // and arrives in whole km/h. The phone sees a steady 0.3 g.
+        val out = ArrayList<ManeuverEvent>()
+        val d = NearMissDetector { out += it }
+        var v = 80 / 3.6; var shown = 80.0; var lastUpdate = 0L
+        var t = 0L
+        while (t < 20_000) {
+            val braking = t in 5_000..12_000 && v > 0
+            if (braking) v = max(0.0, v - 0.3 * 9.81 * 0.05)
+            if (t - lastUpdate >= 1_200) { shown = kotlin.math.floor(v * 3.6); lastUpdate = t }
+            d.add(NearMissSample(t, shown, if (braking) -0.3 else 0.0, 0.0, false, false, road = null))
+            t += 50
+        }
+        d.finish()
+        assertTrue(out.none { it.type == ManeuverType.HARD_BRAKE }, "$out")
+    }
 }

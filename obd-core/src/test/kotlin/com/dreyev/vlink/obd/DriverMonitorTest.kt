@@ -139,4 +139,40 @@ class DriverMonitorTest {
         assertEquals(Attention.ATTENTIVE, later.attention)
         assertEquals(1, later.microsleeps5Min)
     }
+
+    @Test
+    fun lookAwayLimitDependsOnSpeed() {
+        assertEquals(4.0, DriverMonitor.glanceLimitS(30.0))
+        assertEquals(4.0, DriverMonitor.glanceLimitS(50.0), 0.05)
+        assertEquals(2.0, DriverMonitor.glanceLimitS(100.0), 0.05)
+        assertEquals(2.0, DriverMonitor.glanceLimitS(130.0))
+        // In town (40 km/h) a 3 s look at the console is not yet distraction.
+        val m = DriverMonitor()
+        run(m, 0, 30_000) { t -> normal(t).copy(speedKmh = 40.0) }
+        val s = run(m, 30_100, 33_100) { t -> FaceSample(t, true, roadYaw - 30, roadPitch - 10, 0.0, 0.0, 0.05, 40.0) }
+        assertEquals(Attention.GLANCING, s.attention)
+        val s2 = run(m, 33_200, 34_500) { t -> FaceSample(t, true, roadYaw - 30, roadPitch - 10, 0.0, 0.0, 0.05, 40.0) }
+        assertEquals(Attention.DISTRACTED, s2.attention)
+    }
+
+    @Test
+    fun threeYawnsAreTiredAndYawnSquintIsNotEyesClosed() {
+        val events = mutableListOf<String>()
+        val m = DriverMonitor { events += it }
+        var s = run(m, 0, 30_000, f = ::normal)
+        for (k in 0 until 3) {
+            val from = 30_000L + k * 60_000
+            // 3 s yawn with eyes squeezed, then normal driving.
+            run(m, from + 100, from + 3_000) { t -> road(t, 0.9).copy(mouthOpen = 0.8) }
+            s = run(m, from + 3_100, from + 60_000, f = ::normal)
+        }
+        assertEquals(3, s.yawns15Min)
+        assertEquals(3, events.count { it == "yawn" })
+        assertEquals(Attention.TIRED, s.attention)
+        assertEquals(0, s.microsleeps5Min)
+        // Talking: mouth opens briefly, no yawn.
+        val m2 = DriverMonitor()
+        val s2 = run(m2, 0, 60_000) { t -> normal(t).copy(mouthOpen = if (t % 1000 < 400) 0.6 else 0.1) }
+        assertEquals(0, s2.yawns15Min)
+    }
 }
