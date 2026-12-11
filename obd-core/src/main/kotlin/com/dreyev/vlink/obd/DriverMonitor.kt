@@ -21,6 +21,9 @@ data class FaceSample(
     val headRollDeg: Double = 0.0,
     /** Mouth opening (face model jawOpen, 0..1), for yawns. */
     val mouthOpen: Double = 0.0,
+    /** Each eye's closure (driver's own left / right), shown for checking; [eyeClosed] is what counts. */
+    val eyeClosedLeft: Double? = null,
+    val eyeClosedRight: Double? = null,
 )
 
 enum class Attention(val label: String) {
@@ -93,6 +96,9 @@ data class DriverState(
      * effort / fighting sleep, 10 falling asleep), estimated from the face; null until 20 s of face.
      */
     val kss: Double? = null,
+    /** Each eye's closure score now (driver's left / right). */
+    val eyeLeft: Double? = null,
+    val eyeRight: Double? = null,
     /** How long a look away may last at the current speed before it counts as distraction. */
     val glanceLimitS: Double = DriverMonitor.glanceLimitS(0.0),
 )
@@ -247,6 +253,7 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
             perclos, blinkRate, meanBlink, sleeps.size + if (closedNowMs >= MICROSLEEP_MS) 1 else 0, yawOff, pitchOff,
             eyeScore = if (s.face) s.eyeClosed else null, closedLevel = closedLevel, lastMicrosleepAgoS = lastSleep?.let { (t - it) / 1000.0 }, reason = reason,
             yawns15Min = yawns.size, glanceLimitS = limitS, mouthOpen = if (s.face) s.mouthOpen else null, yawning = yawningNow, kss = kss,
+            eyeLeft = s.eyeClosedLeft?.takeIf { s.face }, eyeRight = s.eyeClosedRight?.takeIf { s.face },
         ).also { state = it }
     }
 
@@ -280,20 +287,22 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
      * (PERCLOS, blink duration, yawning and microsleeps all rise with KSS); to be tuned with drives.
      * Rises within ~5 s, settles back over ~1 min.
      */
-    private fun estimateKss(t: Long, perclos: Double?, meanBlinkMs: Double?, microsleeps5Min: Int, closedNowMs: Long): Double? {
+    private fun estimateKss(t: Long, perclos: Double?, meanBlinkMs: Double?, @Suppress("UNUSED_PARAMETER") microsleeps5Min: Int, closedNowMs: Long): Double? {
         if (perclos == null) return null
         var target = KSS_ALERT
         target += ((perclos - 0.03) / 0.12 * 3.5).coerceIn(0.0, 5.0)
         meanBlinkMs?.let { target += ((it - 200) / 300 * 2.0).coerceIn(0.0, 2.0) }
-        target += (yawns.size * 1.2).coerceAtMost(3.5)
-        target += (microsleeps5Min * 1.5).coerceAtMost(4.0)
+        // Older yawns and microsleeps count less and less, so the level comes back down.
+        target += yawns.sumOf { 1.2 * (1.0 - (t - it) / (15 * 60_000.0)).coerceIn(0.0, 1.0) }.coerceAtMost(3.5)
+        target += sleeps.filter { t - it.first <= 300_000 }.sumOf { 1.5 * (1.0 - (t - it.first) / 300_000.0).coerceIn(0.0, 1.0) }.coerceAtMost(4.0) +
+            (if (closedNowMs >= MICROSLEEP_MS) 1.5 else 0.0)
         if (closedNowMs >= 1_000) target = maxOf(target, 9.5)
         target = target.coerceIn(1.0, 10.0)
         val prev = kssSmooth
         val dt = if (lastKssT > 0) ((t - lastKssT) / 1000.0).coerceIn(0.0, 2.0) else 0.0
         lastKssT = t
         val next = if (prev == null) target else {
-            val tau = if (target > prev) 5.0 else 60.0
+            val tau = if (target > prev) 5.0 else 30.0
             prev + (target - prev) * (dt / (tau + dt))
         }
         kssSmooth = next

@@ -35,6 +35,10 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
         val bitmap: Bitmap, val eyes: List<Pair<Float, Float>>, val faceBox: android.graphics.RectF?, val ms: Int, val fps: Float,
         /** Head axes from the nose: origin, then the ends of the X (sideways), Y (up) and Z (facing) axes, 0..1 of the frame. */
         val axes: List<Pair<Float, Float>> = emptyList(),
+        /** Outline points of the driver's left and right eye, and the mouth's box (0..1 of the frame). */
+        val eyeLeft: List<Pair<Float, Float>> = emptyList(),
+        val eyeRight: List<Pair<Float, Float>> = emptyList(),
+        val mouth: android.graphics.RectF? = null,
     )
 
     private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "driver-cam").apply { priority = Thread.NORM_PRIORITY - 1 } }
@@ -143,9 +147,21 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
             val roll = if (m != null) Math.toDegrees(atan2(m[1].toDouble(), m[0].toDouble())) else 0.0
             val gazeLeft = ((b("eyeLookOutLeft") - b("eyeLookInLeft")) + (b("eyeLookInRight") - b("eyeLookOutRight"))) / 2
             val gazeUp = ((b("eyeLookUpLeft") + b("eyeLookUpRight")) - (b("eyeLookDownLeft") + b("eyeLookDownRight"))) / 2
+            // Per eye. "Left" = the driver's own left eye (face mesh points 362-263); with the head
+            // turned, the far eye is squashed and scores badly, so the one the camera sees better
+            // (wider on the image) decides alone.
+            val pts = faces[idx]
+            fun width(a: Int, c: Int) = pts.getOrNull(a)?.let { p -> pts.getOrNull(c)?.let { q -> kotlin.math.hypot((p.x() - q.x()).toDouble(), (p.y() - q.y()).toDouble()) } } ?: 0.0
+            val wLeft = width(362, 263); val wRight = width(33, 133)
+            val l = b("eyeBlinkLeft"); val r = b("eyeBlinkRight")
+            val eye = when {
+                wLeft < wRight * FAR_EYE_RATIO -> r
+                wRight < wLeft * FAR_EYE_RATIO -> l
+                else -> (l + r) / 2
+            }
             FaceSample(
                 now, true, yaw, pitch, GAZE_SIGN * gazeLeft * GAZE_YAW_DEG, gazeUp * GAZE_PITCH_DEG,
-                (b("eyeBlinkLeft") + b("eyeBlinkRight")) / 2, speedKmh(), roll, b("jawOpen"),
+                eye, speedKmh(), roll, b("jawOpen"), eyeClosedLeft = l, eyeClosedRight = r,
             )
         }
         _last.value = sample
@@ -154,6 +170,12 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
         val scale = THUMB_PX.toFloat() / maxOf(bmp.width, bmp.height)
         val thumb = Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
         val eyes = idx?.let { i -> EYE_POINTS.mapNotNull { p -> faces[i].getOrNull(p)?.let { it.x() to it.y() } } } ?: emptyList()
+        val eyesLeft = idx?.let { i -> LEFT_EYE.mapNotNull { p -> faces[i].getOrNull(p)?.let { it.x() to it.y() } } } ?: emptyList()
+        val eyesRight = idx?.let { i -> RIGHT_EYE.mapNotNull { p -> faces[i].getOrNull(p)?.let { it.x() to it.y() } } } ?: emptyList()
+        val mouth = idx?.let { i ->
+            val mp = MOUTH.mapNotNull { p -> faces[i].getOrNull(p) }
+            if (mp.isEmpty()) null else android.graphics.RectF(mp.minOf { it.x() }, mp.minOf { it.y() }, mp.maxOf { it.x() }, mp.maxOf { it.y() })
+        }
         val box = idx?.let { i ->
             val xs = faces[i].map { it.x() }; val ys = faces[i].map { it.y() }
             android.graphics.RectF(xs.min(), ys.min(), xs.max(), ys.max())
@@ -168,7 +190,7 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
             val ox = nose.x() * w; val oy = nose.y() * h
             listOf(nose.x() to nose.y()) + listOf(0, 4, 8).map { c -> (ox + len * m[c]) / w to (oy - len * m[c + 1]) / h }
         } ?: emptyList()
-        _view.value = View(thumb, eyes, box, ms, fps, axes)
+        _view.value = View(thumb, eyes, box, ms, fps, axes, eyesLeft, eyesRight, mouth)
         if (_error.value != null) _error.value = null
     }
 
@@ -187,5 +209,11 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
         private const val GAZE_SIGN = 1.0
         /** Eye outline points of the 478-point face mesh (both eyes) for the thumbnail. */
         private val EYE_POINTS = listOf(33, 160, 158, 133, 153, 144, 362, 385, 387, 263, 373, 380, 468, 473)
+        /** Face mesh: the driver's left eye (image right on an unmirrored frame) and right eye, with iris centers. */
+        private val LEFT_EYE = listOf(362, 385, 387, 263, 373, 380, 473)
+        private val RIGHT_EYE = listOf(33, 160, 158, 133, 153, 144, 468)
+        private val MOUTH = listOf(61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185)
+        /** An eye this much narrower than the other is turned away from the camera. */
+        private const val FAR_EYE_RATIO = 0.7
     }
 }

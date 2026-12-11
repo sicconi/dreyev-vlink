@@ -390,8 +390,28 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
                     androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize())
                     androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                         // Eye points: green = eyes open, red = closed (this frame).
-                        val c = when { st?.face != true -> Color(0xFFB0B0B0); st.eyesClosed -> TtcRed; else -> Color(0xFF4CD964) }
-                        v.eyes.forEach { (x, y) -> drawCircle(c, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)) }
+                        // Each eye by its own score, to check one eye at a time (e.g. with the head turned).
+                        fun eyeColor(score: Double?) = when {
+                            st?.face != true || score == null -> Color(0xFFB0B0B0)
+                            score >= st.closedLevel -> TtcRed
+                            else -> Color(0xFF4CD964)
+                        }
+                        val cl = eyeColor(st?.eyeLeft); val cr = eyeColor(st?.eyeRight)
+                        v.eyeLeft.forEach { (x, y) -> drawCircle(cl, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)) }
+                        v.eyeRight.forEach { (x, y) -> drawCircle(cr, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)) }
+                        // Mouth: amber ring while open wide, red during a yawn.
+                        val mo = st?.mouthOpen ?: 0.0
+                        val mb = v.mouth
+                        if (mb != null && st?.face == true && (st.yawning || mo >= com.dreyev.vlink.obd.DriverMonitor.YAWN_OPEN)) {
+                            val pad = 0.25f
+                            val w = (mb.right - mb.left) * size.width; val h = (mb.bottom - mb.top) * size.height
+                            drawOval(
+                                if (st.yawning) TtcRed else TtcAmber,
+                                topLeft = androidx.compose.ui.geometry.Offset(mb.left * size.width - w * pad, mb.top * size.height - h * pad),
+                                size = androidx.compose.ui.geometry.Size(w * (1 + 2 * pad), h * (1 + 2 * pad)),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()),
+                            )
+                        }
                         // Facing direction: one arrow out of the face from the nose; green = on the road,
                         // amber = looking away, red = away too long.
                         if (v.axes.size == 4) {
@@ -432,7 +452,8 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
                 if (st.yawOffDeg != null && st.pitchOffDeg != null) rows[0] =
                     "Look: %.0f° %s, %.0f° %s".format(kotlin.math.abs(st.yawOffDeg!!), if (st.yawOffDeg!! >= 0) "left" else "right",
                         kotlin.math.abs(st.pitchOffDeg!!), if (st.pitchOffDeg!! >= 0) "up" else "down")
-                st.eyeScore?.let { rows[1] = (if (st.eyesClosed) "Eyes closed" else "Eyes open") + " %.0f%% (≥ %.0f%%)".format(it * 100, st.closedLevel * 100) }
+                if (st.eyeLeft != null && st.eyeRight != null) rows[1] = "Eyes L %.0f%% R %.0f%% (≥%.0f)".format(st.eyeLeft!! * 100, st.eyeRight!! * 100, st.closedLevel * 100)
+                else st.eyeScore?.let { rows[1] = (if (st.eyesClosed) "Eyes closed" else "Eyes open") + " %.0f%% (≥ %.0f%%)".format(it * 100, st.closedLevel * 100) }
                 rows[2] = if (st.glanceS >= 0.3) "Looking away %.1f / %.1f s".format(st.glanceS, st.glanceLimitS) else ""
                 st.perclos?.let { rows[3] = "Closed %.0f%% of last min".format(it * 100) }
                 st.blinksPerMin?.let { b -> rows[4] = "%.0f blinks/min".format(b) + (st.meanBlinkMs?.let { " · %.0f ms".format(it) } ?: "") }

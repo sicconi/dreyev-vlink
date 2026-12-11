@@ -239,6 +239,9 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
         checkDone = true
         feed?.offer(END); feed = null
         try { checker?.cancel() } catch (_: Exception) {}
+        // The default (Google) recognizer is shared with the assistant's own listening: holding a
+        // second client on it left the assistant with "error 11" (Dec 2026). Release it each time.
+        if (useDefaultChecker) { val c = checker; checker = null; main.post { try { c?.destroy() } catch (_: Exception) {} } }
         writer = null
     }
 

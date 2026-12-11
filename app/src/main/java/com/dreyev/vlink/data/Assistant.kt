@@ -183,7 +183,7 @@ class Assistant(private val app: VLinkApp) {
         if (_state.value is State.Listening || _state.value is State.Thinking) _state.value = State.Idle
     }
 
-    private fun listen(followUp: Boolean = false, quiet: Boolean = false, restart: Boolean = false) {
+    private fun listen(followUp: Boolean = false, quiet: Boolean = false, restart: Boolean = false, retried: Boolean = false) {
         var silent = quiet
         if (!hasKey) { _state.value = State.Error("The assistant needs a Gemini API key in the build."); return }
         if (!SpeechRecognizer.isRecognitionAvailable(app)) { _state.value = State.Error("Speech recognition isn't available on this phone."); return }
@@ -208,6 +208,14 @@ class Assistant(private val app: VLinkApp) {
             }
             override fun onError(error: Int) {
                 if (_state.value !is State.Listening) return
+                // The speech service dropped this client (11), or it's stuck (5, 8): a used-up
+                // recognizer never recovers, so make a fresh one and try once more.
+                if (error == ERROR_SERVER_DISCONNECTED || error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                    AppLog.event("assistant: recognizer error $error, starting a fresh one" + if (retried) " (again: giving up)" else "")
+                    try { recognizer?.destroy() } catch (_: Exception) {}
+                    recognizer = null
+                    if (!retried) { main.postDelayed({ if (_state.value is State.Listening) listen(followUp, silent, restart = true, retried = true) }, 400); return }
+                }
                 main.removeCallbacks(followTimeout)
                 // In a "Hey Drive" conversation, silence just closes it (no error card, back to quiet listening).
                 if (convo && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
@@ -506,6 +514,8 @@ class Assistant(private val app: VLinkApp) {
     companion object {
         /** How long a "Hey Drive" conversation waits for the next command before going quiet. */
         const val FOLLOW_MS = 10_000L
+        /** SpeechRecognizer.ERROR_SERVER_DISCONNECTED (API 31). */
+        private const val ERROR_SERVER_DISCONNECTED = 11
         /** After "Hey Drive": how long the assistant keeps listening for the first command. */
         const val WAKE_WINDOW_MS = 10_000L
     }
