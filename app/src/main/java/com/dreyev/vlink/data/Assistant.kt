@@ -354,6 +354,8 @@ class Assistant(private val app: VLinkApp) {
         extra += sceneLines(st.units.imperial)
         app.driverCam.state.value?.takeIf { System.currentTimeMillis() - it.timeMs < 3_000 }?.let { d ->
             extra += "Driver (cabin camera): ${d.attention.label}" +
+                (d.kss?.let { ", estimated sleepiness %.1f on the Karolinska scale (1-10)".format(Locale.US, it) } ?: "") +
+                ", yawns in 15 min ${d.yawns15Min}" +
                 (d.perclos?.let { ", eyes closed %.0f%% of the last minute".format(Locale.US, it * 100) } ?: "") +
                 (d.blinksPerMin?.let { ", %.0f blinks/min".format(Locale.US, it) } ?: "") +
                 ", longest look away in 30 s %.1f s, microsleeps in 5 min ${d.microsleeps5Min}".format(Locale.US, d.longestGlance30S)

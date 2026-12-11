@@ -420,6 +420,7 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
             else -> { title = st.attention.label; titleColor = attentionColor(st.attention) }
         }
         line(title, titleColor, 2, small.copy(fontSize = 14.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold))
+        KssBar(st?.kss)
         val rows = MutableList(SLOT_ROWS) { "" }
         if (note != null) {
             Text(note, style = small.copy(color = TtcAmber), minLines = SLOT_ROWS + 1, maxLines = SLOT_ROWS + 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -436,9 +437,10 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
                 st.perclos?.let { rows[3] = "Closed %.0f%% of last min".format(it * 100) }
                 st.blinksPerMin?.let { b -> rows[4] = "%.0f blinks/min".format(b) + (st.meanBlinkMs?.let { " · %.0f ms".format(it) } ?: "") }
                 rows[5] = if (st.longestGlance30S >= 1.0) "Longest away %.1f s".format(st.longestGlance30S) else ""
+                st.mouthOpen?.let { rows[7] = (if (st.yawning) "Yawning" else "Mouth") + " %.0f%%".format(it * 100) }
                 rows[6] = listOfNotNull(
-                    st.microsleeps5Min.takeIf { it > 0 }?.let { "$it microsleeps" },
-                    st.yawns15Min.takeIf { it > 0 }?.let { "$it yawns" },
+                    st.microsleeps5Min.takeIf { it > 0 }?.let { "$it microsleep" + if (it > 1) "s" else "" },
+                    st.yawns15Min.takeIf { it > 0 }?.let { "$it yawn" + if (it > 1) "s" else "" },
                 ).joinToString(" · ")
             }
             rows.forEach { line(it) }
@@ -447,7 +449,7 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
     }
 }
 
-private const val SLOT_ROWS = 7
+private const val SLOT_ROWS = 8
 
 /**
  * Where the driver looks (head + eyes) relative to the learned road direction (the center):
@@ -470,6 +472,36 @@ fun LookDial(st: com.dreyev.vlink.obd.DriverState, modifier: Modifier = Modifier
             val x = (-yaw.toFloat() / range).coerceIn(-1f, 1f) * r
             val y = (-pitch.toFloat() / range).coerceIn(-1f, 1f) * r
             drawCircle(if (st.onRoad == true) Color(0xFF4CD964) else TtcAmber, 4.dp.toPx(), androidx.compose.ui.geometry.Offset(c.x + x, c.y + y))
+        }
+    }
+}
+
+fun kssColor(k: Double): Color = when {
+    k > com.dreyev.vlink.obd.DriverMonitor.KSS_DROWSY -> TtcRed
+    k > com.dreyev.vlink.obd.DriverMonitor.KSS_TIRED -> Color(0xFFFF9800)
+    else -> Color(0xFF4CD964)
+}
+
+/** Sleepiness on the Karolinska scale, 0-10: green, orange past 6, red past 8. */
+@Composable
+fun KssBar(kss: Double?, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            if (kss == null) "Sleepiness (KSS): –" else "Sleepiness (KSS): %.1f".format(kss),
+            color = kss?.let { kssColor(it) } ?: Color(0xFFB0B0B0), fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1,
+        )
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(8.dp)) {
+            val r = androidx.compose.ui.geometry.CornerRadius(size.height / 2)
+            drawRoundRect(Color(0x33FFFFFF), cornerRadius = r)
+            if (kss != null) {
+                val w = (kss / 10.0).coerceIn(0.0, 1.0).toFloat() * size.width
+                drawRoundRect(kssColor(kss), size = androidx.compose.ui.geometry.Size(w, size.height), cornerRadius = r)
+            }
+            // Ticks at 6 and 8, where the colors change.
+            for (k in listOf(6f, 8f)) {
+                val x = size.width * k / 10f
+                drawLine(Color(0x99FFFFFF), androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, size.height), 1.dp.toPx())
+            }
         }
     }
 }

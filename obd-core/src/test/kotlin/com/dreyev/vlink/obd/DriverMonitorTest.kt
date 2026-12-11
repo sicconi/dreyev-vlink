@@ -175,4 +175,16 @@ class DriverMonitorTest {
         val s2 = run(m2, 0, 60_000) { t -> normal(t).copy(mouthOpen = if (t % 1000 < 400) 0.6 else 0.1) }
         assertEquals(0, s2.yawns15Min)
     }
+
+    @Test
+    fun karolinskaEstimateRisesWithSleepiness() {
+        val alert = run(DriverMonitor(), 0, 70_000, f = ::normal)
+        val a = assertNotNull(alert.kss)
+        assertTrue(a in 2.5..4.0, "alert KSS $a")
+        // Heavy eyes: 0.6 s closures every 4 s (microsleeps) plus long blinks: falling asleep.
+        val sleepy = run(DriverMonitor(), 0, 120_000) { t -> road(t, if (t % 4000 < 600 || t % 4000 in 2000..2350) 0.9 else 0.1) }
+        val k = assertNotNull(sleepy.kss)
+        assertTrue(k > 8.0, "sleepy KSS $k")
+        assertEquals(Attention.DROWSY, sleepy.attention)
+    }
 }
