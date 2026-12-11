@@ -113,7 +113,10 @@ class Assistant(private val app: VLinkApp) {
         // Give the wake recognizer a moment to let go of the microphone.
         // Quiet until speech starts: no beep and no panel, only the red mic. A false wake then
         // passes unnoticed; real speech brings the panel up at once.
-        else { _state.value = State.Listening(quiet = true); main.postDelayed({ if (_state.value is State.Listening) listen(quiet = true) }, 300) }
+        else {
+            windowUntil = System.currentTimeMillis() + WAKE_WINDOW_MS
+            _state.value = State.Listening(quiet = true); main.postDelayed({ if (_state.value is State.Listening) listen(quiet = true) }, 300)
+        }
     }
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -124,6 +127,15 @@ class Assistant(private val app: VLinkApp) {
     /** This listening was opened by "Hey Drive" (not by a follow-up or the mic button). */
     private var wakeSession = false
     private val emptyWakes = ArrayDeque<Long>()
+    /** Listening stays open (restarted quietly if the recognizer gives up early) until this time. */
+    private var windowUntil = 0L
+
+    /** The recognizer stopped with nothing heard: listen again if the window is still open. */
+    private fun keepListening(followUp: Boolean, quiet: Boolean): Boolean {
+        if (!convo || heardInSession || System.currentTimeMillis() >= windowUntil - 500) return false
+        main.postDelayed({ if (convo && _state.value is State.Listening) listen(followUp, quiet, restart = true) }, 100)
+        return true
+    }
     /** Shown small while listening for a follow-up. */
     private var lastAnswer = ""
     private val followTimeout = Runnable {
@@ -171,7 +183,7 @@ class Assistant(private val app: VLinkApp) {
         if (_state.value is State.Listening || _state.value is State.Thinking) _state.value = State.Idle
     }
 
-    private fun listen(followUp: Boolean = false, quiet: Boolean = false) {
+    private fun listen(followUp: Boolean = false, quiet: Boolean = false, restart: Boolean = false) {
         var silent = quiet
         if (!hasKey) { _state.value = State.Error("The assistant needs a Gemini API key in the build."); return }
         if (!SpeechRecognizer.isRecognitionAvailable(app)) { _state.value = State.Error("Speech recognition isn't available on this phone."); return }
@@ -191,7 +203,7 @@ class Assistant(private val app: VLinkApp) {
                 main.removeCallbacks(followTimeout)
                 val q = best(results)
                 if (!q.isNullOrBlank()) { heardInSession = true; wakeSession = false; ask(q) }
-                else if (convo) { if (wakeSession) emptyWake(); endConvo() }
+                else if (convo) { if (keepListening(followUp, silent)) return; if (wakeSession) emptyWake(); endConvo() }
                 else _state.value = State.Error("I didn't catch that.")
             }
             override fun onError(error: Int) {
@@ -199,6 +211,7 @@ class Assistant(private val app: VLinkApp) {
                 main.removeCallbacks(followTimeout)
                 // In a "Hey Drive" conversation, silence just closes it (no error card, back to quiet listening).
                 if (convo && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                    if (keepListening(followUp, silent)) return
                     if (wakeSession && !heardInSession) emptyWake()
                     endConvo(); return
                 }
@@ -219,8 +232,11 @@ class Assistant(private val app: VLinkApp) {
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         _state.value = State.Listening(followUp = followUp, previous = if (followUp) lastAnswer else "", quiet = silent)
-        if (quiet) muteBeep()
-        if (followUp) { heardInSession = false; wakeSession = false; main.removeCallbacks(followTimeout); main.postDelayed(followTimeout, FOLLOW_MS); muteBeep() }
+        if (quiet || restart) muteBeep()
+        if (followUp && !restart) {
+            heardInSession = false; wakeSession = false; windowUntil = System.currentTimeMillis() + FOLLOW_MS
+            main.removeCallbacks(followTimeout); main.postDelayed(followTimeout, FOLLOW_MS); muteBeep()
+        }
         r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
@@ -231,7 +247,8 @@ class Assistant(private val app: VLinkApp) {
 
     /** The recognizer's start tone: silent for follow-ups (the panel shows it is listening). */
     private fun muteBeep() {
-        val streams = intArrayOf(android.media.AudioManager.STREAM_SYSTEM, android.media.AudioManager.STREAM_NOTIFICATION)
+        // Phones play the recognizer's start tone on different streams (Samsung: likely music).
+        val streams = intArrayOf(android.media.AudioManager.STREAM_SYSTEM, android.media.AudioManager.STREAM_NOTIFICATION, android.media.AudioManager.STREAM_MUSIC)
         for (st in streams) try { audio.adjustStreamVolume(st, android.media.AudioManager.ADJUST_MUTE, 0) } catch (_: Exception) {}
         main.postDelayed({ for (st in streams) try { audio.adjustStreamVolume(st, android.media.AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {} }, 1_200)
     }
@@ -488,6 +505,8 @@ class Assistant(private val app: VLinkApp) {
 
     companion object {
         /** How long a "Hey Drive" conversation waits for the next command before going quiet. */
-        const val FOLLOW_MS = 8_000L
+        const val FOLLOW_MS = 10_000L
+        /** After "Hey Drive": how long the assistant keeps listening for the first command. */
+        const val WAKE_WINDOW_MS = 10_000L
     }
 }
