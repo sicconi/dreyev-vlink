@@ -101,11 +101,13 @@ class Assistant(private val app: VLinkApp) {
             if (model) { if (speechWake.isRunning) speechWake.stop(); modelWake.start() }
             else { if (modelWake.isRunning) modelWake.stop(); speechWake.start() }
         } else if (wakeRunning) { speechWake.stop(); modelWake.stop() }
+        if (_wakeOn.value != wakeRunning) AppLog.event("assistant: wake listening ${if (wakeRunning) "on (${if (model) "voice model" else "recognizer loop"})" else "off (state ${st.javaClass.simpleName})"}")
         _wakeOn.value = wakeRunning
     }
 
     /** [rest]: what was said after "Hey Drive" in the same breath, asked right away; else listen for it. */
     private fun onWakeHeard(rest: String) {
+        AppLog.event("assistant: woke" + if (rest.isNotBlank()) " with \"${rest.take(40)}\"" else "")
         _wakeOn.value = false
         tts?.stop(); stopLive()
         convo = true; heardInSession = false; wakeSession = true
@@ -144,6 +146,7 @@ class Assistant(private val app: VLinkApp) {
 
     /** Close the conversation quietly and go back to waiting for "Hey Drive". */
     private fun endConvo() {
+        AppLog.event("assistant: conversation closed, back to waiting for Hey Drive")
         convo = false
         live.close()
         main.removeCallbacks(followTimeout)
@@ -240,6 +243,7 @@ class Assistant(private val app: VLinkApp) {
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         _state.value = State.Listening(followUp = followUp, previous = if (followUp) lastAnswer else "", quiet = silent)
+        AppLog.event("assistant: listening" + listOfNotNull("follow-up".takeIf { followUp }, "quiet".takeIf { quiet }, "restart".takeIf { restart }, "convo".takeIf { convo }).joinToString(", ", " (", ")").takeIf { followUp || quiet || restart || convo }.orEmpty())
         if (quiet || restart) muteBeep()
         if (followUp && !restart) {
             heardInSession = false; wakeSession = false; windowUntil = System.currentTimeMillis() + FOLLOW_MS

@@ -115,7 +115,7 @@ data class DriverState(
  * driving (eyes open) is taken as the road; a look more than [OFF_DEG] away is off the road
  * (back on below [ON_DEG]). References: NHTSA visual-manual distraction guidelines (single
  * glance over 2 s), PERCLOS (share of time eyes >= 80% closed; ~0.15 over a minute = drowsy),
- * microsleep = closure of 0.5 s or more (normal blinks are 0.1-0.4 s).
+ * microsleep = closure of [MICROSLEEP_MS] or more (normal blinks are 0.1-0.4 s).
  */
 class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
     private class Rec(val t: Long, val face: Boolean, val off: Boolean, val closed: Boolean)
@@ -134,6 +134,11 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
     private var kssSmooth: Double? = null
     private var lastKssT = 0L
     private var closedSince = -1L
+    /** Last frame judged closed, and the first open frame after it (a closure ends after [CLOSED_GAP_MS] open). */
+    private var lastClosedT = -1L
+    private var reopenedT = -1L
+    private var wasClosed = false
+    private var sleepReported = false
     private var offSince = -1L
     private var lastFaceT = -1L
     private var off = false
@@ -165,7 +170,7 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         history.clear(); dirs.clear(); blinks.clear(); sleeps.clear(); glances.clear(); longGlances.clear(); yawns.clear()
         yawnSince = -1; yawnCounted = false; lastMouthOpenT = -1; kssSmooth = null; lastKssT = 0
         glanceReported = false; lastDistractedT = 0; lastDrowsyT = 0; wasKssHigh = false
-        closedSince = -1; offSince = -1; lastFaceT = -1; off = false; road = null; state = null; lastDirT = 0
+        closedSince = -1; lastClosedT = -1; reopenedT = -1; wasClosed = false; sleepReported = false; offSince = -1; lastFaceT = -1; off = false; road = null; state = null; lastDirT = 0
         scores.clear(); closedLevel = CLOSED; scoresL.clear(); scoresR.clear(); levelL = CLOSED; levelR = CLOSED
     }
 
@@ -216,20 +221,31 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
             yawningNow = yawning && t - yawnSince >= 500
             // Eyes squeeze shut during a yawn: that isn't drowsy eye closure.
             // Until ~3 s of eye scores are in, this driver's "open" level is unknown: don't judge yet.
-            closed = scores.size >= 30 && s.eyeClosed >= closedLevel && !lookingDown && !yawning
+            // Once shut, the eyes stay "closed" down to a lower score: the score wobbles from frame
+            // to frame, and a single wobble used to cut a 3 s closure into short blinks (Dec 2026).
+            val level = if (wasClosed) closedLevel - CLOSED_HYST else closedLevel
+            closed = scores.size >= 30 && s.eyeClosed >= level && !lookingDown && !yawning
         } else if (lastFaceT >= 0 && t - lastFaceT > FACE_LOST_MS) {
             off = false
         }
         // Eye closures: blink or microsleep.
-        if (closed && closedSince < 0) closedSince = t
-        if (!closed && closedSince >= 0) {
-            val dur = t - closedSince
+        wasClosed = closed
+        if (closed) { if (closedSince < 0) closedSince = t; lastClosedT = t; reopenedT = -1 }
+        else if (closedSince >= 0 && reopenedT < 0) reopenedT = t
+        // Report a microsleep as soon as it passes the limit, while the eyes are still shut.
+        if (closedSince >= 0 && reopenedT < 0 && !sleepReported && t - closedSince >= MICROSLEEP_MS && t - lastDrowsyT >= DROWSY_QUIET_MS) {
+            sleepReported = true; lastDrowsyT = t
+            driverEvent(ManeuverType.DROWSY, closedSince, t, s.speedKmh, "eyes closed %.1f s".format((t - closedSince) / 1000.0), closedS = (t - closedSince) / 1000.0)
+        }
+        // A closure ends once the eyes have been open for [CLOSED_GAP_MS]: a frame or two of
+        // "open" in the middle of a long closure doesn't split it.
+        if (!closed && closedSince >= 0 && t - lastClosedT > CLOSED_GAP_MS) {
+            val dur = reopenedT - closedSince
             if (dur >= MICROSLEEP_MS) {
                 sleeps.addLast(t to dur); onEvent("eyes closed %.1f s".format(dur / 1000.0))
-                if (t - lastDrowsyT >= DROWSY_QUIET_MS) { lastDrowsyT = t; driverEvent(ManeuverType.DROWSY, closedSince, t, s.speedKmh, "eyes closed %.1f s".format(dur / 1000.0), closedS = dur / 1000.0) }
             }
             else if (dur >= MIN_BLINK_MS) blinks.addLast(t to dur)
-            closedSince = -1
+            closedSince = -1; reopenedT = -1; sleepReported = false
         }
         // Looks away.
         val isOff = s.face && off && road != null
@@ -267,7 +283,7 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         val faceLong = timeWhere(t - KSS_WINDOW_MS, t) { it.face }
         val perclosLong = if (faceLong >= PERCLOS_MIN_S) timeWhere(t - KSS_WINDOW_MS, t) { it.closed } / faceLong else null
         val meanBlinkLong = blinks.takeIf { it.isNotEmpty() }?.map { it.second.toDouble() }?.average()
-        val closedNowMs = if (closedSince >= 0) t - closedSince else 0L
+        val closedNowMs = if (closedSince >= 0) (if (reopenedT >= 0) reopenedT else t) - closedSince else 0L
         val lastSleep = sleeps.lastOrNull()?.first
         val recentSleep = (lastSleep != null && t - lastSleep <= MICROSLEEP_HOLD_MS) || closedNowMs >= MICROSLEEP_MS
         val noFace = lastFaceT < 0 || t - lastFaceT > FACE_LOST_MS
@@ -392,7 +408,11 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         const val CAL_N = 240          // ~60 s at 4 a second
         const val CAL_MIN = 20
         const val MIN_BLINK_MS = 60L
-        const val MICROSLEEP_MS = 500L
+        /** Roberto (Dec 2026): 0.5 s is the textbook microsleep, but he prefers 1 s or more to avoid false ones. */
+        const val MICROSLEEP_MS = 1_000L
+        /** How far the score may fall below the closed level before shut eyes count as open again. */
+        const val CLOSED_HYST = 0.15
+        const val CLOSED_GAP_MS = 250L
         /**
          * Look-away limit: the time to drive ~[BLIND_M] m without seeing the road, between 2 s
          * (NHTSA, highway speeds) and 4 s (Roberto, Dec 2026: ~4 s in town). 50 km/h -> 4 s,

@@ -80,6 +80,22 @@ class DriverMonitorTest {
     }
 
     @Test
+    fun wobblyScoreDuringLongClosureIsOneMicrosleep() {
+        val m = DriverMonitor()
+        run(m, 0, 30_000, f = ::normal)
+        // 3 s with eyes shut, but every 7th frame the score dips to "open" and some frames sit just under the level.
+        val s = run(m, 30_100, 33_000) { t -> val k = (t / 100) % 7; road(t, when (k) { 0L -> 0.1; 3L -> 0.70; else -> 0.9 }) }
+        assertEquals(Attention.DROWSY, s.attention)
+        val after = run(m, 33_100, 34_000, f = ::normal)
+        assertEquals(1, after.microsleeps5Min)
+        // A 0.6 s closure is a long blink now, not a microsleep.
+        val m2 = DriverMonitor()
+        run(m2, 0, 30_000, f = ::normal)
+        run(m2, 30_100, 30_600) { t -> road(t, 0.9) }
+        assertEquals(0, run(m2, 30_700, 32_000, f = ::normal).microsleeps5Min)
+    }
+
+    @Test
     fun slowHeavyBlinksRaisePerclos() {
         val m = DriverMonitor()
         // 0.4 s closures every 3 s: ~13% of the time closed -> tired after some minutes, not drowsy.
@@ -185,9 +201,9 @@ class DriverMonitorTest {
         val alert = run(DriverMonitor(), 0, 70_000, f = ::normal)
         val a = assertNotNull(alert.kss)
         assertTrue(a in 2.5..4.0, "alert KSS $a")
-        // Heavy eyes: 0.6 s closures every 4 s (microsleeps) plus long blinks: falling asleep.
+        // Heavy eyes: 1.2 s closures every 4 s (microsleeps) plus long blinks: falling asleep.
         val m = DriverMonitor()
-        val sleepyEyes: (Long) -> FaceSample = { t -> road(t, if (t % 4000 < 600 || t % 4000 in 2000..2350) 0.9 else 0.1) }
+        val sleepyEyes: (Long) -> FaceSample = { t -> road(t, if (t % 4000 < 1200 || t % 4000 in 2400..2750) 0.9 else 0.1) }
         // Even with these strong signs from the start, the level climbs over many minutes.
         val five = assertNotNull(run(m, 0, 5 * 60_000L, f = sleepyEyes).kss)
         assertTrue(five in 4.0..6.0, "KSS after 5 min $five")

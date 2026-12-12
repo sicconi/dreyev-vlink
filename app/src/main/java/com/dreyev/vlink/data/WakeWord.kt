@@ -57,6 +57,9 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
 
     /** After false wakes: only very sure hits count for a while. */
     @Volatile private var strictUntil = 0L
+    private var bestScore = 0f
+    private var bestPeak = 0.0
+    private var bestSince = 0L
     private var lastQuietLog = 0L
     fun strictFor(ms: Long) { strictUntil = System.currentTimeMillis() + ms; AppLog.event("wake word: stricter for ${ms / 60_000} min after false wakes") }
 
@@ -129,6 +132,12 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
                 cls.run(clsIn, clsOut)
                 val score = clsOut[0][0]
                 lastScore = score
+                // Best score every 30 s (when it got anywhere near), to see what a real "Hey Drive" reaches.
+                if (score > bestScore) { bestScore = score; bestPeak = levels.maxOrNull() ?: 0.0 }
+                if (System.currentTimeMillis() - bestSince >= 30_000) {
+                    if (bestScore >= 0.2f) AppLog.event("wake word: best score %.2f in 30 s (level %.0f)".format(bestScore, bestPeak))
+                    bestScore = 0f; bestSince = System.currentTimeMillis()
+                }
                 val verify = verifyOk
                 val strict = System.currentTimeMillis() < strictUntil
                 val need = if (verify) (if (strict) THRESHOLD else CANDIDATE) else (if (strict) STRICT else THRESHOLD)
