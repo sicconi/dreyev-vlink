@@ -171,8 +171,11 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
             // tend to move together (Dec 2026: a wink didn't register).
             val earL = if (wLeft > 0) (width(385, 380) + width(387, 373)) / (2 * wLeft) else null
             val earR = if (wRight > 0) (width(160, 144) + width(158, 153)) / (2 * wRight) else null
-            val l = earL?.let { closure(openL, it) } ?: b("eyeBlinkLeft")
-            val r = earR?.let { closure(openR, it) } ?: b("eyeBlinkRight")
+            // The model's blink score is the second opinion: the eye farther from the phone is
+            // partly hidden, and the mesh fills it in from the near eye, so its lids barely move
+            // (Dec 2026: with both eyes shut only the near one turned red).
+            val l = maxOf(earL?.let { closure(openL, it) } ?: 0.0, b("eyeBlinkLeft"))
+            val r = maxOf(earR?.let { closure(openR, it) } ?: 0.0, b("eyeBlinkRight"))
             // Mouth opening from the inner lips (height / width), with the model's jawOpen as a second opinion.
             val mw = width(78, 308)
             val mar = if (mw > 0) width(13, 14) / mw else 0.0

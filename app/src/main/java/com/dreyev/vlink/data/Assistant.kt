@@ -251,15 +251,8 @@ class Assistant(private val app: VLinkApp) {
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1))
     }
 
-    private val audio by lazy { app.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager }
-
-    /** The recognizer's start tone: silent for follow-ups (the panel shows it is listening). */
-    private fun muteBeep() {
-        // Phones play the recognizer's start tone on different streams (Samsung: likely music).
-        val streams = intArrayOf(android.media.AudioManager.STREAM_SYSTEM, android.media.AudioManager.STREAM_NOTIFICATION, android.media.AudioManager.STREAM_MUSIC)
-        for (st in streams) try { audio.adjustStreamVolume(st, android.media.AudioManager.ADJUST_MUTE, 0) } catch (_: Exception) {}
-        main.postDelayed({ for (st in streams) try { audio.adjustStreamVolume(st, android.media.AudioManager.ADJUST_UNMUTE, 0) } catch (_: Exception) {} }, 1_200)
-    }
+    /** The recognizer's start tone: silent for follow-ups and quiet restarts (the panel shows it is listening). */
+    private fun muteBeep() = BeepMute.mute(app)
 
     private fun best(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
 

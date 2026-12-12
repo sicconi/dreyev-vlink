@@ -82,11 +82,13 @@ class DriverMonitorTest {
     @Test
     fun slowHeavyBlinksRaisePerclos() {
         val m = DriverMonitor()
-        // 0.4 s closures every 3 s: ~13% of the time closed -> tired, not yet drowsy.
-        val s = run(m, 0, 70_000) { t -> road(t, if (t % 3000 < 400) 0.9 else 0.1) }
-        val p = assertNotNull(s.perclos)
+        // 0.4 s closures every 3 s: ~13% of the time closed -> tired after some minutes, not drowsy.
+        val early = run(m, 0, 70_000) { t -> road(t, if (t % 3000 < 400) 0.9 else 0.1) }
+        val p = assertNotNull(early.perclos)
         assertTrue(p in 0.10..0.15, "perclos $p")
-        assertEquals(Attention.TIRED, s.attention)
+        assertEquals(Attention.ATTENTIVE, early.attention, "sleepiness builds slowly")
+        val s = run(m, 70_100, 15 * 60_000L) { t -> road(t, if (t % 3000 < 400) 0.9 else 0.1) }
+        assertEquals(Attention.TIRED, s.attention, "kss ${s.kss}")
     }
 
     @Test
@@ -160,15 +162,17 @@ class DriverMonitorTest {
         val events = mutableListOf<String>()
         val m = DriverMonitor { events += it }
         var s = run(m, 0, 30_000, f = ::normal)
+        // 3 yawns a minute apart, then several quiet minutes: the level has time to climb.
         for (k in 0 until 3) {
             val from = 30_000L + k * 60_000
             // 3 s yawn with eyes squeezed, then normal driving.
             run(m, from + 100, from + 3_000) { t -> road(t, 0.9).copy(mouthOpen = 0.8) }
             s = run(m, from + 3_100, from + 60_000, f = ::normal)
         }
-        assertEquals(3, s.yawns15Min)
         assertEquals(3, events.count { it == "yawn" })
-        assertEquals(Attention.TIRED, s.attention)
+        s = run(m, 210_100, 480_000, f = ::normal)
+        assertEquals(3, s.yawns15Min)
+        assertTrue((s.kss ?: 0.0) > 4.5, "yawns raise KSS ${s.kss}")
         assertEquals(0, s.microsleeps5Min)
         // Talking: mouth opens briefly, no yawn.
         val m2 = DriverMonitor()
@@ -182,9 +186,16 @@ class DriverMonitorTest {
         val a = assertNotNull(alert.kss)
         assertTrue(a in 2.5..4.0, "alert KSS $a")
         // Heavy eyes: 0.6 s closures every 4 s (microsleeps) plus long blinks: falling asleep.
-        val sleepy = run(DriverMonitor(), 0, 120_000) { t -> road(t, if (t % 4000 < 600 || t % 4000 in 2000..2350) 0.9 else 0.1) }
+        val m = DriverMonitor()
+        val sleepyEyes: (Long) -> FaceSample = { t -> road(t, if (t % 4000 < 600 || t % 4000 in 2000..2350) 0.9 else 0.1) }
+        // Even with these strong signs from the start, the level climbs over many minutes.
+        val five = assertNotNull(run(m, 0, 5 * 60_000L, f = sleepyEyes).kss)
+        assertTrue(five in 4.0..6.0, "KSS after 5 min $five")
+        val ten = assertNotNull(run(m, 5 * 60_000L + 100, 10 * 60_000L, f = sleepyEyes).kss)
+        assertTrue(ten < 8.0, "KSS after 10 min $ten")
+        val sleepy = run(m, 10 * 60_000L + 100, 17 * 60_000L, f = sleepyEyes)
         val k = assertNotNull(sleepy.kss)
-        assertTrue(k > 8.0, "sleepy KSS $k")
+        assertTrue(k > 8.0 && k < 10.0, "sleepy KSS after 17 min $k")
         assertEquals(Attention.DROWSY, sleepy.attention)
     }
 

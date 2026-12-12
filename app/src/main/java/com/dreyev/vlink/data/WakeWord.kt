@@ -235,14 +235,26 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
             override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
+        // The check runs on our own buffered audio, so the driver should never hear it start.
+        BeepMute.mute(context, 1_500)
         try { sr.startListening(intent) } catch (e: Exception) { giveUp("start: ${e.message}"); return }
         pipe[0].close()   // the recognizer holds its own copy
         main.postDelayed({ if (!checkDone) { AppLog.event("wake candidate: no answer"); finish(null) } }, CHECK_MS + 3_000)
     }
 
+    /** Times of recent candidates the recognizer turned down. */
+    private val rejects = ArrayDeque<Long>()
+
     private fun finish(rest: String?) {
         if (checkDone) return
         endCheck()
+        if (rest == null) {
+            // Several turned-down candidates in a row (noise, radio, talk): stop checking every few
+            // seconds and only consider clear hits for a while.
+            val now = System.currentTimeMillis()
+            rejects.addLast(now); while (rejects.isNotEmpty() && now - rejects.first() > 120_000) rejects.removeFirst()
+            if (rejects.size >= 3 && now >= strictUntil) { rejects.clear(); strictFor(10 * 60_000L) }
+        }
         if (rest != null && running) {
             running = false   // the detector thread releases the microphone
             thread?.join(400); thread = null

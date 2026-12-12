@@ -391,12 +391,12 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
                     androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
                         // Eye points: green = eyes open, red = closed (this frame).
                         // Each eye by its own score, to check one eye at a time (e.g. with the head turned).
-                        fun eyeColor(score: Double?) = when {
+                        fun eyeColor(score: Double?, level: Double) = when {
                             st?.face != true || score == null -> Color(0xFFB0B0B0)
-                            score >= st.closedLevel -> TtcRed
+                            score >= level -> TtcRed
                             else -> Color(0xFF4CD964)
                         }
-                        val cl = eyeColor(st?.eyeLeft); val cr = eyeColor(st?.eyeRight)
+                        val cl = eyeColor(st?.eyeLeft, st?.closedLevelLeft ?: 1.0); val cr = eyeColor(st?.eyeRight, st?.closedLevelRight ?: 1.0)
                         v.eyeLeft.forEach { (x, y) -> drawCircle(cl, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)) }
                         v.eyeRight.forEach { (x, y) -> drawCircle(cr, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)) }
                         // Mouth: amber ring while open wide, red during a yawn.
@@ -452,7 +452,7 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
                 if (st.yawOffDeg != null && st.pitchOffDeg != null) rows[0] =
                     "Look: %.0f° %s, %.0f° %s".format(kotlin.math.abs(st.yawOffDeg!!), if (st.yawOffDeg!! >= 0) "left" else "right",
                         kotlin.math.abs(st.pitchOffDeg!!), if (st.pitchOffDeg!! >= 0) "up" else "down")
-                if (st.eyeLeft != null && st.eyeRight != null) rows[1] = "Eyes L %.0f%% R %.0f%% (≥%.0f)".format(st.eyeLeft!! * 100, st.eyeRight!! * 100, st.closedLevel * 100)
+                if (st.eyeLeft != null && st.eyeRight != null) rows[1] = "Eyes L %.0f/%.0f R %.0f/%.0f%%".format(st.eyeLeft!! * 100, st.closedLevelLeft * 100, st.eyeRight!! * 100, st.closedLevelRight * 100)
                 else st.eyeScore?.let { rows[1] = (if (st.eyesClosed) "Eyes closed" else "Eyes open") + " %.0f%% (≥ %.0f%%)".format(it * 100, st.closedLevel * 100) }
                 rows[2] = if (st.glanceS >= 0.3) "Looking away %.1f / %.1f s".format(st.glanceS, st.glanceLimitS) else ""
                 st.perclos?.let { rows[3] = "Closed %.0f%% of last min".format(it * 100) }

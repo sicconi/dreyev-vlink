@@ -99,6 +99,9 @@ data class DriverState(
     /** Each eye's closure score now (driver's left / right). */
     val eyeLeft: Double? = null,
     val eyeRight: Double? = null,
+    /** Each eye's own "closed" level (its usual open score + margin), for the per-eye display. */
+    val closedLevelLeft: Double = DriverMonitor.CLOSED,
+    val closedLevelRight: Double = DriverMonitor.CLOSED,
     /** How long a look away may last at the current speed before it counts as distraction. */
     val glanceLimitS: Double = DriverMonitor.glanceLimitS(0.0),
 )
@@ -117,7 +120,7 @@ data class DriverState(
 class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
     private class Rec(val t: Long, val face: Boolean, val off: Boolean, val closed: Boolean)
 
-    private val history = ArrayDeque<Rec>()          // last HISTORY_MS (60 s, for PERCLOS)
+    private val history = ArrayDeque<Rec>()          // last HISTORY_MS (3 min, for PERCLOS and sleepiness)
     private val dirs = ArrayDeque<Pair<Double, Double>>() // calibration samples (yaw, pitch)
     private var lastDirT = 0L
     private val blinks = ArrayDeque<Pair<Long, Long>>() // (end time, duration) of closures < MICROSLEEP_MS
@@ -139,6 +142,10 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
     private val scores = ArrayDeque<Double>()
     private var yawningNow = false
     private var closedLevel = CLOSED
+    private val scoresL = ArrayDeque<Double>()
+    private val scoresR = ArrayDeque<Double>()
+    private var levelL = CLOSED
+    private var levelR = CLOSED
     var state: DriverState? = null; private set
     /** Distraction and drowsiness as events, shown like the driving ones (chip, review, map pin). */
     var onDriverEvent: (ManeuverEvent) -> Unit = {}
@@ -159,7 +166,7 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         yawnSince = -1; yawnCounted = false; lastMouthOpenT = -1; kssSmooth = null; lastKssT = 0
         glanceReported = false; lastDistractedT = 0; lastDrowsyT = 0; wasKssHigh = false
         closedSince = -1; offSince = -1; lastFaceT = -1; off = false; road = null; state = null; lastDirT = 0
-        scores.clear(); closedLevel = CLOSED
+        scores.clear(); closedLevel = CLOSED; scoresL.clear(); scoresR.clear(); levelL = CLOSED; levelR = CLOSED
     }
 
     fun add(s: FaceSample): DriverState {
@@ -192,6 +199,13 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
                 val open = scores.sorted()[scores.size / 5]
                 closedLevel = (open + CLOSED_ABOVE_OPEN).coerceIn(CLOSED, CLOSED_MAX)
             }
+            fun eyeLevel(q: ArrayDeque<Double>, v: Double?, now: Double): Double {
+                if (v == null) return now
+                q.addLast(v); while (q.size > SCORE_N) q.removeFirst()
+                return if (q.size >= 30) (q.sorted()[q.size / 5] + CLOSED_ABOVE_OPEN).coerceIn(EYE_CLOSED_MIN, CLOSED_MAX) else now
+            }
+            levelL = eyeLevel(scoresL, s.eyeClosedLeft, levelL)
+            levelR = eyeLevel(scoresR, s.eyeClosedRight, levelR)
             // Yawn: mouth wide open for [YAWN_MS] or more (talking opens it only briefly).
             // Short dips (the jaw wobbles mid-yawn) don't end it.
             if (s.mouthOpen >= YAWN_OPEN) { lastMouthOpenT = t; if (yawnSince < 0) yawnSince = t }
@@ -234,7 +248,7 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         }
         history.addLast(Rec(t, s.face, isOff, closed))
         while (history.isNotEmpty() && t - history.first().t > HISTORY_MS) history.removeFirst()
-        while (blinks.isNotEmpty() && t - blinks.first().first > 60_000) blinks.removeFirst()
+        while (blinks.isNotEmpty() && t - blinks.first().first > KSS_WINDOW_MS) blinks.removeFirst()
         while (sleeps.isNotEmpty() && t - sleeps.first().first > 300_000) sleeps.removeFirst()
         while (glances.isNotEmpty() && t - glances.first().first > 30_000) glances.removeFirst()
         while (longGlances.isNotEmpty() && t - longGlances.first() > 30_000) longGlances.removeFirst()
@@ -246,14 +260,19 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         val offRoad30 = timeWhere(t - 30_000, t) { it.off }
         val faceS60 = timeWhere(t - 60_000, t) { it.face }
         val perclos = if (faceS60 >= PERCLOS_MIN_S) timeWhere(t - 60_000, t) { it.closed } / faceS60 else null
-        val blinkRate = if (faceS60 >= PERCLOS_MIN_S) blinks.size * 60.0 / faceS60 else null
-        val meanBlink = blinks.takeIf { it.isNotEmpty() }?.map { it.second.toDouble() }?.average()
+        val blinks60 = blinks.filter { t - it.first <= 60_000 }
+        val blinkRate = if (faceS60 >= PERCLOS_MIN_S) blinks60.size * 60.0 / faceS60 else null
+        val meanBlink = blinks60.takeIf { it.isNotEmpty() }?.map { it.second.toDouble() }?.average()
+        // Sleepiness uses the last 3 minutes: it builds up over many minutes, not seconds.
+        val faceLong = timeWhere(t - KSS_WINDOW_MS, t) { it.face }
+        val perclosLong = if (faceLong >= PERCLOS_MIN_S) timeWhere(t - KSS_WINDOW_MS, t) { it.closed } / faceLong else null
+        val meanBlinkLong = blinks.takeIf { it.isNotEmpty() }?.map { it.second.toDouble() }?.average()
         val closedNowMs = if (closedSince >= 0) t - closedSince else 0L
         val lastSleep = sleeps.lastOrNull()?.first
         val recentSleep = (lastSleep != null && t - lastSleep <= MICROSLEEP_HOLD_MS) || closedNowMs >= MICROSLEEP_MS
         val noFace = lastFaceT < 0 || t - lastFaceT > FACE_LOST_MS
         val recentLong = longGlances.any { t - it <= 5_000 }
-        val kss = estimateKss(t, perclos, meanBlink, sleeps.count { t - it.first <= 300_000 } + if (closedNowMs >= MICROSLEEP_MS) 1 else 0, closedNowMs)
+        val kss = estimateKss(t, perclosLong, meanBlinkLong)
         val attention = when {
             noFace -> Attention.NO_FACE
             recentSleep || (kss ?: 0.0) > KSS_DROWSY -> Attention.DROWSY
@@ -283,6 +302,7 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
             eyeScore = if (s.face) s.eyeClosed else null, closedLevel = closedLevel, lastMicrosleepAgoS = lastSleep?.let { (t - it) / 1000.0 }, reason = reason,
             yawns15Min = yawns.size, glanceLimitS = limitS, mouthOpen = if (s.face) s.mouthOpen else null, yawning = yawningNow, kss = kss,
             eyeLeft = s.eyeClosedLeft?.takeIf { s.face }, eyeRight = s.eyeClosedRight?.takeIf { s.face },
+            closedLevelLeft = levelL, closedLevelRight = levelR,
         ).also { state = it }
     }
 
@@ -312,28 +332,29 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
     }
 
     /**
-     * KSS estimate from the face. Weights are a first guess from the drowsiness literature
-     * (PERCLOS, blink duration, yawning and microsleeps all rise with KSS); to be tuned with drives.
-     * Rises within ~5 s, settles back over ~1 min.
+     * KSS estimate from the face: a target level from the last few minutes (PERCLOS, blink
+     * length, yawns, microsleeps), approached slowly. Sleepiness builds over many minutes:
+     * Roberto (Dec 2026): reaching 10 takes at least ~15 min even for a driver who starts very
+     * tired, so the level moves toward the target with a ~4 min time constant (capped at 0.45 points a
+     * minute: 3 -> 8 in >=11 min of strong signs, -> 10 in >=15) and recovers over ~5 min. Single microsleeps are reported
+     * as Drowsy events on their own, without waiting for the level.
      */
-    private fun estimateKss(t: Long, perclos: Double?, meanBlinkMs: Double?, @Suppress("UNUSED_PARAMETER") microsleeps5Min: Int, closedNowMs: Long): Double? {
+    private fun estimateKss(t: Long, perclos: Double?, meanBlinkMs: Double?): Double? {
         if (perclos == null) return null
         var target = KSS_ALERT
         target += ((perclos - 0.03) / 0.12 * 3.5).coerceIn(0.0, 5.0)
         meanBlinkMs?.let { target += ((it - 200) / 300 * 2.0).coerceIn(0.0, 2.0) }
         // Older yawns and microsleeps count less and less, so the level comes back down.
         target += yawns.sumOf { 1.2 * (1.0 - (t - it) / (15 * 60_000.0)).coerceIn(0.0, 1.0) }.coerceAtMost(3.5)
-        target += sleeps.filter { t - it.first <= 300_000 }.sumOf { 1.5 * (1.0 - (t - it.first) / 300_000.0).coerceIn(0.0, 1.0) }.coerceAtMost(4.0) +
-            (if (closedNowMs >= MICROSLEEP_MS) 1.5 else 0.0)
-        if (closedNowMs >= 1_000) target = maxOf(target, 9.5)
+        target += sleeps.filter { t - it.first <= 300_000 }.sumOf { 1.5 * (1.0 - (t - it.first) / 300_000.0).coerceIn(0.0, 1.0) }.coerceAtMost(4.0)
         target = target.coerceIn(1.0, 10.0)
-        val prev = kssSmooth
+        val prev = kssSmooth ?: KSS_ALERT
         val dt = if (lastKssT > 0) ((t - lastKssT) / 1000.0).coerceIn(0.0, 2.0) else 0.0
         lastKssT = t
-        val next = if (prev == null) target else {
-            val tau = if (target > prev) 5.0 else 30.0
-            prev + (target - prev) * (dt / (tau + dt))
-        }
+        val tau = if (target > prev) KSS_RISE_S else KSS_FALL_S
+        var next = prev + (target - prev) * (dt / (tau + dt))
+        // Never faster than ~0.45 points a minute: 3 -> 10 takes at least ~15 min.
+        next = next.coerceAtMost(prev + KSS_MAX_RISE_PER_S * dt)
         kssSmooth = next
         return next
     }
@@ -393,7 +414,13 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         const val PERCLOS_MIN_S = 20.0
         const val PERCLOS_TIRED = 0.08
         const val PERCLOS_DROWSY = 0.15
-        const val HISTORY_MS = 60_000L
+        const val HISTORY_MS = 180_000L
+        const val KSS_WINDOW_MS = 180_000L
+        const val KSS_RISE_S = 240.0
+        const val KSS_FALL_S = 300.0
+        const val KSS_MAX_RISE_PER_S = 0.45 / 60
+        /** Lowest per-eye "closed" level (display only): the far eye's lids move less on camera. */
+        const val EYE_CLOSED_MIN = 0.40
         const val LOOK_BEFORE_MS = 3_000L
     }
 }
