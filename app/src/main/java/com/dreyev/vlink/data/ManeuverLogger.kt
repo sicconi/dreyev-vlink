@@ -148,6 +148,12 @@ class ManeuverLogger(
         try {
             while (kotlinx.coroutines.currentCoroutineContext().isActive) {
                 val now = System.currentTimeMillis()
+                // Cabin camera events (distracted, drowsy): logged with the drive, or only shown.
+                while (true) {
+                    val de = driverEvents.poll() ?: break
+                    val d = drive
+                    if (d != null) write(d, de) else showLive(de)
+                }
                 val s = store.state.value
                 val speedR = s.speedKmh?.takeIf { now - it.timeMs < 3_000 }
                 val gps = s.gps?.takeIf { now - it.timeMs < 3_000 }?.value
@@ -268,11 +274,26 @@ class ManeuverLogger(
         return drive
     }
 
+    private val driverEvents = java.util.concurrent.ConcurrentLinkedQueue<ManeuverEvent>()
+
+    /** A cabin camera event (any thread). */
+    fun reportDriver(e: ManeuverEvent) {
+        driverEvents.add(e)
+        AppLog.event("driver event: ${e.type.label}, ${e.driverLook}")
+    }
+
+    private fun showLive(e: ManeuverEvent) {
+        _live.value = e
+        liveJob?.cancel()
+        liveJob = scope.launch { kotlinx.coroutines.delay(CHIP_MS); if (_live.value === e) _live.value = null }
+    }
+
     /** Called for every detected event (the app saves a camera clip around it when enabled). */
     var onEvent: (ManeuverEvent) -> Unit = {}
 
     private fun write(d: Drive, ev: ManeuverEvent) {
-        val e = driverCam?.takeIf { it.running.value }?.let { c -> try { synchronized(c.monitor) { c.monitor.annotate(ev) } } catch (_: Exception) { ev } } ?: ev
+        val fromCabin = ev.type == com.dreyev.vlink.obd.ManeuverType.DISTRACTED || ev.type == com.dreyev.vlink.obd.ManeuverType.DROWSY
+        val e = if (fromCabin) ev else driverCam?.takeIf { it.running.value }?.let { c -> try { synchronized(c.monitor) { c.monitor.annotate(ev) } } catch (_: Exception) { ev } } ?: ev
         try { onEvent(e) } catch (x: Exception) { AppLog.error("maneuver: onEvent failed", x) }
         _lastEvent.value = e
         recordFix()

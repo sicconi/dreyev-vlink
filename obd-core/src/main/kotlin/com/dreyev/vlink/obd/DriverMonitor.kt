@@ -140,10 +140,24 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
     private var yawningNow = false
     private var closedLevel = CLOSED
     var state: DriverState? = null; private set
+    /** Distraction and drowsiness as events, shown like the driving ones (chip, review, map pin). */
+    var onDriverEvent: (ManeuverEvent) -> Unit = {}
+    private var glanceReported = false
+    private var lastDistractedT = 0L
+    private var lastDrowsyT = 0L
+    private var wasKssHigh = false
+
+    private fun driverEvent(type: ManeuverType, start: Long, end: Long, speed: Double, look: String, glanceS: Double? = null, closedS: Double? = null) {
+        onDriverEvent(
+            ManeuverEvent(type, 0, start, end, speed, 0.0, 0.0, 0.0, 0.0, 0.0, false, false,
+                driverLook = look, driverGlanceS = glanceS, driverEyesClosedS = closedS),
+        )
+    }
 
     fun reset() {
         history.clear(); dirs.clear(); blinks.clear(); sleeps.clear(); glances.clear(); longGlances.clear(); yawns.clear()
         yawnSince = -1; yawnCounted = false; lastMouthOpenT = -1; kssSmooth = null; lastKssT = 0
+        glanceReported = false; lastDistractedT = 0; lastDrowsyT = 0; wasKssHigh = false
         closedSince = -1; offSince = -1; lastFaceT = -1; off = false; road = null; state = null; lastDirT = 0
         scores.clear(); closedLevel = CLOSED
     }
@@ -196,14 +210,23 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         if (closed && closedSince < 0) closedSince = t
         if (!closed && closedSince >= 0) {
             val dur = t - closedSince
-            if (dur >= MICROSLEEP_MS) { sleeps.addLast(t to dur); onEvent("eyes closed %.1f s".format(dur / 1000.0)) }
+            if (dur >= MICROSLEEP_MS) {
+                sleeps.addLast(t to dur); onEvent("eyes closed %.1f s".format(dur / 1000.0))
+                if (t - lastDrowsyT >= DROWSY_QUIET_MS) { lastDrowsyT = t; driverEvent(ManeuverType.DROWSY, closedSince, t, s.speedKmh, "eyes closed %.1f s".format(dur / 1000.0), closedS = dur / 1000.0) }
+            }
             else if (dur >= MIN_BLINK_MS) blinks.addLast(t to dur)
             closedSince = -1
         }
         // Looks away.
         val isOff = s.face && off && road != null
         if (isOff && offSince < 0) offSince = t
+        // Report a look away as soon as it passes the limit (not when it ends), once per look.
+        if (isOff && offSince >= 0 && !glanceReported && t - offSince >= glanceLimitS(s.speedKmh) * 1000 && t - lastDistractedT >= DISTRACTED_QUIET_MS) {
+            glanceReported = true; lastDistractedT = t
+            driverEvent(ManeuverType.DISTRACTED, offSince, t, s.speedKmh, "looking away", glanceS = (t - offSince) / 1000.0)
+        }
         if (!isOff && offSince >= 0) {
+            glanceReported = false
             val dur = t - offSince
             glances.addLast(t to dur)
             if (dur >= glanceLimitS(s.speedKmh) * 1000) { longGlances.addLast(t); onEvent("looked away %.1f s".format(dur / 1000.0)) }
@@ -240,6 +263,12 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
             isOff -> Attention.GLANCING
             else -> Attention.ATTENTIVE
         }
+        // Sleepiness level crossing into red.
+        val kssHigh = (kss ?: 0.0) > KSS_DROWSY
+        if (kssHigh && !wasKssHigh && t - lastDrowsyT >= DROWSY_QUIET_MS) {
+            lastDrowsyT = t; driverEvent(ManeuverType.DROWSY, t - 1_000, t, s.speedKmh, "sleepiness %.1f (KSS)".format(kss))
+        }
+        wasKssHigh = kssHigh
         val reason = when {
             closedNowMs >= MICROSLEEP_MS -> "eyes closed %.1f s".format(closedNowMs / 1000.0)
             recentSleep && lastSleep != null -> "microsleep %.0f s ago".format((t - lastSleep) / 1000.0)
@@ -350,6 +379,8 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
          */
         const val BLIND_M = 55.0
         fun glanceLimitS(speedKmh: Double): Double = if (speedKmh < 5) 4.0 else (BLIND_M / (speedKmh / 3.6)).coerceIn(2.0, 4.0)
+        const val DISTRACTED_QUIET_MS = 10_000L
+        const val DROWSY_QUIET_MS = 30_000L
         const val YAWN_OPEN = 0.4
         const val YAWN_MS = 1_200L
         const val YAWN_GAP_MS = 400L

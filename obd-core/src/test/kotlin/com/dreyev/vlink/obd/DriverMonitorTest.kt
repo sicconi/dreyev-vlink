@@ -187,4 +187,19 @@ class DriverMonitorTest {
         assertTrue(k > 8.0, "sleepy KSS $k")
         assertEquals(Attention.DROWSY, sleepy.attention)
     }
+
+    @Test
+    fun distractionAndMicrosleepBecomeEvents() {
+        val events = mutableListOf<ManeuverEvent>()
+        val m = DriverMonitor().apply { onDriverEvent = { events += it } }
+        run(m, 0, 30_000, f = ::normal)
+        // 4 s look away at 80 km/h (limit ~2.5 s): one event, while still looking away.
+        run(m, 30_100, 34_100) { t -> FaceSample(t, true, roadYaw - 40, roadPitch, 0.0, 0.0, 0.05, 80.0) }
+        assertEquals(listOf(ManeuverType.DISTRACTED), events.map { it.type })
+        assertTrue((events[0].driverGlanceS ?: 0.0) in 2.3..2.8, "${events[0].driverGlanceS}")
+        run(m, 34_200, 40_000, f = ::normal)
+        run(m, 40_100, 41_000) { t -> road(t, 0.9) }
+        run(m, 41_100, 45_000, f = ::normal)
+        assertEquals(listOf(ManeuverType.DISTRACTED, ManeuverType.DROWSY), events.map { it.type })
+    }
 }

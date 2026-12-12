@@ -57,6 +57,7 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
 
     /** After false wakes: only very sure hits count for a while. */
     @Volatile private var strictUntil = 0L
+    private var lastQuietLog = 0L
     fun strictFor(ms: Long) { strictUntil = System.currentTimeMillis() + ms; AppLog.event("wake word: stricter for ${ms / 60_000} min after false wakes") }
 
     @Synchronized fun start() {
@@ -92,8 +93,10 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
             val clsOut = Array(1) { FloatArray(1) }
             val back = ArrayDeque<ShortArray>()   // the last BACK_MS of audio, for the recognizer
             var hits = 0
-            var quietUntil = 0L
+            // The model's buffers start empty: no decisions for the first 2 s after (re)starting.
+            var quietUntil = System.currentTimeMillis() + 2_000
             var wasChecking = false
+            val levels = ArrayDeque<Double>()
             while (running) {
                 val chunk = ShortArray(CHUNK)
                 var got = 0
@@ -104,6 +107,10 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
                 }
                 if (!running) break
                 back.addLast(chunk); if (back.size > BACK_MS / 80) back.removeFirst()
+                // Loudness of this 80 ms (RMS). Android hands a background recorder pure zeros
+                // while another app holds the mic, and the model can score silence highly.
+                var sq = 0.0; for (v in chunk) sq += v.toDouble() * v
+                levels.addLast(kotlin.math.sqrt(sq / CHUNK)); if (levels.size > LEVEL_CHUNKS) levels.removeFirst()
                 val f = feed
                 if (f != null) { f.offer(chunk); wasChecking = true; continue }   // a candidate is being checked: just pass audio on
                 if (wasChecking) {   // start fresh after a rejected candidate
@@ -125,7 +132,14 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
                 val verify = verifyOk
                 val strict = System.currentTimeMillis() < strictUntil
                 val need = if (verify) (if (strict) THRESHOLD else CANDIDATE) else (if (strict) STRICT else THRESHOLD)
-                hits = if (score >= need) hits + 1 else 0
+                // Someone must actually have spoken in the last ~1.5 s, loud enough to be a command.
+                val peak = levels.maxOrNull() ?: 0.0
+                val voiced = peak >= MIN_SPEECH_RMS
+                if (score >= need && !voiced && System.currentTimeMillis() - lastQuietLog > 30_000) {
+                    lastQuietLog = System.currentTimeMillis()
+                    AppLog.event("wake word: score %.2f ignored, no speech (peak level %.0f)".format(score, peak))
+                }
+                hits = if (score >= need && voiced) hits + 1 else 0
                 if (hits < PATIENCE || System.currentTimeMillis() < quietUntil) continue
                 hits = 0
                 if (verify) {
@@ -133,9 +147,10 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
                     back.forEach { q.offer(it) }
                     feed = q
                     quietUntil = System.currentTimeMillis() + 1_500
+                    AppLog.event("wake candidate %.2f (level %.0f): checking".format(score, peak))
                     main.post { check(q, score) }
                 } else {
-                    AppLog.event("wake word heard (score %.2f)".format(score))
+                    AppLog.event("wake word heard (score %.2f, level %.0f)".format(score, peak))
                     running = false
                     r.stop(); r.release(); rec = null
                     main.post { onWake("") }
@@ -269,6 +284,10 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
         var CANDIDATE = 0.5f
         /** Score that wakes on its own (no recognizer to confirm). */
         var THRESHOLD = 0.9f
+        /** 80 ms chunks looked back over for speech (~1.5 s). */
+        const val LEVEL_CHUNKS = 19
+        /** RMS (16-bit) a spoken "Hey Drive" exceeds at arm's length: about -45 dBFS. Room hiss is well below. */
+        var MIN_SPEECH_RMS = 180.0
         var PATIENCE = 2
         /** Model alone, after false wakes. */
         var STRICT = 0.97f

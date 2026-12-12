@@ -89,6 +89,7 @@ class VLinkApp : Application() {
         driverCam = com.dreyev.vlink.data.DriverCam(this, camera)
         driverCam.speedKmh = { motion.speedKmh() ?: 0.0 }
         maneuvers = com.dreyev.vlink.data.ManeuverLogger(this, store, motion, scope, vision, driverCam)
+        driverCam.monitor.onDriverEvent = { e -> maneuvers.reportDriver(e) }
         maneuvers.onEvent = { e -> clips.request(e.startMs, e.startMs, e.endMs, e.type.name.lowercase().replace('_', '-')) }
         efficiency = com.dreyev.vlink.data.EfficiencyMonitor(this, store, scope)
         finder = com.dreyev.vlink.diag.SignalFinder(this)

@@ -43,6 +43,9 @@ enum class ManeuverType(val label: String, val severity: Int) {
     EVASIVE_SWERVE("Swerve to avoid a vehicle ahead", 6),
     NEAR_MISS("Near miss: hard braking, short time to collision", 7),
     NEAR_MISS_SWERVE("Near miss: braked and swerved", 8),
+    // From the cabin camera ([DriverMonitor]).
+    DISTRACTED("Eyes off the road too long", 5),
+    DROWSY("Drowsy: eyes closing", 6),
 }
 
 /** A detected maneuver. Side: +1 = left, −1 = right. */
@@ -637,6 +640,8 @@ data class ManeuverTuning(
                     ManeuverType.UNSAFE_LANE_CHANGE -> 4.0
                     ManeuverType.CLOSE_CALL, ManeuverType.EVASIVE_SWERVE -> 5.0
                     ManeuverType.NEAR_MISS, ManeuverType.NEAR_MISS_SWERVE -> 6.0
+                    ManeuverType.DISTRACTED -> 3.0
+                    ManeuverType.DROWSY -> 4.0
                 }
             }
             return (100.0 * good / (good + bad)).toInt()

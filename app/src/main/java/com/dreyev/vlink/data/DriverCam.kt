@@ -48,6 +48,17 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
     private var lastT = 0L
     private var fps = 0f
     @Volatile var speedKmh: () -> Double = { 0.0 }
+    /** Recent eye aspect ratios per eye, for each eye's usual "open" shape. */
+    private val openL = ArrayDeque<Double>()
+    private val openR = ArrayDeque<Double>()
+
+    /** 0 = as open as usual, 1 = shut. The usual open shape = the 80th percentile of the last ~30 s. */
+    private fun closure(hist: ArrayDeque<Double>, ear: Double): Double {
+        hist.addLast(ear); while (hist.size > 300) hist.removeFirst()
+        if (hist.size < 20) return 0.0
+        val open = hist.sorted()[hist.size * 4 / 5].coerceAtLeast(1e-3)
+        return (1.0 - ear / open).coerceIn(0.0, 1.0)
+    }
 
     /** Attention, fed on the camera thread; read [state] anywhere. */
     val monitor = DriverMonitor { AppLog.event("driver: $it") }
@@ -95,7 +106,7 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
         analysis = null
         ia.clearAnalyzer()
         hub.detach(KEY)
-        exec.execute { landmarker?.close(); landmarker = null; synchronized(monitor) { monitor.reset() }; lastT = 0; fps = 0f }
+        exec.execute { landmarker?.close(); landmarker = null; synchronized(monitor) { monitor.reset() }; lastT = 0; fps = 0f; openL.clear(); openR.clear() }
         _state.value = null; _view.value = null; _last.value = null
         _running.value = false
         AppLog.event("driver cam: stopped")
@@ -151,9 +162,21 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
             // turned, the far eye is squashed and scores badly, so the one the camera sees better
             // (wider on the image) decides alone.
             val pts = faces[idx]
-            fun width(a: Int, c: Int) = pts.getOrNull(a)?.let { p -> pts.getOrNull(c)?.let { q -> kotlin.math.hypot((p.x() - q.x()).toDouble(), (p.y() - q.y()).toDouble()) } } ?: 0.0
+            // Distances in pixels (x and y are fractions of different sizes).
+            val fw = bmp.width.toDouble(); val fh = bmp.height.toDouble()
+            fun width(a: Int, c: Int) = pts.getOrNull(a)?.let { p -> pts.getOrNull(c)?.let { q -> kotlin.math.hypot((p.x() - q.x()) * fw, (p.y() - q.y()) * fh) } } ?: 0.0
             val wLeft = width(362, 263); val wRight = width(33, 133)
-            val l = b("eyeBlinkLeft"); val r = b("eyeBlinkRight")
+            // Eye closure from the eyelid points (eye aspect ratio), each eye against its own
+            // usual open shape: works one eye at a time, unlike the model's blink scores, which
+            // tend to move together (Dec 2026: a wink didn't register).
+            val earL = if (wLeft > 0) (width(385, 380) + width(387, 373)) / (2 * wLeft) else null
+            val earR = if (wRight > 0) (width(160, 144) + width(158, 153)) / (2 * wRight) else null
+            val l = earL?.let { closure(openL, it) } ?: b("eyeBlinkLeft")
+            val r = earR?.let { closure(openR, it) } ?: b("eyeBlinkRight")
+            // Mouth opening from the inner lips (height / width), with the model's jawOpen as a second opinion.
+            val mw = width(78, 308)
+            val mar = if (mw > 0) width(13, 14) / mw else 0.0
+            val mouth = maxOf(b("jawOpen"), ((mar - 0.1) / 0.6).coerceIn(0.0, 1.0))
             val eye = when {
                 wLeft < wRight * FAR_EYE_RATIO -> r
                 wRight < wLeft * FAR_EYE_RATIO -> l
@@ -161,7 +184,7 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
             }
             FaceSample(
                 now, true, yaw, pitch, GAZE_SIGN * gazeLeft * GAZE_YAW_DEG, gazeUp * GAZE_PITCH_DEG,
-                eye, speedKmh(), roll, b("jawOpen"), eyeClosedLeft = l, eyeClosedRight = r,
+                eye, speedKmh(), roll, mouth, eyeClosedLeft = l, eyeClosedRight = r,
             )
         }
         _last.value = sample

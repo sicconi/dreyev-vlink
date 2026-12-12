@@ -50,6 +50,8 @@ fun maneuverColor(t: ManeuverType): Color = when (t) {
     ManeuverType.STEERING_REVERSAL -> Color(0xFFFF8C42)
     ManeuverType.UNSAFE_LANE_CHANGE, ManeuverType.CLOSE_CALL, ManeuverType.EVASIVE_SWERVE -> C.red
     ManeuverType.NEAR_MISS, ManeuverType.NEAR_MISS_SWERVE -> Color(0xFFFF2D55)
+    ManeuverType.DISTRACTED -> C.red
+    ManeuverType.DROWSY -> Color(0xFFB04DFF)
 }
 
 fun maneuverShortName(t: ManeuverType): String = when (t) {
@@ -67,12 +69,15 @@ fun maneuverShortName(t: ManeuverType): String = when (t) {
     ManeuverType.EVASIVE_SWERVE -> "Evasive swerve"
     ManeuverType.NEAR_MISS -> "Near miss"
     ManeuverType.NEAR_MISS_SWERVE -> "Near miss + swerve"
+    ManeuverType.DISTRACTED -> "Eyes off road"
+    ManeuverType.DROWSY -> "Drowsy"
 }
 
 /** Braking, cornering, close calls and following distance: no lane-change shape. */
 private val ManeuverType.braking get() = this == ManeuverType.HARD_BRAKE || this == ManeuverType.CLOSE_CALL ||
     this == ManeuverType.NEAR_MISS || this == ManeuverType.NEAR_MISS_SWERVE || this == ManeuverType.EVASIVE_SWERVE ||
-    this == ManeuverType.HARSH_CORNERING || this == ManeuverType.STEERING_REVERSAL || this == ManeuverType.TAILGATING
+    this == ManeuverType.HARSH_CORNERING || this == ManeuverType.STEERING_REVERSAL || this == ManeuverType.TAILGATING ||
+    this == ManeuverType.DISTRACTED || this == ManeuverType.DROWSY
 
 /** Small pill shown for a few seconds after an event: arrow for the side, short name, color. */
 @Composable
