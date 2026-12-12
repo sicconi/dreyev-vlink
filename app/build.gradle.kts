@@ -28,8 +28,8 @@ android {
         // Google Play requires API 36 for new apps and updates since Aug 31, 2026.
         targetSdk = 36
         // Bump versionCode by 1 for every upload to Play; versionName is what users see.
-        versionCode = 68
-        versionName = "1.0.67"
+        versionCode = 69
+        versionName = "1.0.68"
         // Phones only: the detector library is ~20 MB per CPU type, so skip the emulator (x86) ones.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
 
@@ -110,6 +110,8 @@ dependencies {
     implementation("com.google.guava:guava:33.3.1-android")
     // WebSocket for the Gemini Live API (spoken answers).
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Play in-app updates (startup "Update now / Later").
+    implementation("com.google.android.play:app-update-ktx:2.1.0")
     // Live vehicle detection (on-phone, offline)
     implementation("com.google.mediapipe:tasks-vision:1.3.0")
     // Lane model (TwinLiteNet) runs on the plain LiteRT interpreter, on the GPU when available.

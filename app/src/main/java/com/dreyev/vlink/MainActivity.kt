@@ -81,6 +81,11 @@ class MainActivity : ComponentActivity() {
         app.autoConnect()
     }
 
+    private val updateResult = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        if (r.resultCode != RESULT_OK) com.dreyev.vlink.data.AppLog.event("update: not finished (result ${r.resultCode})")
+    }
+    private val updater by lazy { com.dreyev.vlink.data.AppUpdater(this, updateResult) }
+
     override fun onStart() {
         super.onStart()
         app.visible.value = true
@@ -96,6 +101,7 @@ class MainActivity : ComponentActivity() {
         app.cameraGranted.value = checkSelfPermission(Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
         // Opening the app at the start of a trip: don't wait for the retry timer.
         app.retryLink()
+        updater.resumeIfRunning()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,6 +115,7 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT <= 28) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
         permissions.launch(needed.toTypedArray())
+        if (savedInstanceState == null) updater.check()
 
         setContent {
             val settings by app.settings.collectAsState()
@@ -133,6 +140,16 @@ class MainActivity : ComponentActivity() {
                 // With the car off, stay on for 2 minutes after the last touch, then the phone's own timeout applies.
                 val recentTouch by androidx.compose.runtime.produceState(true) {
                     while (true) { value = System.currentTimeMillis() - lastTouchMs < IDLE_KEEP_ON_MS; kotlinx.coroutines.delay(2_000) }
+                }
+                val update by updater.offer.collectAsState()
+                update?.let {
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { updater.later() },
+                        title = { androidx.compose.material3.Text("Update available") },
+                        text = { androidx.compose.material3.Text("A newer version of dreyev VLink is on Google Play. Update now? The app restarts when it's done.") },
+                        confirmButton = { androidx.compose.material3.TextButton(onClick = { updater.start() }) { androidx.compose.material3.Text("Update now") } },
+                        dismissButton = { androidx.compose.material3.TextButton(onClick = { updater.later() }) { androidx.compose.material3.Text("Later") } },
+                    )
                 }
                 LaunchedEffect(settings.keepScreenOn, carOn, recentTouch) {
                     if (settings.keepScreenOn && (carOn || recentTouch)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
