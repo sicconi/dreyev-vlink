@@ -113,11 +113,13 @@ class Assistant(private val app: VLinkApp) {
         convo = true; heardInSession = false; wakeSession = true
         if (rest.length > 2) { warmUpTts(); ask(rest) }
         // Give the wake recognizer a moment to let go of the microphone.
-        // Quiet until speech starts: no beep and no panel, only the red mic. A false wake then
-        // passes unnoticed; real speech brings the panel up at once.
+        // A short soft tick of our own and the "Listening" panel at once (the recognizer's own
+        // beep stays muted): Dec 2026, with no sign at all it looked as if Hey Drive hadn't worked,
+        // and false wakes are now rare enough (louder speech needed) to show.
         else {
             windowUntil = System.currentTimeMillis() + WAKE_WINDOW_MS
-            _state.value = State.Listening(quiet = true); main.postDelayed({ if (_state.value is State.Listening) listen(quiet = true) }, 300)
+            wakeTick()
+            _state.value = State.Listening(); main.postDelayed({ if (_state.value is State.Listening) listen(quiet = true, panel = true) }, 300)
         }
     }
 
@@ -186,8 +188,9 @@ class Assistant(private val app: VLinkApp) {
         if (_state.value is State.Listening || _state.value is State.Thinking) _state.value = State.Idle
     }
 
-    private fun listen(followUp: Boolean = false, quiet: Boolean = false, restart: Boolean = false, retried: Boolean = false) {
-        var silent = quiet
+    /** [quiet]: recognizer beep muted and, unless [panel], no panel until speech starts. */
+    private fun listen(followUp: Boolean = false, quiet: Boolean = false, restart: Boolean = false, retried: Boolean = false, panel: Boolean = false) {
+        var silent = quiet && !panel
         if (!hasKey) { _state.value = State.Error("The assistant needs a Gemini API key in the build."); return }
         if (!SpeechRecognizer.isRecognitionAvailable(app)) { _state.value = State.Error("Speech recognition isn't available on this phone."); return }
         warmUpTts()
@@ -217,7 +220,7 @@ class Assistant(private val app: VLinkApp) {
                     AppLog.event("assistant: recognizer error $error, starting a fresh one" + if (retried) " (again: giving up)" else "")
                     try { recognizer?.destroy() } catch (_: Exception) {}
                     recognizer = null
-                    if (!retried) { main.postDelayed({ if (_state.value is State.Listening) listen(followUp, silent, restart = true, retried = true) }, 400); return }
+                    if (!retried) { main.postDelayed({ if (_state.value is State.Listening) listen(followUp, silent || panel, restart = true, retried = true, panel = panel) }, 400); return }
                 }
                 main.removeCallbacks(followTimeout)
                 // In a "Hey Drive" conversation, silence just closes it (no error card, back to quiet listening).
@@ -244,7 +247,7 @@ class Assistant(private val app: VLinkApp) {
         })
         _state.value = State.Listening(followUp = followUp, previous = if (followUp) lastAnswer else "", quiet = silent)
         AppLog.event("assistant: listening" + listOfNotNull("follow-up".takeIf { followUp }, "quiet".takeIf { quiet }, "restart".takeIf { restart }, "convo".takeIf { convo }).joinToString(", ", " (", ")").takeIf { followUp || quiet || restart || convo }.orEmpty())
-        if (quiet || restart) muteBeep()
+        if (quiet || restart || panel) muteBeep()
         if (followUp && !restart) {
             heardInSession = false; wakeSession = false; windowUntil = System.currentTimeMillis() + FOLLOW_MS
             main.removeCallbacks(followTimeout); main.postDelayed(followTimeout, FOLLOW_MS); muteBeep()
@@ -253,6 +256,15 @@ class Assistant(private val app: VLinkApp) {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1))
+    }
+
+    /** Soft "I'm listening" tick after Hey Drive (before the recognizer starts and the beep is muted). */
+    private fun wakeTick() {
+        try {
+            val tg = android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 45)
+            tg.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 120)
+            main.postDelayed({ try { tg.release() } catch (_: Exception) {} }, 400)
+        } catch (_: Exception) {}
     }
 
     /** The recognizer's start tone: silent for follow-ups and quiet restarts (the panel shows it is listening). */

@@ -45,7 +45,9 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
     private val cls by lazy { Interpreter(map("wakeword/hey_drive.tflite"), Interpreter.Options().setNumThreads(1)) }
 
     /** Candidate check through the recognizer (Android 13+ with on-device recognition). */
-    private var verifyOk = Build.VERSION.SDK_INT >= 33 && SpeechWake.available(context)
+    private val prefs = context.getSharedPreferences("wake", Context.MODE_PRIVATE)
+    /** Both recognizers refused our audio on this phone before (Samsung: error 5 at once): don't try again. */
+    private var verifyOk = Build.VERSION.SDK_INT >= 33 && SpeechWake.available(context) && !prefs.getBoolean(NO_CHECK_KEY, false)
     private var verifyFailures = 0
     /** Audio for the candidate being checked (null = none). Filled by the detector thread. */
     @Volatile private var feed: LinkedBlockingQueue<ShortArray>? = null
@@ -234,7 +236,7 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
                     giveUp("recognizer error $error"); return
                 }
                 AppLog.event("wake candidate %.2f: recognizer %d".format(score, error))
-                finish(null)
+                finish(null, rejected = false)
             }
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
@@ -248,16 +250,16 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
         BeepMute.mute(context, 1_500)
         try { sr.startListening(intent) } catch (e: Exception) { giveUp("start: ${e.message}"); return }
         pipe[0].close()   // the recognizer holds its own copy
-        main.postDelayed({ if (!checkDone) { AppLog.event("wake candidate: no answer"); finish(null) } }, CHECK_MS + 3_000)
+        main.postDelayed({ if (!checkDone) { AppLog.event("wake candidate: no answer"); finish(null, rejected = false) } }, CHECK_MS + 3_000)
     }
 
     /** Times of recent candidates the recognizer turned down. */
     private val rejects = ArrayDeque<Long>()
 
-    private fun finish(rest: String?) {
+    private fun finish(rest: String?, rejected: Boolean = true) {
         if (checkDone) return
         endCheck()
-        if (rest == null) {
+        if (rest == null && rejected) {
             // Several turned-down candidates in a row (noise, radio, talk): stop checking every few
             // seconds and only consider clear hits for a while.
             val now = System.currentTimeMillis()
@@ -283,8 +285,9 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
 
     /** The recognizer can't take our audio on this phone: the classifier decides alone from now on. */
     private fun giveUp(why: String) {
-        AppLog.event("wake check unavailable ($why): model alone, threshold $THRESHOLD")
+        AppLog.event("wake check unavailable ($why): model alone, threshold $THRESHOLD (remembered)")
         verifyOk = false
+        prefs.edit().putBoolean(NO_CHECK_KEY, true).apply()
         endCheck()
         checker?.destroy(); checker = null
     }
@@ -307,8 +310,10 @@ class WakeWord(private val context: Context, private val onWake: (rest: String) 
         var THRESHOLD = 0.9f
         /** 80 ms chunks looked back over for speech (~1.5 s). */
         const val LEVEL_CHUNKS = 19
-        /** RMS (16-bit) a spoken "Hey Drive" exceeds at arm's length: about -45 dBFS. Room hiss is well below. */
-        var MIN_SPEECH_RMS = 180.0
+        /** RMS (16-bit) a spoken "Hey Drive" exceeds at arm's length (Dec 2026 log: real ones 490-5700, false wakes ~185-210). */
+        var MIN_SPEECH_RMS = 350.0
+        /** Bump the suffix to try the recognizer check again after a change to it. */
+        private const val NO_CHECK_KEY = "no_check_v1"
         var PATIENCE = 2
         /** Model alone, after false wakes. */
         var STRICT = 0.97f

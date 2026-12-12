@@ -59,6 +59,15 @@ class GeminiLive(
         if (apiKey.isEmpty()) throw LiveException("no Gemini key")
         if (downUntil > clock()) throw LiveException(downWhy)
         if (open && clock() - lastUse > IDLE_MS) close()
+        // Anything still queued belongs to an earlier turn (an answer cut short, a reply after a
+        // tool call): drop it, or it would be taken as this question's answer (Dec 2026 log:
+        // answers ran one question behind after a tool call).
+        if (open) {
+            while (true) {
+                val old = events.tryReceive().getOrNull() ?: break
+                if (old is Event.Closed) { open = false; break }
+            }
+        }
         if (!open) start()
         lastUse = clock()
         val turn = JSONObject().put("clientContent", JSONObject()
@@ -71,9 +80,16 @@ class GeminiLive(
         var bytes = 0
         val tools = ArrayList<String>()
         var first = true
+        // After a tool call the model may end its turn before it has the tool's result, then
+        // speak again once it does: wait for that second part too (up to [AFTER_TOOL_MS]).
+        var awaitingAfterTool = false
+        var completedOnce = false
         while (true) {
-            val ev = withTimeoutOrNull(if (first) FIRST_MS else NEXT_MS) { events.receive() }
-                ?: run { close(); throw LiveException("no answer in time") }
+            val ev = withTimeoutOrNull(if (first) FIRST_MS else if (completedOnce) AFTER_TOOL_MS else NEXT_MS) { events.receive() }
+                ?: run {
+                    if (completedOnce) return Reply(words.toString().replace(Regex("\\s+"), " ").trim(), bytes, models[modelIdx], tools)
+                    close(); throw LiveException("no answer in time")
+                }
             first = false
             when (ev) {
                 is Event.Closed -> { open = false; throw LiveException("closed: ${ev.why}") }
@@ -91,8 +107,10 @@ class GeminiLive(
                             out.put(JSONObject().put("id", c.optString("id")).put("name", name).put("response", res))
                         }
                         socket?.send(JSONObject().put("toolResponse", JSONObject().put("functionResponses", out)).toString())
+                        awaitingAfterTool = true
                     }
                     val sc = m.optJSONObject("serverContent") ?: continue
+                    if (sc.has("modelTurn") || sc.has("outputTranscription")) awaitingAfterTool = false
                     sc.optJSONObject("outputTranscription")?.optString("text")?.let { words.append(it) }
                     sc.optJSONObject("modelTurn")?.optJSONArray("parts")?.let { parts ->
                         for (i in 0 until parts.length()) {
@@ -110,6 +128,8 @@ class GeminiLive(
                     }
                     if (sc.optBoolean("turnComplete")) {
                         lastUse = clock()
+                        // The turn ended with a tool call and nothing said since its result: more is coming.
+                        if (awaitingAfterTool && !completedOnce) { completedOnce = true; continue }
                         val text = words.toString().replace(Regex("\\s+"), " ").trim()
                         return Reply(text, bytes, models[modelIdx], tools)
                     }
@@ -178,6 +198,8 @@ class GeminiLive(
         /** First reply to a question; after that each message must follow within [NEXT_MS]. */
         const val FIRST_MS = 8_000L
         const val NEXT_MS = 10_000L
+        /** After a tool call's turn ended: how long to wait for the model to speak again. */
+        const val AFTER_TOOL_MS = 2_500L
         /** A session idle this long is closed and the next question opens a new one. */
         const val IDLE_MS = 120_000L
         const val BUSY_MS = 5 * 60_000L

@@ -77,6 +77,31 @@ class GeminiLiveSessionTest {
     }
 
     @Test
+    fun answerAfterToolTurnStaysWithItsQuestion() = runBlocking {
+        val fake = Fake { m, reply, _ ->
+            when {
+                m.has("setup") -> reply("""{"setupComplete":{}}""")
+                m.has("clientContent") && m.toString().contains("stop listening") -> {
+                    reply("""{"serverContent":{"outputTranscription":{"text":"I can turn it off."}}}""")
+                    reply("""{"toolCall":{"functionCalls":[{"id":"c1","name":"change_setting","args":{}}]}}""")
+                    reply("""{"serverContent":{"turnComplete":true}}""")
+                }
+                m.has("toolResponse") -> {
+                    reply("""{"serverContent":{"outputTranscription":{"text":" Done, it's off."}}}""")
+                    reply("""{"serverContent":{"turnComplete":true}}""")
+                }
+                m.has("clientContent") -> {
+                    reply("""{"serverContent":{"outputTranscription":{"text":"Sure."}}}""")
+                    reply("""{"serverContent":{"turnComplete":true}}""")
+                }
+            }
+        }
+        val live = GeminiLive("k", fake::connect, { _, _ -> JSONObject() })
+        assertEquals("I can turn it off. Done, it's off.", live.ask("stop listening", "") {}.text)
+        assertEquals("Sure.", live.ask("thanks", "") {}.text)
+    }
+
+    @Test
     fun nextModelWhenTheFirstRefuses() = runBlocking {
         val fake = Fake { m, reply, close ->
             when {
