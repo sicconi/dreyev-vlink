@@ -11,6 +11,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -174,7 +176,13 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
             onGpu = { v -> if (v) app.vision.retryGpu(); scope.launch { app.settingsRepo.setVisionGpu(v) } }) { v ->
             scope.launch { app.settingsRepo.setVisionAccurate(v) }
         }
-            if (settings.cabinCamera) DriverPanel(app.driverCam, Modifier.align(Alignment.BottomEnd).padding(8.dp))
+            // Portrait: a low strip along the bottom (the hood/dashboard part of the picture), so the
+            // road ahead stays clear (Roberto, Dec 2026). Landscape keeps the tall panel at the side.
+            if (settings.cabinCamera) {
+                if (orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT)
+                    DriverPanel(app.driverCam, Modifier.align(Alignment.BottomCenter).padding(8.dp), wide = true)
+                else DriverPanel(app.driverCam, Modifier.align(Alignment.BottomEnd).padding(8.dp))
+            }
         }
     } else {
         Column(modifier.fillMaxSize().background(C.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -374,12 +382,12 @@ private fun <T> Segmented(options: List<Pair<T, String>>, current: T, onPick: (T
 
 /** Cabin camera: a small mirrored view of the driver with the eye points, and the attention readout. */
 @Composable
-fun DriverPanel(cam: com.dreyev.vlink.data.DriverCam, modifier: Modifier = Modifier) {
+fun DriverPanel(cam: com.dreyev.vlink.data.DriverCam, modifier: Modifier = Modifier, wide: Boolean = false) {
     val st by cam.state.collectAsState()
     val v by cam.view.collectAsState()
     val note by cam.note.collectAsState()
     val err by cam.error.collectAsState()
-    DriverPanelContent(st, v, note ?: err, modifier)
+    DriverPanelContent(st, v, note ?: err, modifier, wide)
 }
 
 fun attentionColor(a: com.dreyev.vlink.obd.Attention?): Color = when (a) {
@@ -390,17 +398,17 @@ fun attentionColor(a: com.dreyev.vlink.obd.Attention?): Color = when (a) {
 }
 
 @Composable
-fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlink.data.DriverCam.View?, note: String?, modifier: Modifier = Modifier) {
+fun DriverPanelContent(
+    st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlink.data.DriverCam.View?, note: String?,
+    modifier: Modifier = Modifier,
+    /** Portrait Camera page: one low strip across the bottom (over the hood), so the road stays clear. */
+    wide: Boolean = false,
+) {
     // Fixed size throughout: every row has a reserved slot, so nothing jumps when a line comes or goes.
     val small = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 11.sp, lineHeight = 13.sp)
     @Composable fun line(t: String, color: Color = Color.White, lines: Int = 1, style: androidx.compose.ui.text.TextStyle = small) =
         Text(t, style = style.copy(color = color), minLines = lines, maxLines = lines, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-    Column(
-        modifier.width(160.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xB3000000)).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text("Driver", color = Color(0xFFB0B0B0), fontSize = 11.sp)
-        Box(Modifier.fillMaxWidth().height(110.dp), contentAlignment = Alignment.Center) {
+    @Composable fun face(m: Modifier) = Box(m, contentAlignment = Alignment.Center) {
             if (v != null) {
                 val bmp = v.bitmap
                 Box(
@@ -449,46 +457,76 @@ fun DriverPanelContent(st: com.dreyev.vlink.obd.DriverState?, v: com.dreyev.vlin
                     }
                 }
             }
+    }
+    val title: String; val titleColor: Color
+    when {
+        note != null -> { title = "Cabin camera"; titleColor = TtcAmber }
+        st == null -> { title = "Starting…"; titleColor = Color.White }
+        else -> { title = st.attention.label; titleColor = attentionColor(st.attention) }
+    }
+    val reason = st?.reason?.takeIf { st.attention == com.dreyev.vlink.obd.Attention.DROWSY || st.attention == com.dreyev.vlink.obd.Attention.TIRED }
+    val rows = MutableList(SLOT_ROWS) { "" }
+    if (st != null) {
+        // Fixed order: each fact always sits on the same row.
+        if (st.yawOffDeg != null && st.pitchOffDeg != null) rows[0] =
+            "Look: %.0f° %s, %.0f° %s".format(kotlin.math.abs(st.yawOffDeg!!), if (st.yawOffDeg!! >= 0) "left" else "right",
+                kotlin.math.abs(st.pitchOffDeg!!), if (st.pitchOffDeg!! >= 0) "up" else "down")
+        if (st.eyeLeft != null && st.eyeRight != null) rows[1] = "Eyes L %.0f/%.0f R %.0f/%.0f%%".format(st.eyeLeft!! * 100, st.closedLevelLeft * 100, st.eyeRight!! * 100, st.closedLevelRight * 100)
+        else st.eyeScore?.let { rows[1] = (if (st.eyesClosed) "Eyes closed" else "Eyes open") + " %.0f%% (≥ %.0f%%)".format(it * 100, st.closedLevel * 100) }
+        rows[2] = if (st.glanceS >= 0.3) "Looking away %.1f / %.1f s".format(st.glanceS, st.glanceLimitS) else ""
+        st.perclos?.let { rows[3] = "Closed %.0f%% of last min".format(it * 100) }
+        st.blinksPerMin?.let { b -> rows[4] = "%.0f blinks/min".format(b) + (st.meanBlinkMs?.let { " · %.0f ms".format(it) } ?: "") }
+        rows[5] = if (st.longestGlance30S >= 1.0) "Longest away %.1f s".format(st.longestGlance30S) else ""
+        st.mouthOpen?.let { rows[7] = (if (st.yawning) "Yawning" else "Mouth") + " %.0f%%".format(it * 100) }
+        rows[6] = listOfNotNull(
+            st.microsleeps5Min.takeIf { it > 0 }?.let { "$it microsleep" + if (it > 1) "s" else "" },
+            st.yawns15Min.takeIf { it > 0 }?.let { "$it yawn" + if (it > 1) "s" else "" },
+        ).joinToString(" · ")
+    }
+    val footer = v?.let { "face %d ms · %.0f/s".format(it.ms, it.fps) } ?: ""
+    val titleStyle = small.copy(fontSize = 14.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
+    if (wide) {
+        Row(
+            modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xB3000000)).padding(6.dp).height(WIDE_H),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            face(Modifier.width(72.dp).fillMaxHeight())
+            Box(Modifier.size(54.dp), contentAlignment = Alignment.Center) { if (st != null) LookDial(st, Modifier.size(54.dp)) }
+            Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                line(title, titleColor, 2, titleStyle.copy(fontSize = 13.sp, lineHeight = 15.sp))
+                KssBar(st?.kss, short = true)
+                line(reason ?: "", st?.let { attentionColor(it.attention) } ?: Color.White, 1)
+                line(footer, Color(0xFF8A8A8A), style = small.copy(fontSize = 10.sp))
+            }
+            Column(Modifier.weight(1.15f).fillMaxHeight()) {
+                if (note != null) Text(note, style = small.copy(color = TtcAmber), maxLines = SLOT_ROWS, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                else rows.forEach { line(it) }
+            }
         }
+        return
+    }
+    Column(
+        modifier.width(160.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xB3000000)).padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Driver", color = Color(0xFFB0B0B0), fontSize = 11.sp)
+        face(Modifier.fillMaxWidth().height(110.dp))
         Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
             if (st != null) LookDial(st, Modifier.size(64.dp))
         }
-        val title: String; val titleColor: Color
-        when {
-            note != null -> { title = "Cabin camera"; titleColor = TtcAmber }
-            st == null -> { title = "Starting…"; titleColor = Color.White }
-            else -> { title = st.attention.label; titleColor = attentionColor(st.attention) }
-        }
-        line(title, titleColor, 2, small.copy(fontSize = 14.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold))
+        line(title, titleColor, 2, titleStyle)
         KssBar(st?.kss)
-        val rows = MutableList(SLOT_ROWS) { "" }
         if (note != null) {
             Text(note, style = small.copy(color = TtcAmber), minLines = SLOT_ROWS + 1, maxLines = SLOT_ROWS + 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         } else {
-            val reason = st?.reason?.takeIf { st.attention == com.dreyev.vlink.obd.Attention.DROWSY || st.attention == com.dreyev.vlink.obd.Attention.TIRED }
             line(reason ?: "", st?.let { attentionColor(it.attention) } ?: Color.White)
-            if (st != null) {
-                // Fixed order: each fact always sits on the same row.
-                if (st.yawOffDeg != null && st.pitchOffDeg != null) rows[0] =
-                    "Look: %.0f° %s, %.0f° %s".format(kotlin.math.abs(st.yawOffDeg!!), if (st.yawOffDeg!! >= 0) "left" else "right",
-                        kotlin.math.abs(st.pitchOffDeg!!), if (st.pitchOffDeg!! >= 0) "up" else "down")
-                if (st.eyeLeft != null && st.eyeRight != null) rows[1] = "Eyes L %.0f/%.0f R %.0f/%.0f%%".format(st.eyeLeft!! * 100, st.closedLevelLeft * 100, st.eyeRight!! * 100, st.closedLevelRight * 100)
-                else st.eyeScore?.let { rows[1] = (if (st.eyesClosed) "Eyes closed" else "Eyes open") + " %.0f%% (≥ %.0f%%)".format(it * 100, st.closedLevel * 100) }
-                rows[2] = if (st.glanceS >= 0.3) "Looking away %.1f / %.1f s".format(st.glanceS, st.glanceLimitS) else ""
-                st.perclos?.let { rows[3] = "Closed %.0f%% of last min".format(it * 100) }
-                st.blinksPerMin?.let { b -> rows[4] = "%.0f blinks/min".format(b) + (st.meanBlinkMs?.let { " · %.0f ms".format(it) } ?: "") }
-                rows[5] = if (st.longestGlance30S >= 1.0) "Longest away %.1f s".format(st.longestGlance30S) else ""
-                st.mouthOpen?.let { rows[7] = (if (st.yawning) "Yawning" else "Mouth") + " %.0f%%".format(it * 100) }
-                rows[6] = listOfNotNull(
-                    st.microsleeps5Min.takeIf { it > 0 }?.let { "$it microsleep" + if (it > 1) "s" else "" },
-                    st.yawns15Min.takeIf { it > 0 }?.let { "$it yawn" + if (it > 1) "s" else "" },
-                ).joinToString(" · ")
-            }
             rows.forEach { line(it) }
         }
-        line(v?.let { "face %d ms · %.0f/s".format(it.ms, it.fps) } ?: "", Color(0xFF8A8A8A), style = small.copy(fontSize = 10.sp))
+        line(footer, Color(0xFF8A8A8A), style = small.copy(fontSize = 10.sp))
     }
 }
+
+private val WIDE_H = 108.dp
 
 private const val SLOT_ROWS = 8
 
@@ -525,10 +563,11 @@ fun kssColor(k: Double): Color = when {
 
 /** Sleepiness on the Karolinska scale, 0-10: green, orange past 6, red past 8. */
 @Composable
-fun KssBar(kss: Double?, modifier: Modifier = Modifier) {
+fun KssBar(kss: Double?, modifier: Modifier = Modifier, short: Boolean = false) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val name = if (short) "Sleepiness" else "Sleepiness (KSS)"
         Text(
-            if (kss == null) "Sleepiness (KSS): –" else "Sleepiness (KSS): %.1f".format(kss),
+            if (kss == null) "$name: –" else "$name: %.1f".format(kss),
             color = kss?.let { kssColor(it) } ?: Color(0xFFB0B0B0), fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1,
         )
         androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(8.dp)) {
