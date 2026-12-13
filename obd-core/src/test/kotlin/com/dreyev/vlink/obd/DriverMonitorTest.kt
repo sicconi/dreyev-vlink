@@ -94,6 +94,20 @@ class DriverMonitorTest {
     }
 
     @Test
+    fun repeatedMicrosleepsRaiseSleepinessAtOnce() {
+        val m = DriverMonitor()
+        var st = run(m, 0, 60_000, f = ::normal)
+        assertTrue((st.kss ?: 0.0) < 4.0)
+        for (k in 0 until 2) {
+            val from = 60_000L + k * 20_000
+            run(m, from + 100, from + 2_500) { t -> road(t, 0.9) }   // 2.4 s
+            st = run(m, from + 2_600, from + 20_000, f = ::normal)
+        }
+        assertTrue((st.kss ?: 0.0) > 8.0, "kss ${st.kss}")
+        assertEquals(Attention.DROWSY, st.attention)
+    }
+
+    @Test
     fun microsleepLengthIsASetting() {
         val m = DriverMonitor().apply { microsleepMs = 3_000 }
         run(m, 0, 30_000, f = ::normal)
@@ -191,7 +205,8 @@ class DriverMonitorTest {
         assertEquals(Attention.DROWSY, soon.attention)
         assertTrue(soon.reason!!.startsWith("microsleep"), soon.reason)
         val later = run(m, 45_100, 63_000, f = ::normal)
-        assertEquals(Attention.ATTENTIVE, later.attention)
+        // No longer Drowsy, but one microsleep keeps the sleepiness level up: Tired.
+        assertEquals(Attention.TIRED, later.attention)
         assertEquals(1, later.microsleeps5Min)
     }
 

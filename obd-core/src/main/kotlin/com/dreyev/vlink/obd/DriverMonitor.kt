@@ -376,6 +376,20 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
      * minute: 3 -> 8 in >=11 min of strong signs, -> 10 in >=15) and recovers over ~5 min. Single microsleeps are reported
      * as Drowsy events on their own, without waiting for the level.
      */
+    /** Lowest KSS the microsleeps of the last 5 minutes allow: 1 -> 7, 2 -> 8.3, 3 -> 8.8, 4+ or one of 4 s+ -> 9.3. */
+    private fun microsleepFloor(t: Long): Double {
+        val recent = sleeps.filter { t - it.first <= 300_000 }
+        val n = recent.size + if (closedSince >= 0 && reopenedT < 0 && t - closedSince >= microsleepMs) 1 else 0
+        val long = recent.any { it.second >= 4_000 } || (closedSince >= 0 && reopenedT < 0 && t - closedSince >= 4_000)
+        return when {
+            long || n >= 4 -> 9.3
+            n == 3 -> 8.8
+            n == 2 -> 8.3
+            n == 1 -> 7.0
+            else -> 0.0
+        }
+    }
+
     private fun estimateKss(t: Long, perclos: Double?, meanBlinkMs: Double?): Double? {
         if (perclos == null) return null
         var target = KSS_ALERT
@@ -392,6 +406,10 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         var next = prev + (target - prev) * (dt / (tau + dt))
         // Never faster than ~0.45 points a minute: 3 -> 10 takes at least ~15 min.
         next = next.coerceAtMost(prev + KSS_MAX_RISE_PER_S * dt)
+        // Microsleeps are the sure sign: they set a floor at once, whatever the slow build-up
+        // says (Roberto, Dec 2026: repeated 2-3 s closures only moved it 3.9 -> 4.3). The level
+        // then comes down slowly from there.
+        next = maxOf(next, microsleepFloor(t))
         kssSmooth = next
         return next
     }
