@@ -80,6 +80,20 @@ class DriverMonitorTest {
     }
 
     @Test
+    fun everyMicrosleepIsReportedAndLongOnesKeepAlarming() {
+        val events = mutableListOf<ManeuverEvent>()
+        val still = mutableListOf<Double>()
+        val m = DriverMonitor().apply { onDriverEvent = { events += it }; onStillClosed = { still += it } }
+        run(m, 0, 30_000, f = ::normal)
+        run(m, 30_100, 32_000) { t -> road(t, 0.9) }      // 2 s
+        run(m, 32_100, 35_000, f = ::normal)
+        run(m, 35_100, 47_000) { t -> road(t, 0.9) }      // 12 s, 3 s after the first
+        run(m, 47_100, 48_000, f = ::normal)
+        assertEquals(2, events.count { it.type == ManeuverType.DROWSY })
+        assertTrue(still.size >= 3, "still-closed alarms ${still}")
+    }
+
+    @Test
     fun microsleepLengthIsASetting() {
         val m = DriverMonitor().apply { microsleepMs = 3_000 }
         run(m, 0, 30_000, f = ::normal)

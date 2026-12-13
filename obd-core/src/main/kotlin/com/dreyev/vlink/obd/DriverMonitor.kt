@@ -156,6 +156,9 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
     var state: DriverState? = null; private set
     /** Distraction and drowsiness as events, shown like the driving ones (chip, review, map pin). */
     var onDriverEvent: (ManeuverEvent) -> Unit = {}
+    /** Eyes still shut after a microsleep was reported: called every [STILL_CLOSED_MS] (seconds shut so far). */
+    var onStillClosed: (Double) -> Unit = {}
+    private var lastStillT = 0L
     private var glanceReported = false
     private var lastDistractedT = 0L
     private var lastDrowsyT = 0L
@@ -234,10 +237,17 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         wasClosed = closed
         if (closed) { if (closedSince < 0) closedSince = t; lastClosedT = t; reopenedT = -1 }
         else if (closedSince >= 0 && reopenedT < 0) reopenedT = t
-        // Report a microsleep as soon as it passes the limit, while the eyes are still shut.
-        if (closedSince >= 0 && reopenedT < 0 && !sleepReported && t - closedSince >= microsleepMs && t - lastDrowsyT >= DROWSY_QUIET_MS) {
-            sleepReported = true; lastDrowsyT = t
-            driverEvent(ManeuverType.DROWSY, closedSince, t, s.speedKmh, "eyes closed %.1f s".format((t - closedSince) / 1000.0), closedS = (t - closedSince) / 1000.0)
+        // Every closure past the limit is reported at once (Dec 2026 log: a 30 s pause after each
+        // warning let a 12 s closure go unannounced), and the alarm repeats while the eyes stay shut.
+        if (closedSince >= 0 && reopenedT < 0) {
+            val shutMs = t - closedSince
+            if (!sleepReported && shutMs >= microsleepMs) {
+                sleepReported = true; lastDrowsyT = t; lastStillT = t
+                driverEvent(ManeuverType.DROWSY, closedSince, t, s.speedKmh, "eyes closed %.1f s".format(shutMs / 1000.0), closedS = shutMs / 1000.0)
+            } else if (sleepReported && t - lastStillT >= STILL_CLOSED_MS) {
+                lastStillT = t
+                onStillClosed(shutMs / 1000.0)
+            }
         }
         // A closure ends once the eyes have been open for [CLOSED_GAP_MS]: a frame or two of
         // "open" in the middle of a long closure doesn't split it.
@@ -424,6 +434,7 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         /** How far the score may fall below the closed level before shut eyes count as open again. */
         const val CLOSED_HYST = 0.15
         const val CLOSED_GAP_MS = 250L
+        const val STILL_CLOSED_MS = 2_500L
         /**
          * Look-away limit: the time to drive ~[BLIND_M] m without seeing the road, between 2 s
          * (NHTSA, highway speeds) and 4 s (Roberto, Dec 2026: ~4 s in town). 50 km/h -> 4 s,

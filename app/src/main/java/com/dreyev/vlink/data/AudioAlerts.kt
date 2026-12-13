@@ -56,6 +56,9 @@ class AudioAlerts(private val app: VLinkApp) {
         }
     }
 
+    /** Eyes still shut after a microsleep warning: the alarm again (sound only). */
+    fun stillClosed() { if (app.settings.value.alertDrowsy) play(Kind.MICROSLEEP) }
+
     /** Average speed check; false = sound switched off. */
     fun speed(kind: Kind): Boolean {
         if (!app.settings.value.alertSpeed) return false
