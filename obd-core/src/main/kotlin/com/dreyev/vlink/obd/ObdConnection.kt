@@ -60,7 +60,9 @@ class ObdConnection(
                 // Retry quickly: at the start of a trip the adapter powers up with the car, and a
                 // long back-off left the app "disconnected" for a minute after it was ready.
                 // Bluetooth coming on or the adapter connecting cuts the wait short ([retryNow]).
-                val wait = if (attempt <= FAST_TRIES) RETRY_MS else SLOW_RETRY_MS
+                // After ~25 min of failures the car is surely parked: try once a minute so the phone isn't kept
+                // busy all night (Dec 2026 log: 1,245 tries overnight, then Android ended the app).
+                val wait = when { attempt <= FAST_TRIES -> RETRY_MS; attempt <= IDLE_AFTER_TRIES -> SLOW_RETRY_MS; else -> IDLE_RETRY_MS }
                 kotlinx.coroutines.withTimeoutOrNull(wait) { kick.receive() }
             }
         }
@@ -103,5 +105,8 @@ class ObdConnection(
         var SLOW_RETRY_MS = 10_000L
         /** About 3 minutes of quick retries (each try also waits for Bluetooth to give up). */
         var FAST_TRIES = 20
+        /** Then 10 s waits up to this many tries (~25 min in all), then [IDLE_RETRY_MS]. */
+        var IDLE_AFTER_TRIES = 80
+        var IDLE_RETRY_MS = 60_000L
     }
 }

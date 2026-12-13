@@ -487,6 +487,8 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
     }
 
     private val decels = ArrayDeque<Pair<Long, Double>>()
+    /** Phone forward reading when the car isn't speeding up or slowing (g); see [decelG]. */
+    private var phoneBias: Double? = null
 
     /** Braking averaged over the last [DECEL_AVG_MS]: one noisy sample can't make a hard brake. */
     private fun smoothDecel(t: Long, d: Double?): Double? {
@@ -506,7 +508,15 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
     private fun decelG(s: NearMissSample): Double? {
         val pts = hist.filter { s.timeMs - it.timeMs <= SPEED_SLOPE_MS && it.speedKmh != null }.map { it.timeMs to it.speedKmh!! / 3.6 }
         val sd = if (pts.size >= 8 && pts.last().first - pts.first().first >= SPEED_SLOPE_MS * 2 / 3) -slope(pts) / G else null
-        val pd = if (s.phoneMoving) null else s.longG?.let { -it }
+        val raw = if (s.phoneMoving) null else s.longG
+        // The phone's forward reading carries an offset (mount tilt, road slope): Dec 13 log showed
+        // -0.15 g at a steady 39 km/h, so a ~0.34 g stop read 0.49 g. Learn the offset only while
+        // the speed holds steady over the whole window (cruising or stopped), and take it off.
+        val steady = sd != null && pts.maxOf { it.second } - pts.minOf { it.second } <= STEADY_MPS
+        if (raw != null && steady && abs(raw) < BIAS_MAX_G) {
+            phoneBias = phoneBias?.let { it + (raw - it) * BIAS_RATE } ?: raw
+        }
+        val pd = raw?.let { -(it - (phoneBias ?: 0.0)) }
         return when {
             sd != null && pd != null -> if (abs(sd - pd) < 0.15) (sd + pd) / 2 else pd
             sd != null -> sd
@@ -566,6 +576,12 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
         // Braking (g), averaged over [DECEL_AVG_MS]. Everyday stops are ~0.1–0.25 g; Roberto (Dec 2026):
         // hard brake 0.35 g, extreme 0.5 g.
         const val DECEL_AVG_MS = 500L
+        /** Learn the phone's offset only while speed stays within this (m/s, ~1 km/h) for the whole
+         *  speed window, and only from readings under [BIAS_MAX_G]... */
+        const val STEADY_MPS = 1.0 / 3.6
+        const val BIAS_MAX_G = 0.25
+        /** ...at this share per sample (20 Hz: about 2.5 s to follow a new slope). */
+        const val BIAS_RATE = 0.02
         const val SPEED_SLOPE_MS = 1_500L
         const val START_G = 0.25
         const val END_G = 0.12

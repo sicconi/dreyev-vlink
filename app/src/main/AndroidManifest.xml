@@ -85,6 +85,14 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".service.CarLinkReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Maps key comes from local.properties (MAPS_API_KEY), never from the repo. -->
         <meta-data
             android:name="com.google.android.geo.API_KEY"

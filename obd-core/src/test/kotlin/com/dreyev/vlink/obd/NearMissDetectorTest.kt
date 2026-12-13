@@ -254,4 +254,22 @@ class NearMissDetectorTest {
         d.finish()
         assertTrue(out.none { it.type == ManeuverType.HARD_BRAKE }, "$out")
     }
+
+    @Test
+    fun phoneOffsetIsTakenOffBraking() {
+        // Dec 13 log: the phone read -0.15 g while cruising at a steady 39 km/h, so a 0.3 g stop
+        // read 0.45 g and became a hard brake. With the offset learned, it's an ordinary stop.
+        val out = ArrayList<ManeuverEvent>()
+        val d = NearMissDetector { out += it }
+        var v = 39 / 3.6
+        var t = 0L
+        while (t < 20_000) {
+            val braking = t in 8_000..14_000 && v > 0
+            if (braking) v = max(0.0, v - 0.3 * 9.81 * 0.05)
+            d.add(NearMissSample(t, kotlin.math.floor(v * 3.6), -0.15 + if (braking) -0.3 else 0.0, 0.0, false, false, road = null))
+            t += 50
+        }
+        d.finish()
+        assertTrue(out.none { it.type == ManeuverType.HARD_BRAKE }, "$out")
+    }
 }

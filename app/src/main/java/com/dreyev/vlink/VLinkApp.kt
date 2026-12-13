@@ -104,8 +104,9 @@ class VLinkApp : Application() {
         // The adapter powers up with the car: when Bluetooth comes on or a device connects at the
         // radio level, try the saved adapter right away instead of waiting out the retry timer.
         // Also when the phone is unlocked or its screen comes on (often the moment a trip starts).
+        // ACL_CONNECTED (the phone joining the car's Bluetooth) comes through CarLinkReceiver in the
+        // manifest instead, so it also starts the app when Android has ended it.
         val btFilter = android.content.IntentFilter().apply {
-            addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
@@ -114,19 +115,11 @@ class VLinkApp : Application() {
             override fun onReceive(c: android.content.Context, i: Intent) {
                 if (i.action == android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED &&
                     i.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, 0) != android.bluetooth.BluetoothAdapter.STATE_ON) return
-                if (store.state.value.link.state == com.dreyev.vlink.obd.LinkState.CONNECTED || simulated || userDisconnected) return
-                val why = when (i.action) {
-                    android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED -> "Bluetooth device connected" + try {
-                        @Suppress("DEPRECATION") val d = i.getParcelableExtra<android.bluetooth.BluetoothDevice>(android.bluetooth.BluetoothDevice.EXTRA_DEVICE)
-                        d?.name?.let { " ($it)" } ?: ""
-                    } catch (_: SecurityException) { "" }
+                linkTrigger(when (i.action) {
                     Intent.ACTION_SCREEN_ON -> "screen on"
                     Intent.ACTION_USER_PRESENT -> "phone unlocked"
                     else -> "Bluetooth on"
-                }
-                com.dreyev.vlink.data.AppLog.event("obd: $why, trying the adapter now")
-                stayAwakeForLink()
-                retryLink()
+                })
             }
         }, btFilter, ContextCompat.RECEIVER_EXPORTED)
         // Driving (GPS) but no adapter yet: the adapter is surely awake by now, so don't let a
@@ -253,6 +246,14 @@ class VLinkApp : Application() {
      */
     fun stayAwakeForLink() {
         try { linkWake.acquire(LINK_WAKE_MS) } catch (_: Exception) {}
+    }
+
+    /** Something suggests the car may be on ([why] goes to the app log): try the adapter now. */
+    fun linkTrigger(why: String) {
+        if (store.state.value.link.state == com.dreyev.vlink.obd.LinkState.CONNECTED || simulated || userDisconnected) return
+        com.dreyev.vlink.data.AppLog.event("obd: $why, trying the adapter now")
+        stayAwakeForLink()
+        retryLink()
     }
 
     fun retryLink() {
