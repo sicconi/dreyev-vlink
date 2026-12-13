@@ -130,7 +130,10 @@ class VLinkApp : Application() {
             }
         }
         scope.launch {
-            settings.collect { motion.calibration = MountCalibration.decode(it.mountCalibration) }
+            settings.collect {
+                motion.calibration = MountCalibration.decode(it.mountCalibration)
+                driverCam.monitor.microsleepMs = (it.microsleepS * 1000).toLong()
+            }
         }
         // Detector settings apply wherever the camera runs (Camera page or a trip in the background).
         scope.launch(Dispatchers.Main) {

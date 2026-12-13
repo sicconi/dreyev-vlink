@@ -103,6 +103,12 @@ data class ManeuverEvent(
     val driverGlanceS: Double? = null,
     /** Seconds with eyes closed in those 3 s. */
     val driverEyesClosedS: Double? = null,
+    /**
+     * What the driver's state added to a risky event (from the cabin camera, the few seconds
+     * before it): "drowsy" or "distracted", else null. A near miss with one of these is a
+     * compound event: driver state + the traffic situation.
+     */
+    val driverFactor: String? = null,
 ) {
     val durationS get() = (endMs - startMs) / 1000.0
     val needsReview get() = type != ManeuverType.LANE_CHANGE_SMOOTH

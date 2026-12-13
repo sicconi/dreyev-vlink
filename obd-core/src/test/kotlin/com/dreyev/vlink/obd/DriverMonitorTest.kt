@@ -72,11 +72,34 @@ class DriverMonitorTest {
         val events = mutableListOf<String>()
         val m = DriverMonitor { events += it }
         run(m, 0, 30_000, f = ::normal)
-        run(m, 30_100, 31_000) { t -> road(t, 0.9) }
-        val s = run(m, 31_100, 32_000, f = ::normal)
+        run(m, 30_100, 31_600) { t -> road(t, 0.9) }
+        val s = run(m, 31_700, 32_600, f = ::normal)
         assertEquals(Attention.DROWSY, s.attention)
         assertEquals(1, s.microsleeps5Min)
         assertTrue(events.any { it.startsWith("eyes closed") })
+    }
+
+    @Test
+    fun microsleepLengthIsASetting() {
+        val m = DriverMonitor().apply { microsleepMs = 3_000 }
+        run(m, 0, 30_000, f = ::normal)
+        run(m, 30_100, 32_100) { t -> road(t, 0.9) }   // 2 s: not a microsleep at a 3 s setting
+        assertEquals(0, run(m, 32_200, 33_000, f = ::normal).microsleeps5Min)
+        run(m, 33_100, 36_600) { t -> road(t, 0.9) }   // 3.5 s
+        assertEquals(1, run(m, 36_700, 37_500, f = ::normal).microsleeps5Min)
+    }
+
+    @Test
+    fun riskyEventGetsTheDriverFactor() {
+        val m = DriverMonitor()
+        run(m, 0, 30_000, f = ::normal)
+        // Looking at the phone for 2 s, then a hard brake.
+        run(m, 30_100, 32_000) { t -> FaceSample(t, true, roadYaw - 40, roadPitch, 0.0, 0.0, 0.05, 80.0) }
+        run(m, 32_100, 32_500, f = ::normal)
+        val brake = ManeuverEvent(ManeuverType.NEAR_MISS, 0, 32_300, 33_000, 80.0, 0.0, 0.0, 0.0, 0.0, 0.0, false, false)
+        assertEquals("distracted", m.annotate(brake).driverFactor)
+        // The driver events themselves get no factor.
+        assertNull(m.annotate(brake.copy(type = ManeuverType.DISTRACTED)).driverFactor)
     }
 
     @Test
@@ -149,11 +172,11 @@ class DriverMonitorTest {
     fun drowsyAfterMicrosleepClearsAfterThirtySeconds() {
         val m = DriverMonitor()
         run(m, 0, 30_000, f = ::normal)
-        run(m, 30_100, 31_000) { t -> road(t, 0.9) }
-        val soon = run(m, 31_100, 45_000, f = ::normal)
+        run(m, 30_100, 31_600) { t -> road(t, 0.9) }
+        val soon = run(m, 31_700, 45_000, f = ::normal)
         assertEquals(Attention.DROWSY, soon.attention)
         assertTrue(soon.reason!!.startsWith("microsleep"), soon.reason)
-        val later = run(m, 45_100, 62_000, f = ::normal)
+        val later = run(m, 45_100, 63_000, f = ::normal)
         assertEquals(Attention.ATTENTIVE, later.attention)
         assertEquals(1, later.microsleeps5Min)
     }
@@ -225,8 +248,8 @@ class DriverMonitorTest {
         assertEquals(listOf(ManeuverType.DISTRACTED), events.map { it.type })
         assertTrue((events[0].driverGlanceS ?: 0.0) in 2.3..2.8, "${events[0].driverGlanceS}")
         run(m, 34_200, 40_000, f = ::normal)
-        run(m, 40_100, 41_000) { t -> road(t, 0.9) }
-        run(m, 41_100, 45_000, f = ::normal)
+        run(m, 40_100, 41_600) { t -> road(t, 0.9) }
+        run(m, 41_700, 45_000, f = ::normal)
         assertEquals(listOf(ManeuverType.DISTRACTED, ManeuverType.DROWSY), events.map { it.type })
     }
 }

@@ -73,6 +73,12 @@ fun maneuverShortName(t: ManeuverType): String = when (t) {
     ManeuverType.DROWSY -> "Drowsy"
 }
 
+/**
+ * The event's name with the driver's part in it, when the cabin camera saw one in the seconds
+ * before: "Near miss · drowsy", "Hard braking · distracted".
+ */
+fun maneuverTitle(e: ManeuverEvent): String = maneuverShortName(e.type) + (e.driverFactor?.let { " · $it" } ?: "")
+
 /** Braking, cornering, close calls and following distance: no lane-change shape. */
 private val ManeuverType.braking get() = this == ManeuverType.HARD_BRAKE || this == ManeuverType.CLOSE_CALL ||
     this == ManeuverType.NEAR_MISS || this == ManeuverType.NEAR_MISS_SWERVE || this == ManeuverType.EVASIVE_SWERVE ||
@@ -98,7 +104,7 @@ fun ManeuverChip(e: ManeuverEvent, modifier: Modifier = Modifier, onReject: (() 
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(arrow, color = color, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-        Text(maneuverShortName(e.type), color = color, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(maneuverTitle(e), color = color, fontSize = 26.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         if (onReject != null) ThumbDownButton(onClick = onReject)
     }
 }
@@ -146,7 +152,7 @@ fun ManeuverReviewDialog(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Column(Modifier.weight(1f).clickable { detail = r.id }) {
                                 Text(
-                                    maneuverShortName(e.type) + " · " + e.sideName,
+                                    maneuverTitle(e) + " · " + e.sideName,
                                     color = if (r.objected) C.textFaint else maneuverColor(e.type), fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
@@ -187,7 +193,7 @@ fun maneuverPins(items: List<com.dreyev.vlink.data.ManeuverLogger.Reviewed>, u: 
     return items.filter { (withRejected || !it.objected) && it.lat != null && it.lon != null }.map { r ->
         val e = r.event
         MapPin(
-            r.id, r.lat!!, r.lon!!, maneuverColor(e.type), maneuverShortName(e.type) + " · " + e.sideName,
+            r.id, r.lat!!, r.lon!!, maneuverColor(e.type), maneuverTitle(e) + " · " + e.sideName,
             fmt.format(Date(e.startMs)) + " · " + UnitPrefs.fmt(u.speed(e.speedKmh), 0) + " " + u.speedUnit,
             faded = r.objected,
         )
@@ -292,7 +298,7 @@ fun ManeuverDetailsCard(
     }
     @Composable
     fun Title() = Column {
-        Text(maneuverShortName(e.type) + " · " + e.sideName, color = if (r.objected) C.textFaint else color, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(maneuverTitle(e) + " · " + e.sideName, color = if (r.objected) C.textFaint else color, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         if (r.objected) Text("You marked this not right", color = C.redSoft, fontSize = 14.sp)
     }
     @Composable

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -276,6 +277,21 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                             else scope.launch { app.settingsRepo.setCabinCamera(v) }
                         }, colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
                     }
+                    // Microsleep length: 1-4 s in half seconds.
+                    var sleepS by androidx.compose.runtime.remember(settings.microsleepS) { androidx.compose.runtime.mutableFloatStateOf(settings.microsleepS.toFloat()) }
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(10.dp))
+                    Text(
+                        "Microsleep: eyes closed for %.1f s or more".format(java.util.Locale.US, sleepS),
+                        color = C.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    )
+                    androidx.compose.material3.Slider(
+                        value = sleepS,
+                        onValueChange = { sleepS = (Math.round(it * 2) / 2f).coerceIn(1f, 4f) },
+                        onValueChangeFinished = { scope.launch { app.settingsRepo.setMicrosleepS(sleepS.toDouble()) } },
+                        valueRange = 1f..4f, steps = 5,
+                        colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = C.obd, activeTrackColor = C.obd),
+                    )
+                    Text("Shorter catches more, but long blinks may count too. 0.5 s is the textbook value.", color = C.textFaint, fontSize = 11.sp)
                 }
             }
             // ---- Event clips (rear camera) ----
