@@ -29,7 +29,9 @@ class ObdService : LifecycleService() {
         val types = if (Build.VERSION.SDK_INT >= 29)
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         try {
-            ServiceCompat.startForeground(this, 1, notification("Connecting to adapter…"), types)
+            // A repeat start (reconnect after sleep) must keep the camera type it got on screen.
+            val cam = if (cameraType && Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA else 0
+            ServiceCompat.startForeground(this, 1, notification("Connecting to adapter…"), types or cam)
             baseTypes = types
         } catch (e: Exception) {
             // Location permission missing → run as connected-device only. If Android refuses
@@ -80,13 +82,17 @@ class ObdService : LifecycleService() {
                     }
                     // The ring buffer fills all trip long (READY or moving), not only once the drive log starts.
                     val rot = if (visible) displayRotation() else app.motion.mountRotation() ?: displayRotation()
-                    if (clipsOn && granted && (trip || logging) && cameraType) app.clips.start(rot)
+                    // With the app in the background (phone locked) only a trip running now counts: the drive
+                    // log stays open up to 10 min after the car stops, and the camera kept running with it
+                    // (Roberto, Dec 2026). On screen, the open drive log keeps it on too, for testing.
+                    val run = trip || (visible && logging)
+                    if (clipsOn && granted && run && cameraType) app.clips.start(rot)
                     else app.clips.stop()
-                    if (roadOn && granted && (trip || logging) && cameraType) {
+                    if (roadOn && granted && run && cameraType) {
                         app.vision.start(com.dreyev.vlink.data.LiveDetector.USER_TRIP, rot)
                     } else app.vision.stop(com.dreyev.vlink.data.LiveDetector.USER_TRIP)
                     // Cabin camera (driver attention): same rules, alongside the road camera.
-                    if (cabinOn && granted && (trip || logging) && cameraType) app.driverCam.start(com.dreyev.vlink.data.DriverCam.USER_TRIP, rot)
+                    if (cabinOn && granted && run && cameraType) app.driverCam.start(com.dreyev.vlink.data.DriverCam.USER_TRIP, rot)
                     else app.driverCam.stop(com.dreyev.vlink.data.DriverCam.USER_TRIP)
                 }
         }

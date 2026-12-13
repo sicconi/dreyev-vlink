@@ -286,7 +286,9 @@ class VLinkApp : Application() {
         location.stop()
         motion.stop()
         try { if (linkWake.isHeld) linkWake.release() } catch (_: Exception) {}
-        stopService(Intent(this, ObdService::class.java))
+        // The service stays (idle, no camera: no trip): Android lets it use the camera in the
+        // background only if it was started while the app was on screen, so keeping it means the
+        // next trip, detected with the phone locked, gets its camera back.
     }
 
     /** Leave [asleep]. [short]: a hint only (unlock, screen on), so sleep again after [WAKE_TRY_MS]. */
