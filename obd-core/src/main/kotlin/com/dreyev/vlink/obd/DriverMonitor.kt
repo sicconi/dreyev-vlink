@@ -373,21 +373,29 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
      * length, yawns, microsleeps), approached slowly. Sleepiness builds over many minutes:
      * Roberto (Dec 2026): reaching 10 takes at least ~15 min even for a driver who starts very
      * tired, so the level moves toward the target with a ~4 min time constant (capped at 0.45 points a
-     * minute: 3 -> 8 in >=11 min of strong signs, -> 10 in >=15) and recovers over ~5 min. Single microsleeps are reported
+     * minute: 3 -> 8 in >=11 min of strong signs, -> 10 in >=15) and recovers with a ~2 min time constant. Single microsleeps are reported
      * as Drowsy events on their own, without waiting for the level.
      */
-    /** Lowest KSS the microsleeps of the last 5 minutes allow: 1 -> 7, 2 -> 8.3, 3 -> 8.8, 4+ or one of 4 s+ -> 9.3. */
+    /**
+     * Lowest KSS the microsleeps of the last 5 minutes allow: 1 -> 7, 2 -> 8.3, 3 -> 8.8,
+     * 4+ or one of 4 s+ -> 9.3. It holds for a minute after the latest one, then eases off to
+     * nothing over the next two (Roberto, Dec 2026: it must come down once the signs stop).
+     */
     private fun microsleepFloor(t: Long): Double {
         val recent = sleeps.filter { t - it.first <= 300_000 }
-        val n = recent.size + if (closedSince >= 0 && reopenedT < 0 && t - closedSince >= microsleepMs) 1 else 0
+        val shutNow = closedSince >= 0 && reopenedT < 0 && t - closedSince >= microsleepMs
+        val n = recent.size + if (shutNow) 1 else 0
+        if (n == 0) return 0.0
         val long = recent.any { it.second >= 4_000 } || (closedSince >= 0 && reopenedT < 0 && t - closedSince >= 4_000)
-        return when {
+        val peak = when {
             long || n >= 4 -> 9.3
             n == 3 -> 8.8
             n == 2 -> 8.3
-            n == 1 -> 7.0
-            else -> 0.0
+            else -> 7.0
         }
+        val age = if (shutNow) 0L else t - recent.maxOf { it.first }
+        val fade = ((age - FLOOR_HOLD_MS).toDouble() / FLOOR_FADE_MS).coerceIn(0.0, 1.0)
+        return KSS_ALERT + (peak - KSS_ALERT) * (1 - fade)
     }
 
     private fun estimateKss(t: Long, perclos: Double?, meanBlinkMs: Double?): Double? {
@@ -477,7 +485,9 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         const val HISTORY_MS = 180_000L
         const val KSS_WINDOW_MS = 180_000L
         const val KSS_RISE_S = 240.0
-        const val KSS_FALL_S = 300.0
+        const val KSS_FALL_S = 120.0
+        const val FLOOR_HOLD_MS = 60_000L
+        const val FLOOR_FADE_MS = 120_000L
         const val KSS_MAX_RISE_PER_S = 0.45 / 60
         /** Lowest per-eye "closed" level (display only): the far eye's lids move less on camera. */
         const val EYE_CLOSED_MIN = 0.40

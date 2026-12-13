@@ -105,6 +105,9 @@ class DriverMonitorTest {
         }
         assertTrue((st.kss ?: 0.0) > 8.0, "kss ${st.kss}")
         assertEquals(Attention.DROWSY, st.attention)
+        // Alert again: back under Tired within about 4 minutes.
+        val later = run(m, 100_100, 340_000, f = ::normal)
+        assertTrue((later.kss ?: 10.0) < 6.0, "kss after 4 min ${later.kss}")
     }
 
     @Test
