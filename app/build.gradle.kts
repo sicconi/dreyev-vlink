@@ -28,8 +28,8 @@ android {
         // Google Play requires API 36 for new apps and updates since Aug 31, 2026.
         targetSdk = 36
         // Bump versionCode by 1 for every upload to Play; versionName is what users see.
-        versionCode = 82
-        versionName = "1.0.81"
+        versionCode = 83
+        versionName = "1.0.82"
         // Phones only: the detector library is ~20 MB per CPU type, so skip the emulator (x86) ones.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
 
@@ -121,6 +121,8 @@ dependencies {
     "sideloadImplementation"("androidx.car.app:app:1.7.0")
     // Google Maps (phone map tab, GPS card and Android Auto map page)
     implementation("com.google.android.gms:play-services-maps:19.2.0")
+    // Activity Recognition (driving detected -> wake the app and try the adapter).
+    implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("com.google.maps.android:maps-compose:6.4.1")
 
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
