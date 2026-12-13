@@ -42,4 +42,11 @@ class LocalCommandsTest {
                 "how many lane changes this drive", "tell me about the map", "what can you do"))
             assertNull(tool(s), s)
     }
+
+    @Test
+    fun averageSpeedCheck() {
+        assertEquals("start", LocalCommands.parse("start average speed")?.args?.get("action"))
+        assertEquals("stop", LocalCommands.parse("Stop the average speed check.")?.args?.get("action"))
+        assertEquals("average_speed", LocalCommands.parse("end average")?.tool)
+    }
 }

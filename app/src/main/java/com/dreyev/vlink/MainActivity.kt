@@ -283,7 +283,16 @@ private fun Dashboard(app: VLinkApp) {
             else FitToHeight(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
                     when (tab) {
-                        Tab.DRIVE -> DriveScreen(s, u, now, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
+                        Tab.DRIVE -> DriveScreen(s, u, now, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }) {
+                            val avg by app.averageSpeed.status.collectAsState()
+                            val scope = androidx.compose.runtime.rememberCoroutineScope()
+                            com.dreyev.vlink.ui.AverageSpeedCard(
+                                avg, u, settings.avgLimitKmh, settings.avgMarginKmh,
+                                onStart = { app.averageSpeed.start() }, onStop = { app.averageSpeed.stop() }, onClear = { app.averageSpeed.clear() },
+                                onLimit = { v -> scope.launch { app.settingsRepo.setAvgLimitKmh(v) } },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                            )
+                        }
                         Tab.DYNAMICS -> {
                             val logging by app.maneuvers.active.collectAsState()
                             val marks by app.maneuvers.marks.collectAsState()

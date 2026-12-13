@@ -48,6 +48,8 @@ class VLinkApp : Application() {
     lateinit var motion: PhoneMotion; private set
     lateinit var trips: com.dreyev.vlink.data.TripRecorder; private set
     lateinit var maneuvers: com.dreyev.vlink.data.ManeuverLogger; private set
+    /** Section (average speed camera) check: Start / Stop by the driver. */
+    lateinit var averageSpeed: com.dreyev.vlink.data.AverageSpeedMonitor; private set
     lateinit var clips: com.dreyev.vlink.data.ClipRecorder; private set
     lateinit var camera: com.dreyev.vlink.data.CameraHub; private set
     lateinit var vision: com.dreyev.vlink.data.LiveDetector; private set
@@ -89,6 +91,7 @@ class VLinkApp : Application() {
         driverCam = com.dreyev.vlink.data.DriverCam(this, camera)
         driverCam.speedKmh = { motion.speedKmh() ?: 0.0 }
         maneuvers = com.dreyev.vlink.data.ManeuverLogger(this, store, motion, scope, vision, driverCam)
+        averageSpeed = com.dreyev.vlink.data.AverageSpeedMonitor(this, scope)
         driverCam.monitor.onDriverEvent = { e -> maneuvers.reportDriver(e) }
         maneuvers.onEvent = { e -> clips.request(e.startMs, e.startMs, e.endMs, e.type.name.lowercase().replace('_', '-')) }
         efficiency = com.dreyev.vlink.data.EfficiencyMonitor(this, store, scope)

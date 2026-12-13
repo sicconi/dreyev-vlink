@@ -187,6 +187,8 @@ class GeminiAssistant(
                     .put("required", JSONArray().put("setting").put("value"))))
             .put(JSONObject().put("name", "mark_moment").put("description", "Mark this moment in the maneuver log (the passenger noticed something the app should look at).")
                 .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject())))
+            .put(JSONObject().put("name", "average_speed").put("description", "Average speed check for section speed cameras: start it at the highway entrance, stop it at the exit, or just read the status (the 'Average speed check' line).")
+                .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject().put("action", str("start, stop or status", listOf("start", "stop", "status")))).put("required", JSONArray().put("action"))))
             .put(JSONObject().put("name", "trip_recording").put("description", "Start or stop recording the trip log (CSV of all signals).")
                 .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject().put("action", str("start or stop", listOf("start", "stop")))).put("required", JSONArray().put("action"))))
 

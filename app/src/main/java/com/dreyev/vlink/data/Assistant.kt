@@ -353,11 +353,12 @@ class Assistant(private val app: VLinkApp) {
         if (c.tool == "mark_moment") app.maneuvers.mark()   // first, before anything else
         job = app.scope.launch(Dispatchers.Main.immediate) {
             try {
-                if (c.tool != "mark_moment") runTool(c.tool, JSONObject(c.args as Map<*, *>))
+                val res = if (c.tool != "mark_moment") runTool(c.tool, JSONObject(c.args as Map<*, *>)) else null
+                val reply = res?.optString("final")?.takeIf { it.isNotEmpty() } ?: c.reply
                 val ms = System.currentTimeMillis() - t0
                 AppLog.event("assistant (on phone, $ms ms): \"$question\" -> ${c.tool} ${c.args}")
-                _state.value = State.Answer(question, c.reply, "On phone · ${"%.1f".format(Locale.US, ms / 1000.0)} s", local = true)
-                speak(c.reply)
+                _state.value = State.Answer(question, reply, "On phone · ${"%.1f".format(Locale.US, ms / 1000.0)} s", local = true)
+                speak(reply)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -371,6 +372,7 @@ class Assistant(private val app: VLinkApp) {
         val extra = ArrayList<String>()
         extra += "App page on screen: ${page.title}"
         extra += "Trip log recording: ${if (app.trips.recordingFile.value != null) "on" else "off"}"
+        app.averageSpeed.describe(app.settings.value.units)?.let { extra += it }
         val review = app.maneuvers.review.value
         if (review.isNotEmpty()) {
             val fmt = SimpleDateFormat("HH:mm", Locale.US)
@@ -462,6 +464,14 @@ class Assistant(private val app: VLinkApp) {
                 return ok.put("setting", setting).put("value", value)
             }
             "mark_moment" -> { app.maneuvers.mark(); return ok }
+            "average_speed" -> {
+                when (args.optString("action")) {
+                    "start" -> app.averageSpeed.start()
+                    "stop" -> app.averageSpeed.stop(speak = false)?.let { return ok.put("final", it) }
+                    else -> {}
+                }
+                return ok.put("status", app.averageSpeed.describe(app.settings.value.units) ?: "not running")
+            }
             "trip_recording" -> {
                 val start = args.optString("action") == "start"
                 val running = app.trips.recordingFile.value != null
@@ -512,6 +522,14 @@ class Assistant(private val app: VLinkApp) {
             })
             pendingSpeech?.let { pendingSpeech = null; speak(it) }
         }
+    }
+
+    /** Say something on the app's own initiative (e.g. the average speed warning). Main thread. */
+    fun announce(text: String) {
+        // Don't talk over the driver or an answer.
+        if (_state.value is State.Listening || _state.value is State.Thinking || _speaking.value) return
+        warmUpTts()
+        speak(text)
     }
 
     private fun speak(text: String) {

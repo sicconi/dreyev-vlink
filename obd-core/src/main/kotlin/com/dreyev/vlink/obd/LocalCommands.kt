@@ -56,6 +56,12 @@ object LocalCommands {
             return Command("trip_recording", mapOf("action" to if (start) "start" else "stop"), if (start) "Trip log started." else "Trip log stopped.")
         }
 
+        // Average speed check (section cameras): "start average speed", "stop the average".
+        Regex("""^(start|begin|stop|end|finish)(?: the)? (?:average speed|average|speed average|section)(?: check| camera| timer)?$""").matchEntire(t)?.let { m ->
+            val start = m.groupValues[1] == "start" || m.groupValues[1] == "begin"
+            return Command("average_speed", mapOf("action" to if (start) "start" else "stop"), if (start) "Average speed check started." else "Average speed check stopped.")
+        }
+
         val verb = """(?:(?:switch|change|set|go|use|make it|put it)(?: to| it to| the units to| units to)?\s+)?"""
         Regex("""^$verb(metric|imperial|us|kilometers|kilometres|miles)(?: units| system)?$""").matchEntire(t)?.let { m ->
             val metric = m.groupValues[1] in setOf("metric", "kilometers", "kilometres")

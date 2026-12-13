@@ -75,7 +75,7 @@ fun LoadOrSocGauge(s: VehicleState, size: androidx.compose.ui.unit.Dp) {
 }
 
 @Composable
-fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long, onResetTrip: (() -> Unit)? = null, onResetLongTerm: (() -> Unit)? = null) {
+fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long, onResetTrip: (() -> Unit)? = null, onResetLongTerm: (() -> Unit)? = null, extra: @Composable () -> Unit = {}) {
     Column(Modifier.fillMaxWidth()) {
         if (s.isEv) {
             // EV: signals and belts in a slim row, then speed and power side by side.
@@ -117,6 +117,7 @@ fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long, onResetTrip: (() -> Un
             }
         }
         EfficiencyStrip(s, u, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), onResetTrip, onResetLongTerm)
+        extra()
     }
 }
 

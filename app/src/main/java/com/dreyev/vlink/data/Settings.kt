@@ -41,6 +41,9 @@ data class AppSettings(
     val cabinCamera: Boolean = false,
     /** Shortest eye closure counted as a microsleep, seconds (1-4, steps of 0.5). */
     val microsleepS: Double = 1.5,
+    /** Average speed check: posted limit and how far over it the driver lets the average go (km/h). */
+    val avgLimitKmh: Double = 65 * 1.609344,
+    val avgMarginKmh: Double = 5 * 1.609344,
     /** Questions answered by Gemini Live in its own voice (falls back to the phone's voice). On by default. */
     val liveVoice: Boolean = true,
     /** Camera page: the larger, slower detector (EfficientDet-Lite2) instead of Lite0. */
@@ -85,6 +88,8 @@ class SettingsRepository(private val context: Context) {
         val roadCamera = booleanPreferencesKey("road_camera")
         val cabinCamera = booleanPreferencesKey("cabin_camera")
         val microsleepS = androidx.datastore.preferences.core.doublePreferencesKey("microsleep_s")
+        val avgLimitKmh = androidx.datastore.preferences.core.doublePreferencesKey("avg_limit_kmh")
+        val avgMarginKmh = androidx.datastore.preferences.core.doublePreferencesKey("avg_margin_kmh")
         val liveVoice = booleanPreferencesKey("live_voice")
         val visionAccurate = booleanPreferencesKey("vision_accurate")
         val visionGpu = booleanPreferencesKey("vision_gpu")
@@ -116,6 +121,8 @@ class SettingsRepository(private val context: Context) {
             roadCamera = this[K.roadCamera] ?: true,
             cabinCamera = this[K.cabinCamera] ?: false,
             microsleepS = (this[K.microsleepS] ?: 1.5).coerceIn(1.0, 4.0),
+            avgLimitKmh = this[K.avgLimitKmh] ?: (65 * 1.609344),
+            avgMarginKmh = this[K.avgMarginKmh] ?: (5 * 1.609344),
             liveVoice = this[K.liveVoice] ?: true,
             visionAccurate = this[K.visionAccurate] ?: false,
             visionGpu = this[K.visionGpu] ?: false,
@@ -146,6 +153,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setEventClips(v: Boolean) = context.dataStore.edit { it[K.clips] = v }
     suspend fun setRoadCamera(v: Boolean) = context.dataStore.edit { it[K.roadCamera] = v }
     suspend fun setCabinCamera(v: Boolean) = context.dataStore.edit { it[K.cabinCamera] = v }
+    suspend fun setAvgLimitKmh(v: Double) = context.dataStore.edit { it[K.avgLimitKmh] = v.coerceIn(20.0, 200.0) }
+    suspend fun setAvgMarginKmh(v: Double) = context.dataStore.edit { it[K.avgMarginKmh] = v.coerceIn(0.0, 40.0) }
     suspend fun setMicrosleepS(v: Double) = context.dataStore.edit { it[K.microsleepS] = v.coerceIn(1.0, 4.0) }
     suspend fun setLiveVoice(v: Boolean) = context.dataStore.edit { it[K.liveVoice] = v }
     suspend fun setVisionAccurate(v: Boolean) = context.dataStore.edit { it[K.visionAccurate] = v }

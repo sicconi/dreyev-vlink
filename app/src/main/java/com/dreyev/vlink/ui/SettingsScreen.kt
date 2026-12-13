@@ -294,6 +294,30 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                     Text("Shorter catches more, but long blinks may count too. 0.5 s is the textbook value.", color = C.textFaint, fontSize = 11.sp)
                 }
             }
+            // ---- Average speed check margin ----
+            run {
+                val u = settings.units
+                val toUnit = { kmh: Double -> if (u.imperial) kmh / 1.609344 else kmh }
+                val toKmh = { v: Double -> if (u.imperial) v * 1.609344 else v }
+                var margin by androidx.compose.runtime.remember(settings.avgMarginKmh, u.imperial) { androidx.compose.runtime.mutableFloatStateOf(Math.round(toUnit(settings.avgMarginKmh)).toFloat()) }
+                val max = if (u.imperial) 20f else 30f
+                DashCard(Modifier.fillMaxWidth()) {
+                    Text("Average speed check: warn above the limit + %.0f %s".format(java.util.Locale.US, margin, u.speedUnit), color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    androidx.compose.material3.Slider(
+                        value = margin,
+                        onValueChange = { margin = Math.round(it).toFloat().coerceIn(0f, max) },
+                        onValueChangeFinished = { scope.launch { app.settingsRepo.setAvgMarginKmh(toKmh(margin.toDouble())) } },
+                        valueRange = 0f..max, steps = max.toInt() - 1,
+                        colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = C.obd, activeTrackColor = C.obd),
+                    )
+                    Text(
+                        "For section speed cameras, which time the car between two points. Start the check on the Drive page at the entrance " +
+                            "(or say \"Hey Drive, start average speed\") and stop it at the exit. The app warns out loud when the average goes over " +
+                            "the posted limit plus this margin, and says how slow to go to get back under. Distance comes from GPS speed.",
+                        color = C.textFaint, fontSize = 11.sp,
+                    )
+                }
+            }
             // ---- Event clips (rear camera) ----
             run {
                 val ctx = androidx.compose.ui.platform.LocalContext.current
