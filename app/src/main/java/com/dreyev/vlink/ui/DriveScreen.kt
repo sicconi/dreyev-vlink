@@ -106,7 +106,10 @@ fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long, onResetTrip: (() -> Un
             Box(Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 34.dp)) { BeltStatus(s.beltPassenger?.value, true, s.beltPassenger) }
         }
 
-        // Battery (or engine) group: SOC/load gauge with big tiles, then efficiency right under it.
+        // Speed things together (Roberto, Dec 2026): average speed check, then efficiency, then the battery group.
+        LocalDriveExtra.current?.let { Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) { it() } }
+        EfficiencyStrip(s, u, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), onResetTrip, onResetLongTerm)
+        // Battery (or engine) group: SOC/load gauge with big tiles.
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             LoadOrSocGauge(s, 140.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -116,8 +119,6 @@ fun DriveScreen(s: VehicleState, u: UnitPrefs, now: Long, onResetTrip: (() -> Un
                 MiniTile("Outside", u.fmtTemp(s.ambientC?.value), s.ambientC, Source.OBD, Modifier.fillMaxWidth(), fallbackTag = "46")
             }
         }
-        EfficiencyStrip(s, u, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), onResetTrip, onResetLongTerm)
-        LocalDriveExtra.current?.let { Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) { it() } }
     }
 }
 

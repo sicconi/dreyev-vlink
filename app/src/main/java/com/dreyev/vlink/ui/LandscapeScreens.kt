@@ -44,15 +44,21 @@ fun DriveLandscape(s: VehicleState, u: UnitPrefs, onResetTrip: (() -> Unit)? = n
     // tiles, efficiency underneath) taking the rest of the width.
     // G-force, steering and brakes have their own Dynamics page; tires and odometer theirs.
     Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.height(230.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            PedalBar("GAS", s.pedalPct?.value?.div(100), s.pedalPct?.value?.let { "${it.toInt()}%" }, C.obd, s.pedalPct, Source.OBD)
-            val b = brakePct(s, u)
-            PedalBar("BRAKE", b?.div(u.brakePressureMax), b?.let { "${it.toInt()} ${u.brakePressureUnit}" }, C.red, s.brakePressureBar, Source.MFR)
+        // Pedals and gauges, with the average speed check right under them (speed things together).
+        Column(Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.height(230.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PedalBar("GAS", s.pedalPct?.value?.div(100), s.pedalPct?.value?.let { "${it.toInt()}%" }, C.obd, s.pedalPct, Source.OBD)
+                    val b = brakePct(s, u)
+                    PedalBar("BRAKE", b?.div(u.brakePressureMax), b?.let { "${it.toInt()} ${u.brakePressureUnit}" }, C.red, s.brakePressureBar, Source.MFR)
+                }
+                if (s.isEv) {
+                    EvSpeedGauge(s, u, 214.dp)
+                    PowerGauge(s, 214.dp)
+                } else HeroGauge(s, u, 260.dp)
+            }
+            LocalDriveExtra.current?.invoke()
         }
-        if (s.isEv) {
-            EvSpeedGauge(s, u, 214.dp)
-            PowerGauge(s, 214.dp)
-        } else HeroGauge(s, u, 260.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 LoadOrSocGauge(s, 96.dp)
@@ -63,7 +69,6 @@ fun DriveLandscape(s: VehicleState, u: UnitPrefs, onResetTrip: (() -> Unit)? = n
                 }
             }
             EfficiencyStrip(s, u, Modifier.fillMaxWidth(), onResetTrip, onResetLongTerm)
-            LocalDriveExtra.current?.invoke()
         }
     }
 }
