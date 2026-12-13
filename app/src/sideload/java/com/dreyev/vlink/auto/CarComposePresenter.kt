@@ -154,6 +154,17 @@ class CarComposePresenter(private val context: Context, private val app: VLinkAp
                                 camera = { com.dreyev.vlink.ui.CarCameraPage(app) },
                             )
                         }
+                        // Parked: this drive's events with their clips (button bottom-left, then an overlay).
+                        val review by app.maneuvers.review.collectAsState()
+                        val clips by app.clips.clips.collectAsState()
+                        val speed = s.speedKmh?.takeIf { now - it.timeMs < 5_000 }?.value ?: s.gps?.takeIf { now - it.timeMs < 5_000 }?.value?.speedKmh ?: 0.0
+                        val parked = speed < 3.0
+                        var events by remember { mutableStateOf(false) }
+                        if (!parked) events = false
+                        if (events) com.dreyev.vlink.ui.CarEventsOverlay(review, clips) { events = false }
+                        else if (parked && review.isNotEmpty()) Box(Modifier.align(Alignment.BottomStart).padding(start = 14.dp, bottom = 12.dp)) {
+                            com.dreyev.vlink.ui.Pill("▶  Events (${review.size})", C.obd) { events = true }
+                        }
                     }
                 }
             }
