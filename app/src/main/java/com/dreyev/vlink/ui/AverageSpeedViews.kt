@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,6 +25,23 @@ import androidx.compose.ui.unit.sp
 import com.dreyev.vlink.obd.SectionAverage
 import com.dreyev.vlink.obd.UnitPrefs
 import java.util.Locale
+
+/** The average speed card, provided by the phone and the car screen; the Drive pages show it. */
+val LocalDriveExtra = androidx.compose.runtime.staticCompositionLocalOf<(@Composable () -> Unit)?> { null }
+
+/** The card wired to the app (state, settings, Start/Stop). */
+@Composable
+fun AverageSpeedFor(app: com.dreyev.vlink.VLinkApp, modifier: Modifier = Modifier) {
+    val avg by app.averageSpeed.status.collectAsState()
+    val settings by app.settings.collectAsState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    AverageSpeedCard(
+        avg, settings.units, settings.avgLimitKmh, settings.avgMarginKmh,
+        onStart = { app.averageSpeed.start() }, onStop = { app.averageSpeed.stop() }, onClear = { app.averageSpeed.clear() },
+        onLimit = { v -> scope.launch { app.settingsRepo.setAvgLimitKmh(v) } },
+        modifier = modifier,
+    )
+}
 
 /**
  * Average speed check for section speed cameras: Start at the highway entrance, Stop at the exit.

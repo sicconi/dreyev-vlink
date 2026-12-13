@@ -58,14 +58,12 @@ class AverageSpeedMonitor(private val app: VLinkApp, scope: CoroutineScope) {
         val st = avg.status(now, limit, margin)
         _status.value = st
         if (now - lastSave > 5_000) { save(); lastSave = now }
-        val u = app.settings.value.units
-        // Say it when the average goes over, and again every 2 minutes while it stays over.
+        // Sound when the average goes over (again every 2 minutes while it stays over), or gets close.
         if (st.level == SectionAverage.Level.OVER && (lastLevel != SectionAverage.Level.OVER || now - lastSpokenOver > 120_000)) {
             lastSpokenOver = now
-            val keep = st.recoverKmh?.let { " Keep under ${speed(u, it)} for the next ${if (u.imperial) "5 miles" else "8 kilometers"}." } ?: " Slow down."
-            say("Average speed ${speed(u, st.avgKmh!!)}, over the limit.$keep")
+            app.alerts.speed(AudioAlerts.Kind.SPEED_OVER)
         } else if (st.level == SectionAverage.Level.CLOSE && lastLevel == SectionAverage.Level.OK) {
-            say("Average speed ${speed(u, st.avgKmh!!)}, close to the limit.")
+            app.alerts.speed(AudioAlerts.Kind.SPEED_CLOSE)
         }
         lastLevel = st.level
     }
@@ -73,7 +71,8 @@ class AverageSpeedMonitor(private val app: VLinkApp, scope: CoroutineScope) {
     private fun speed(u: UnitPrefs, kmh: Double) = "%.0f %s".format(Locale.US, u.speed(kmh), if (u.imperial) "miles per hour" else "kilometers per hour")
 
     private fun say(text: String) {
-        if (!app.alerts.speed(text)) AppLog.event("average speed (sound off): \"$text\"")
+        AppLog.event("average speed: \"$text\"")
+        app.alerts.say(text)
     }
 
     fun start() {

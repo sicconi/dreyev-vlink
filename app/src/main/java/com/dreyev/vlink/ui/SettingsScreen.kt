@@ -296,7 +296,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
             }
             // ---- Spoken alerts ----
             DashCard(Modifier.fillMaxWidth()) {
-                Text("Sound alerts (tone + a few words)", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("Sound alerts: own sound for each, words only the first time in a trip", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 listOf(
                     Triple("distracted", "Eyes off the road too long", settings.alertDistracted),
                     Triple("drowsy", "Drowsy: eyes closing or very sleepy", settings.alertDrowsy),

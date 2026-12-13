@@ -12,6 +12,7 @@ import android.view.Surface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
@@ -142,14 +143,17 @@ class CarComposePresenter(private val context: Context, private val app: VLinkAp
                             .requiredSize(with(d) { area.width().toDp() }, with(d) { area.height().toDp() }),
                         contentAlignment = Alignment.TopStart,
                     ) {
-                        LandscapeDashboard(
-                            s, settings.units, tab, { tab = it }, trail, now,
-                            settings.mapSatellite, { v -> scope.launch { app.settingsRepo.setMapSatellite(v) } }, { app.location.clearTrail() },
-                            { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, onSettings,
-                            Modifier.padding(bottom = 4.dp),
-                            headerEnd = 64.dp,
-                            liveEvent = live,
-                        )
+                        CompositionLocalProvider(com.dreyev.vlink.ui.LocalDriveExtra provides { com.dreyev.vlink.ui.AverageSpeedFor(app, Modifier.fillMaxWidth()) }) {
+                            LandscapeDashboard(
+                                s, settings.units, tab, { tab = it }, trail, now,
+                                settings.mapSatellite, { v -> scope.launch { app.settingsRepo.setMapSatellite(v) } }, { app.location.clearTrail() },
+                                { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, onSettings,
+                                Modifier.padding(bottom = 4.dp),
+                                headerEnd = 64.dp,
+                                liveEvent = live,
+                                camera = { com.dreyev.vlink.ui.CarCameraPage(app) },
+                            )
+                        }
                     }
                 }
             }

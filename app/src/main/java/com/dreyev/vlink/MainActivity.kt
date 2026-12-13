@@ -207,6 +207,7 @@ private fun AssistantHost(app: VLinkApp, content: @Composable () -> Unit) {
     androidx.compose.runtime.CompositionLocalProvider(
         com.dreyev.vlink.ui.LocalAssistantButton provides { com.dreyev.vlink.ui.MicButton(state, wakeOn, onMic) },
         com.dreyev.vlink.ui.LocalTpmsNote provides tpmsNote,
+        com.dreyev.vlink.ui.LocalDriveExtra provides { com.dreyev.vlink.ui.AverageSpeedFor(app, Modifier.fillMaxWidth()) },
     ) {
         Box(Modifier.fillMaxSize()) {
             content()
@@ -283,16 +284,7 @@ private fun Dashboard(app: VLinkApp) {
             else FitToHeight(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
                     when (tab) {
-                        Tab.DRIVE -> DriveScreen(s, u, now, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }) {
-                            val avg by app.averageSpeed.status.collectAsState()
-                            val scope = androidx.compose.runtime.rememberCoroutineScope()
-                            com.dreyev.vlink.ui.AverageSpeedCard(
-                                avg, u, settings.avgLimitKmh, settings.avgMarginKmh,
-                                onStart = { app.averageSpeed.start() }, onStop = { app.averageSpeed.stop() }, onClear = { app.averageSpeed.clear() },
-                                onLimit = { v -> scope.launch { app.settingsRepo.setAvgLimitKmh(v) } },
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                            )
-                        }
+                        Tab.DRIVE -> DriveScreen(s, u, now, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() })
                         Tab.DYNAMICS -> {
                             val logging by app.maneuvers.active.collectAsState()
                             val marks by app.maneuvers.marks.collectAsState()

@@ -98,12 +98,32 @@ fun laneText(offsetM: Float): String = when {
     else -> "%.1f m left".format(-offsetM)
 }
 
+/**
+ * Camera page on the car screen: the picture only while the car is stopped (setting up the phone
+ * mount); moving, just a line saying so. Detection keeps running either way.
+ */
+@Composable
+fun CarCameraPage(app: VLinkApp) {
+    val s by app.store.state.collectAsState()
+    val now = System.currentTimeMillis()
+    val speed = s.speedKmh?.takeIf { now - it.timeMs < 5_000 }?.value ?: s.gps?.takeIf { now - it.timeMs < 5_000 }?.value?.speedKmh ?: 0.0
+    // A little hysteresis so it doesn't flicker when creeping.
+    var parked by remember { mutableStateOf(true) }
+    parked = if (parked) speed < 8.0 else speed < 3.0
+    if (parked) CameraPage(app)
+    else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text("The camera picture shows when the car is stopped.\nDetection is still running.", color = C.textDim, fontSize = 18.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
 /** Camera page: asks for the camera, runs the detector while the page is on screen. */
 @Composable
 fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     var granted by remember { mutableStateOf(ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    // The car screen has no activity to ask for permissions from (the phone asks).
+    val ask = if (androidx.activity.compose.LocalActivityResultRegistryOwner.current != null)
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it } else null
     val frame by app.vision.frame.collectAsState()
     val error by app.vision.error.collectAsState()
     if (granted) {
@@ -159,7 +179,7 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
     } else {
         Column(modifier.fillMaxSize().background(C.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("The Camera page finds vehicles ahead with the rear camera, on the phone (nothing is uploaded).", color = C.text, fontSize = 18.sp, textAlign = TextAlign.Center)
-            ActionButton("Allow camera", C.obd, filled = true) { ask.launch(Manifest.permission.CAMERA) }
+            ActionButton("Allow camera", C.obd, filled = true) { ask?.launch(Manifest.permission.CAMERA) }
         }
     }
 }

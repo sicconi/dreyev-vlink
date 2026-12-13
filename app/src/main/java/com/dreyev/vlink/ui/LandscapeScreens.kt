@@ -63,6 +63,7 @@ fun DriveLandscape(s: VehicleState, u: UnitPrefs, onResetTrip: (() -> Unit)? = n
                 }
             }
             EfficiencyStrip(s, u, Modifier.fillMaxWidth(), onResetTrip, onResetLongTerm)
+            LocalDriveExtra.current?.invoke()
         }
     }
 }
