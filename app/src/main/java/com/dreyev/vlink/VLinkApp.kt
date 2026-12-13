@@ -103,19 +103,37 @@ class VLinkApp : Application() {
         motion.onCalibrated = { c -> scope.launch { settingsRepo.setMountCalibration(c.encode()) } }
         // The adapter powers up with the car: when Bluetooth comes on or a device connects at the
         // radio level, try the saved adapter right away instead of waiting out the retry timer.
+        // Also when the phone is unlocked or its screen comes on (often the moment a trip starts).
         val btFilter = android.content.IntentFilter().apply {
             addAction(android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED)
             addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
         }
         ContextCompat.registerReceiver(this, object : android.content.BroadcastReceiver() {
             override fun onReceive(c: android.content.Context, i: Intent) {
                 if (i.action == android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED &&
                     i.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, 0) != android.bluetooth.BluetoothAdapter.STATE_ON) return
+                if (store.state.value.link.state == com.dreyev.vlink.obd.LinkState.CONNECTED || simulated || userDisconnected) return
+                val why = when (i.action) {
+                    android.bluetooth.BluetoothDevice.ACTION_ACL_CONNECTED -> "Bluetooth device connected" + try {
+                        @Suppress("DEPRECATION") val d = i.getParcelableExtra<android.bluetooth.BluetoothDevice>(android.bluetooth.BluetoothDevice.EXTRA_DEVICE)
+                        d?.name?.let { " ($it)" } ?: ""
+                    } catch (_: SecurityException) { "" }
+                    Intent.ACTION_SCREEN_ON -> "screen on"
+                    Intent.ACTION_USER_PRESENT -> "phone unlocked"
+                    else -> "Bluetooth on"
+                }
+                com.dreyev.vlink.data.AppLog.event("obd: $why, trying the adapter now")
+                stayAwakeForLink()
                 retryLink()
             }
         }, btFilter, ContextCompat.RECEIVER_EXPORTED)
         // Driving (GPS) but no adapter yet: the adapter is surely awake by now, so don't let a
         // connection attempt that began while it slept hold things up. At most every 20 s.
+        scope.launch {
+            store.state.collect { st -> if (st.link.state == com.dreyev.vlink.obd.LinkState.CONNECTED && linkWake.isHeld) try { linkWake.release() } catch (_: Exception) {} }
+        }
         scope.launch {
             var lastNudge = 0L
             store.state.collect { st ->
@@ -158,7 +176,7 @@ class VLinkApp : Application() {
         com.dreyev.vlink.data.AppLog.latest(this)?.let { com.dreyev.vlink.data.Downloads.save(this, it, "text/plain") }
     }
 
-    private companion object { const val LOG_COPY_MS = 120_000L }
+    private companion object { const val LOG_COPY_MS = 120_000L; const val LINK_WAKE_MS = 180_000L }
 
     /** Start phone sensors (call once permissions are granted). */
     fun startPhoneSensors() {
@@ -224,6 +242,19 @@ class VLinkApp : Application() {
     }
 
     /** Try the adapter now: start the saved connection, or skip the wait before its next attempt. */
+    private val linkWake by lazy {
+        (getSystemService(POWER_SERVICE) as android.os.PowerManager).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "vlink:adapter-link").apply { setReferenceCounted(false) }
+    }
+
+    /**
+     * Keep the CPU awake for a few minutes while the adapter isn't connected yet: with the phone
+     * locked in the car, sleep froze the retry timer, so whether the link came up by itself was
+     * luck (Dec 2026). Released as soon as the adapter connects.
+     */
+    fun stayAwakeForLink() {
+        try { linkWake.acquire(LINK_WAKE_MS) } catch (_: Exception) {}
+    }
+
     fun retryLink() {
         if (simulated || userDisconnected) return
         if (isConnectionRunning) { if (store.state.value.link.state != com.dreyev.vlink.obd.LinkState.CONNECTED) connection.retryNow() }

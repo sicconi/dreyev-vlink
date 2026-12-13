@@ -294,6 +294,33 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                     Text("Shorter catches more, but long blinks may count too. 0.5 s is the textbook value.", color = C.textFaint, fontSize = 11.sp)
                 }
             }
+            // ---- Battery optimization (background connection) ----
+            run {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                val pm = ctx.getSystemService(android.os.PowerManager::class.java)
+                var free by androidx.compose.runtime.remember { mutableStateOf(pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true) }
+                val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+                androidx.compose.runtime.DisposableEffect(owner) {
+                    val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) free = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == true }
+                    owner.lifecycle.addObserver(o); onDispose { owner.lifecycle.removeObserver(o) }
+                }
+                DashCard(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (free) "Battery: unrestricted ✓" else "Battery: optimized (may delay the adapter)", color = if (free) C.text else C.lowAmber, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "With the phone locked in the car, Android's battery saving can pause the app, so the adapter connects only when you open it. " +
+                                    "Set the battery use of this app to Unrestricted so it connects on its own.",
+                                color = C.textFaint, fontSize = 11.sp,
+                            )
+                        }
+                        if (!free) androidx.compose.material3.TextButton({
+                            val i = android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName))
+                            runCatching { ctx.startActivity(i) }
+                        }) { Text("Open", color = C.obd, fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
             // ---- Spoken alerts ----
             DashCard(Modifier.fillMaxWidth()) {
                 Text("Sound alerts: own sound for each, words only the first time in a trip", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)

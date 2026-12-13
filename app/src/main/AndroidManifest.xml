@@ -24,6 +24,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <!-- Optional "start when the phone starts" setting (off by default) -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Keeps the CPU awake for a few minutes after the car's Bluetooth appears, so connection retries aren't frozen by sleep. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Google Maps tiles for the Map tab and GPS card -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Voice assistant: the mic button hears the question (Android speech recognition). -->

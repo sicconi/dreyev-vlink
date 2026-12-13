@@ -111,6 +111,16 @@ class DriverMonitorTest {
     }
 
     @Test
+    fun noDriverEventsWhenParkingSlowly() {
+        val events = mutableListOf<ManeuverEvent>()
+        val m = DriverMonitor().apply { onDriverEvent = { events += it } }
+        run(m, 0, 30_000, f = ::normal)
+        run(m, 30_100, 36_000) { t -> FaceSample(t, true, roadYaw - 40, roadPitch, 0.0, 0.0, 0.05, 12.0) }   // looking around at 12 km/h
+        run(m, 36_100, 38_000) { t -> road(t, 0.9).copy(speedKmh = 12.0) }
+        assertTrue(events.isEmpty(), "$events")
+    }
+
+    @Test
     fun microsleepLengthIsASetting() {
         val m = DriverMonitor().apply { microsleepMs = 3_000 }
         run(m, 0, 30_000, f = ::normal)

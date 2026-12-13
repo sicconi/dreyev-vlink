@@ -165,6 +165,8 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
     private var wasKssHigh = false
 
     private fun driverEvent(type: ManeuverType, start: Long, end: Long, speed: Double, look: String, glanceS: Double? = null, closedS: Double? = null) {
+        // Parking lots and creeping traffic: looking around is normal there (Roberto, Dec 2026).
+        if (speed < EVENT_MIN_KMH) return
         onDriverEvent(
             ManeuverEvent(type, 0, start, end, speed, 0.0, 0.0, 0.0, 0.0, 0.0, false, false,
                 driverLook = look, driverGlanceS = glanceS, driverEyesClosedS = closedS),
@@ -246,7 +248,7 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
                 driverEvent(ManeuverType.DROWSY, closedSince, t, s.speedKmh, "eyes closed %.1f s".format(shutMs / 1000.0), closedS = shutMs / 1000.0)
             } else if (sleepReported && t - lastStillT >= STILL_CLOSED_MS) {
                 lastStillT = t
-                onStillClosed(shutMs / 1000.0)
+                if (s.speedKmh >= EVENT_MIN_KMH) onStillClosed(shutMs / 1000.0)
             }
         }
         // A closure ends once the eyes have been open for [CLOSED_GAP_MS]: a frame or two of
@@ -461,6 +463,8 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         const val CLOSED_HYST = 0.15
         const val CLOSED_GAP_MS = 250L
         const val STILL_CLOSED_MS = 2_500L
+        /** Distracted / Drowsy events and their alarms only from 20 mph up. */
+        const val EVENT_MIN_KMH = 32.2
         /**
          * Look-away limit: the time to drive ~[BLIND_M] m without seeing the road, between 2 s
          * (NHTSA, highway speeds) and 4 s (Roberto, Dec 2026: ~4 s in town). 50 km/h -> 4 s,
