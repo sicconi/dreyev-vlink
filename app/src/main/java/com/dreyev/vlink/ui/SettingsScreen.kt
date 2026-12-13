@@ -294,6 +294,21 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                     Text("Shorter catches more, but long blinks may count too. 0.5 s is the textbook value.", color = C.textFaint, fontSize = 11.sp)
                 }
             }
+            // ---- Spoken alerts ----
+            DashCard(Modifier.fillMaxWidth()) {
+                Text("Sound alerts (tone + a few words)", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                listOf(
+                    Triple("distracted", "Eyes off the road too long", settings.alertDistracted),
+                    Triple("drowsy", "Drowsy: eyes closing or very sleepy", settings.alertDrowsy),
+                    Triple("speed", "Average speed over the limit", settings.alertSpeed),
+                ).forEach { (kind, label, on) ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, color = C.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Switch(on, { v -> scope.launch { app.settingsRepo.setAlert(kind, v) } }, colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                    }
+                }
+                Text("The driver alerts need the cabin camera on. Sound plays through the phone or the car speakers, like music.", color = C.textFaint, fontSize = 11.sp)
+            }
             // ---- Average speed check margin ----
             run {
                 val u = settings.units

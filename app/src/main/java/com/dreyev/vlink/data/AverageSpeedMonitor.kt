@@ -73,8 +73,7 @@ class AverageSpeedMonitor(private val app: VLinkApp, scope: CoroutineScope) {
     private fun speed(u: UnitPrefs, kmh: Double) = "%.0f %s".format(Locale.US, u.speed(kmh), if (u.imperial) "miles per hour" else "kilometers per hour")
 
     private fun say(text: String) {
-        AppLog.event("average speed: \"$text\"")
-        app.scope.launch(Dispatchers.Main) { app.assistant.announce(text) }
+        if (!app.alerts.speed(text)) AppLog.event("average speed (sound off): \"$text\"")
     }
 
     fun start() {

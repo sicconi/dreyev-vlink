@@ -44,6 +44,10 @@ data class AppSettings(
     /** Average speed check: posted limit and how far over it the driver lets the average go (km/h). */
     val avgLimitKmh: Double = 65 * 1.609344,
     val avgMarginKmh: Double = 5 * 1.609344,
+    /** Sound (tone + words) for each kind of warning. */
+    val alertDistracted: Boolean = true,
+    val alertDrowsy: Boolean = true,
+    val alertSpeed: Boolean = true,
     /** Questions answered by Gemini Live in its own voice (falls back to the phone's voice). On by default. */
     val liveVoice: Boolean = true,
     /** Camera page: the larger, slower detector (EfficientDet-Lite2) instead of Lite0. */
@@ -90,6 +94,9 @@ class SettingsRepository(private val context: Context) {
         val microsleepS = androidx.datastore.preferences.core.doublePreferencesKey("microsleep_s")
         val avgLimitKmh = androidx.datastore.preferences.core.doublePreferencesKey("avg_limit_kmh")
         val avgMarginKmh = androidx.datastore.preferences.core.doublePreferencesKey("avg_margin_kmh")
+        val alertDistracted = booleanPreferencesKey("alert_distracted")
+        val alertDrowsy = booleanPreferencesKey("alert_drowsy")
+        val alertSpeed = booleanPreferencesKey("alert_speed")
         val liveVoice = booleanPreferencesKey("live_voice")
         val visionAccurate = booleanPreferencesKey("vision_accurate")
         val visionGpu = booleanPreferencesKey("vision_gpu")
@@ -123,6 +130,9 @@ class SettingsRepository(private val context: Context) {
             microsleepS = (this[K.microsleepS] ?: 1.5).coerceIn(1.0, 4.0),
             avgLimitKmh = this[K.avgLimitKmh] ?: (65 * 1.609344),
             avgMarginKmh = this[K.avgMarginKmh] ?: (5 * 1.609344),
+            alertDistracted = this[K.alertDistracted] ?: true,
+            alertDrowsy = this[K.alertDrowsy] ?: true,
+            alertSpeed = this[K.alertSpeed] ?: true,
             liveVoice = this[K.liveVoice] ?: true,
             visionAccurate = this[K.visionAccurate] ?: false,
             visionGpu = this[K.visionGpu] ?: false,
@@ -153,6 +163,9 @@ class SettingsRepository(private val context: Context) {
     suspend fun setEventClips(v: Boolean) = context.dataStore.edit { it[K.clips] = v }
     suspend fun setRoadCamera(v: Boolean) = context.dataStore.edit { it[K.roadCamera] = v }
     suspend fun setCabinCamera(v: Boolean) = context.dataStore.edit { it[K.cabinCamera] = v }
+    suspend fun setAlert(kind: String, v: Boolean) = context.dataStore.edit {
+        it[when (kind) { "distracted" -> K.alertDistracted; "drowsy" -> K.alertDrowsy; else -> K.alertSpeed }] = v
+    }
     suspend fun setAvgLimitKmh(v: Double) = context.dataStore.edit { it[K.avgLimitKmh] = v.coerceIn(20.0, 200.0) }
     suspend fun setAvgMarginKmh(v: Double) = context.dataStore.edit { it[K.avgMarginKmh] = v.coerceIn(0.0, 40.0) }
     suspend fun setMicrosleepS(v: Double) = context.dataStore.edit { it[K.microsleepS] = v.coerceIn(1.0, 4.0) }
