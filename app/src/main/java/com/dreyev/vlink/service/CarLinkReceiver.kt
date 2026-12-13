@@ -21,6 +21,6 @@ class CarLinkReceiver : BroadcastReceiver() {
         // Our own link to the adapter also raises this: don't let it cut that attempt short.
         if (d != null && d.address.equals(app.settings.value.device?.address, ignoreCase = true)) return
         val name = try { d?.name?.let { " ($it)" } ?: "" } catch (_: SecurityException) { "" }
-        app.linkTrigger("Bluetooth device connected$name")
+        app.linkTrigger("Bluetooth device connected$name", carSign = true)
     }
 }

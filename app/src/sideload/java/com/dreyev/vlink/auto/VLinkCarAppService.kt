@@ -24,6 +24,7 @@ class VLinkCarAppService : CarAppService() {
     override fun onCreate() {
         super.onCreate()
         AppLog.event("car: service created")
+        (application as? com.dreyev.vlink.VLinkApp)?.let { it.wakeUp("Android Auto"); it.retryLink() }
     }
 
     override fun onCreateSession(): Session {

@@ -140,6 +140,10 @@ class VLinkApp : Application() {
         }
         // Keep a copy of today's app log in Downloads/dreyev-vlink, next to the trip and maneuver
         // files, so everything can be found and sent from one folder.
+        scope.launch {
+            while (true) { kotlinx.coroutines.delay(30_000); checkSleep() }
+        }
+        scope.launch { visible.collect { if (it && asleep) wakeUp("app opened") } }
         scope.launch(Dispatchers.IO) {
             while (true) {
                 kotlinx.coroutines.delay(LOG_COPY_MS)
@@ -169,7 +173,7 @@ class VLinkApp : Application() {
         com.dreyev.vlink.data.AppLog.latest(this)?.let { com.dreyev.vlink.data.Downloads.save(this, it, "text/plain") }
     }
 
-    private companion object { const val LOG_COPY_MS = 120_000L; const val LINK_WAKE_MS = 180_000L }
+    private companion object { const val LOG_COPY_MS = 120_000L; const val LINK_WAKE_MS = 180_000L; const val SLEEP_AFTER_MS = 10 * 60_000L; const val WAKE_TRY_MS = 3 * 60_000L }
 
     /** Start phone sensors (call once permissions are granted). */
     fun startPhoneSensors() {
@@ -249,11 +253,50 @@ class VLinkApp : Application() {
     }
 
     /** Something suggests the car may be on ([why] goes to the app log): try the adapter now. */
-    fun linkTrigger(why: String) {
+    fun linkTrigger(why: String, carSign: Boolean = false) {
         if (store.state.value.link.state == com.dreyev.vlink.obd.LinkState.CONNECTED || simulated || userDisconnected) return
+        // Asleep, the screen alone (a glance at a notification) isn't worth waking for: unlock is.
+        if (asleep && why == "screen on") return
         com.dreyev.vlink.data.AppLog.event("obd: $why, trying the adapter now")
+        if (asleep) wakeUp(why, short = !carSign)
         stayAwakeForLink()
         retryLink()
+    }
+
+    /**
+     * Car off: after [SLEEP_AFTER_MS] with no adapter, no driving and the app not on screen, stop
+     * everything that uses the battery (adapter retries, GPS, motion sensors, the service).
+     * Roberto (Dec 2026): 1,245 tries in one night at home must not happen. Woken by the car's
+     * Bluetooth connecting (CarLinkReceiver), the phone unlocking or its screen coming on,
+     * Bluetooth turning on, Android Auto, or opening the app.
+     */
+    @Volatile var asleep = false; private set
+    @Volatile private var lastActiveMs = System.currentTimeMillis()
+
+    private fun checkSleep() {
+        if (asleep || simulated || userDisconnected) return
+        val now = System.currentTimeMillis()
+        val st = store.state.value
+        val moving = st.gps?.takeIf { now - it.timeMs < 10_000 }?.value?.speedKmh?.let { it > 10 } == true
+        if (st.link.state == com.dreyev.vlink.obd.LinkState.CONNECTED || moving || visible.value) { lastActiveMs = now; return }
+        if (now - lastActiveMs < SLEEP_AFTER_MS) return
+        asleep = true
+        com.dreyev.vlink.data.AppLog.event("sleep: no car for %d min, pausing adapter tries, GPS and sensors until the car's Bluetooth connects, the phone is unlocked or the app is opened".format(SLEEP_AFTER_MS / 60_000))
+        connection.stop()
+        location.stop()
+        motion.stop()
+        try { if (linkWake.isHeld) linkWake.release() } catch (_: Exception) {}
+        stopService(Intent(this, ObdService::class.java))
+    }
+
+    /** Leave [asleep]. [short]: a hint only (unlock, screen on), so sleep again after [WAKE_TRY_MS]. */
+    fun wakeUp(why: String, short: Boolean = false) {
+        if (!asleep) { lastActiveMs = System.currentTimeMillis(); return }
+        asleep = false
+        lastActiveMs = System.currentTimeMillis() - if (short) SLEEP_AFTER_MS - WAKE_TRY_MS else 0
+        com.dreyev.vlink.data.AppLog.event("sleep: awake ($why)")
+        try { startPhoneSensors() } catch (e: Exception) { com.dreyev.vlink.data.AppLog.error("sleep: sensors", e) }
+        autoConnect()
     }
 
     fun retryLink() {
