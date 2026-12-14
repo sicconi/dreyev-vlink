@@ -47,6 +47,10 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
     private val users = LinkedHashSet<String>()
     private var lastT = 0L
     private var fps = 0f
+    /** One frame buffer (the frame isn't kept after the face model has run). */
+    private val pool = FramePool(1)
+    /** Driver panels on screen; the thumbnail is made only while there is one. */
+    val viewers = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile var speedKmh: () -> Double = { 0.0 }
     /** Recent eye aspect ratios per eye, for each eye's usual "open" shape. */
     private val openL = ArrayDeque<Double>()
@@ -119,7 +123,10 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
 
     private fun analyze(img: ImageProxy) {
         val t = SystemClock.uptimeMillis()
-        if (t - lastT < 1000 / FPS) return
+        // Below 20 mph (no driver alerts there) half the rate is enough for eye closure and gaze;
+        // full rate whenever the driver panel is on screen, for testing.
+        val rate = if (speedKmh() < SLOW_KMH && viewers.get() <= 0) SLOW_FPS else FPS
+        if (t - lastT < 1000 / rate) return
         val now = System.currentTimeMillis()
         val lm = landmarker ?: FaceLandmarker.createFromOptions(
             context,
@@ -134,11 +141,12 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
                 .setOutputFacialTransformationMatrixes(true)
                 .build(),
         ).also { landmarker = it; AppLog.event("driver cam: face model on CPU, frames ${img.width}x${img.height}") }
-        val raw = img.toBitmap()
-        val deg = img.imageInfo.rotationDegrees
-        val bmp = if (deg == 0) raw else Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(deg.toFloat()) }, true)
+        val bmp = pool.upright(img)
+        val tm = SystemClock.uptimeMillis()
+        Perf.add(Perf.K.FACE_PREP, tm - t)
         val result = lm.detectForVideo(BitmapImageBuilder(bmp).build(), t)
         val ms = (SystemClock.uptimeMillis() - t).toInt()
+        Perf.add(Perf.K.FACE_MODEL, SystemClock.uptimeMillis() - tm)
         if (lastT > 0) { val inst = 1000f / (t - lastT).coerceAtLeast(1); fps = if (fps == 0f) inst else fps + (inst - fps) * 0.2f }
         lastT = t
         // The driver = the biggest face (nearest the phone); a passenger may be in view too.
@@ -192,7 +200,9 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
         }
         _last.value = sample
         _state.value = synchronized(monitor) { monitor.add(sample) }
-        // Thumbnail with the eye outline points.
+        // Thumbnail with the eye outline points: only while the driver panel is on screen
+        // (detection itself runs regardless).
+        if (viewers.get() <= 0) { if (_view.value != null) _view.value = null; return }
         val scale = THUMB_PX.toFloat() / maxOf(bmp.width, bmp.height)
         val thumb = Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
         val eyes = idx?.let { i -> EYE_POINTS.mapNotNull { p -> faces[i].getOrNull(p)?.let { it.x() to it.y() } } } ?: emptyList()
@@ -228,6 +238,9 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
         private const val KEY = "driver"
         private const val MODEL = "face_landmarker.task"
         private const val THUMB_PX = 240
+        /** Below this (20 mph) the face model runs at [SLOW_FPS]. */
+        const val SLOW_KMH = 32.2
+        const val SLOW_FPS = 5
         /** Blendshape eye-look (0..1) to degrees: eyes turn about +-30° sideways, +-20° up/down. */
         private const val GAZE_YAW_DEG = 30.0
         private const val GAZE_PITCH_DEG = 20.0

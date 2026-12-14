@@ -383,6 +383,7 @@ private fun <T> Segmented(options: List<Pair<T, String>>, current: T, onPick: (T
 /** Cabin camera: a small mirrored view of the driver with the eye points, and the attention readout. */
 @Composable
 fun DriverPanel(cam: com.dreyev.vlink.data.DriverCam, modifier: Modifier = Modifier, wide: Boolean = false) {
+    DisposableEffect(cam) { cam.viewers.incrementAndGet(); onDispose { cam.viewers.decrementAndGet() } }
     val st by cam.state.collectAsState()
     val v by cam.view.collectAsState()
     val note by cam.note.collectAsState()

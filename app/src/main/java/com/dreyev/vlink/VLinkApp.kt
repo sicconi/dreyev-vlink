@@ -143,6 +143,10 @@ class VLinkApp : Application() {
         scope.launch {
             while (true) { kotlinx.coroutines.delay(30_000); checkSleep() }
         }
+        // Camera pipeline timings, once a minute while a camera runs.
+        scope.launch(Dispatchers.Default) {
+            while (true) { kotlinx.coroutines.delay(60_000); com.dreyev.vlink.data.Perf.report(this@VLinkApp, 60_000)?.let { com.dreyev.vlink.data.AppLog.event(it) } }
+        }
         scope.launch { visible.collect { if (it && asleep) wakeUp("app opened") } }
         scope.launch(Dispatchers.IO) {
             while (true) {

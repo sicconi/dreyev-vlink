@@ -241,7 +241,9 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
             try {
                 if (gpuNow && laneGpuGood < GPU_OK_FRAMES) markGpu("lanes")
                 if (!gpuNow) laneGpuGood = 0
+                val lt = SystemClock.uptimeMillis()
                 val res = laneModel.run(bmp, gpuNow)
+                Perf.add(Perf.K.LANES, SystemClock.uptimeMillis() - lt)
                 if (gpuNow && laneGpuGood < GPU_OK_FRAMES && ++laneGpuGood == GPU_OK_FRAMES) { markGpu(null); AppLog.event("lanes: GPU running fine") }
                 val now = SystemClock.uptimeMillis()
                 if (laneDoneT > 0) { val inst = 1000f / (now - laneDoneT).coerceAtLeast(1); laneRate = if (laneRate == 0f) inst else laneRate + (inst - laneRate) * 0.2f }
@@ -282,6 +284,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     }
 
     private var lastAnalyzedT = 0L
+    /** Upright frames, reused: the screen and the lane model each hold one for a moment. */
+    private val pool = FramePool(4)
     private fun analyze(img: ImageProxy) {
         // Only a trip needs the frames (page closed): fewer frames, less battery and heat.
         val t0 = SystemClock.uptimeMillis()
@@ -296,12 +300,13 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         val usedMm = if (focalMm > 0f) kotlin.math.min(max(activeW, activeH), kotlin.math.min(activeW, activeH) * long / short) else 0f
         val focalPx = if (usedMm > 0f) focalMm / usedMm * long else focalRatio * long
         if (!opticsLogged && focalMm > 0f) { opticsLogged = true; AppLog.event("vision: %.0f° wide in the %dx%d frames (focal %.0f px)".format(Math.toDegrees(2 * kotlin.math.atan(long / 2.0 / focalPx)), img.width, img.height, focalPx)) }
-        val raw = img.toBitmap()
-        val deg = img.imageInfo.rotationDegrees
-        val bmp = if (deg == 0) raw else Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, Matrix().apply { postRotate(deg.toFloat()) }, true)
+        val tPrep = SystemClock.uptimeMillis()
+        val bmp = pool.upright(img)
         val t = SystemClock.uptimeMillis()
+        Perf.add(Perf.K.ROAD_PREP, t - tPrep)
         val result = det.detectForVideo(BitmapImageBuilder(bmp).build(), t)
         val inferMs = (SystemClock.uptimeMillis() - t).toInt()
+        Perf.add(Perf.K.ROAD_MODEL, inferMs.toLong())
         val w = bmp.width.toFloat(); val h = bmp.height.toFloat()
         val boxes = result.detections().mapNotNull { d ->
             val c = d.categories().firstOrNull() ?: return@mapNotNull null
