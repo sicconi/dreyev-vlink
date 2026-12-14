@@ -536,13 +536,45 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
         return if (v.isEmpty()) null else v[v.size / 2]
     }
 
-    /** A view's TTC, if it is believable at our speed [mps]. */
+    /**
+     * The view's lead vehicle is real: not inside our own hood ([MIN_LEAD_M]), and seen at about
+     * that distance in at least [CONFIRM_VIEWS] other frames of the last [CONFIRM_MS]. Dec 13 log:
+     * one frame showed a "car" 1.4 m ahead during a signaled lane change -> false unsafe lane change.
+     */
+    private fun confirmed(r: RoadView): Boolean {
+        val d = r.leadDistanceM ?: return false
+        if (d < MIN_LEAD_M) return false
+        var n = 0
+        for ((t, o, _) in views) {
+            if (o === r || t > r.timeMs || r.timeMs - t > CONFIRM_MS) continue
+            val od = o.leadDistanceM ?: continue
+            if (kotlin.math.abs(od - d) <= d * NEAR_SAME) n++
+        }
+        return n >= CONFIRM_VIEWS
+    }
+
+    /**
+     * A view's TTC, if it is believable at our speed [mps]. The camera's TTC comes from how fast the
+     * box grows, which jumps when boxes merge or a car cuts in; so it must also agree with how fast
+     * the distance itself is shrinking. Dec 13 log: TTC 0.78 s while the distance fell ~7.5 m/s
+     * from 29 m (really ~3 s) -> false close call.
+     */
     private fun validTtc(r: RoadView, mps: Double?): Double? {
         val ttc = r.leadTtcS ?: return null
         val d = r.leadDistanceM ?: return null
         val v = mps ?: return null
         if (ttc <= 0 || d > MAX_LEAD_M || v < MIN_KMH / 3.6) return null
-        return if (d / ttc <= v * 1.3 + 4.0) ttc else null
+        if (d / ttc > v * 1.3 + 4.0) return null
+        if (!confirmed(r)) return null
+        val pts = views.filter { (t, o, _) -> t <= r.timeMs && r.timeMs - t <= TREND_MS &&
+            o.leadDistanceM?.let { kotlin.math.abs(it - d) <= d * NEAR_SAME } == true }
+            .map { (t, o, _) -> t to o.leadDistanceM!! }
+        if (pts.size >= 4 && pts.last().first - pts.first().first >= TREND_MS / 2) {
+            val closing = -slope(pts)
+            if (closing <= 0.3) return null
+            if (d / closing > ttc * 2 + 0.5) return null
+        }
+        return ttc
     }
 
     /** Closest approach to the vehicle ahead between [from] and [to]. */
@@ -551,7 +583,7 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
         for ((t, r, v) in views) {
             if (t < from || t > to) continue
             val d = r.leadDistanceM ?: continue
-            if (d > MAX_LEAD_M || d < 0) continue
+            if (d > MAX_LEAD_M || d < 0 || !confirmed(r)) continue
             validTtc(r, v)?.let { if (ttc == null || it < ttc!!) { ttc = it; label = r.leadLabel } }
             if (v != null && v >= MIN_KMH / 3.6) { val h = d / v; if (hw == null || h < hw!!) hw = h }
             if (dist == null || d < dist!!) { dist = d; if (label == null) label = r.leadLabel }
@@ -613,6 +645,15 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
         const val CLOSE_MAX_M = 30.0
         const val CLOSE_FRAMES = 3
         const val MAX_LEAD_M = 60.0
+        /** Nearer than this is our own hood (camera behind the windshield). */
+        const val MIN_LEAD_M = 3.0
+        /** A lead counts once seen at about the same distance (within [NEAR_SAME]) in this many other frames... */
+        const val CONFIRM_VIEWS = 2
+        /** ...of the last this many ms. */
+        const val CONFIRM_MS = 600L
+        const val NEAR_SAME = 0.35
+        /** Distance trend window that the camera TTC must agree with. */
+        const val TREND_MS = 1_200L
         const val QUIET_MS = 4_000L
         // Camera lane changes.
         const val LANE_M = 3.6
