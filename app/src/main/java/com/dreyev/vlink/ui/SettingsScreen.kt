@@ -360,6 +360,22 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                     )
                 }
             }
+            // ---- Posted speed limits (OpenStreetMap) ----
+            DashCard(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Speed limits from the map", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Shows the posted limit next to the speed gauge (with a red mark on the scale) and uses it in the average speed check, " +
+                                "road by road. Limits come from OpenStreetMap (© OpenStreetMap contributors): they can be missing or outdated, " +
+                                "and don't know work zones or variable signs, so the signs on the road always win. The map is downloaded " +
+                                "while driving, about 2 km at a time, and kept on the phone for 30 days.",
+                            color = C.textFaint, fontSize = 11.sp,
+                        )
+                    }
+                    Switch(settings.speedLimits, { v -> scope.launch { app.settingsRepo.setSpeedLimits(v) } }, colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
+            }
             // ---- Event clips (rear camera) ----
             run {
                 val ctx = androidx.compose.ui.platform.LocalContext.current

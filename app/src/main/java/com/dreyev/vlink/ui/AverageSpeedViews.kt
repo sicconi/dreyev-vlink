@@ -34,11 +34,13 @@ val LocalDriveExtra = androidx.compose.runtime.staticCompositionLocalOf<(@Compos
 fun AverageSpeedFor(app: com.dreyev.vlink.VLinkApp, modifier: Modifier = Modifier) {
     val avg by app.averageSpeed.status.collectAsState()
     val settings by app.settings.collectAsState()
+    val limit by app.averageSpeed.limit.collectAsState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     AverageSpeedCard(
-        avg, settings.units, settings.avgLimitKmh, settings.avgMarginKmh,
+        avg, settings.units, limit.first, settings.avgMarginKmh,
         onStart = { app.averageSpeed.start() }, onStop = { app.averageSpeed.stop() }, onClear = { app.averageSpeed.clear() },
-        onLimit = { v -> scope.launch { app.settingsRepo.setAvgLimitKmh(v) } },
+        onLimit = { v -> app.averageSpeed.setLimit(v); scope.launch { app.settingsRepo.setAvgLimitKmh(v) } },
+        limitFromMap = limit.second,
         modifier = modifier,
     )
 }
@@ -58,6 +60,8 @@ fun AverageSpeedCard(
     onClear: () -> Unit,
     onLimit: (Double) -> Unit,
     modifier: Modifier = Modifier,
+    /** The limit comes from OpenStreetMap (changes with the road while a section runs). */
+    limitFromMap: Boolean = false,
 ) {
     val color = when (st?.level) {
         SectionAverage.Level.OVER -> C.red
@@ -80,11 +84,17 @@ fun AverageSpeedCard(
             }
             // Posted limit, adjustable here; the margin is in Settings.
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Limit", color = C.textMuted, fontSize = 12.sp)
+                Text(if (limitFromMap) "Limit · map" else "Limit", color = if (limitFromMap) C.obd else C.textMuted, fontSize = 12.sp)
+                // From the map the value may be off the button grid (e.g. 45 mph): -/+ go to the next step.
+                val stepped = { dir: Int ->
+                    val n = limitKmh / step
+                    val r = Math.round(n).toDouble()
+                    (if (kotlin.math.abs(n - r) < 0.05) r + dir else if (dir > 0) Math.ceil(n) else Math.floor(n)) * step
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SmallButton("−") { onLimit(limitKmh - step) }
+                    SmallButton("−") { onLimit(stepped(-1)) }
                     Text(spd(limitKmh), color = C.text, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp))
-                    SmallButton("+") { onLimit(limitKmh + step) }
+                    SmallButton("+") { onLimit(stepped(1)) }
                 }
                 Text("+" + spd(marginKmh) + " " + u.speedUnit + " margin", color = C.textFaint, fontSize = 11.sp)
             }

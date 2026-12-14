@@ -284,6 +284,24 @@ class ScreenshotTest {
         }
     }
 
+    @Test fun speedLimitGauge() {
+        val now = System.currentTimeMillis()
+        val us = com.dreyev.vlink.obd.SpeedLimit(55 * 1.609344, true, "I 95", 1)
+        val eu = com.dreyev.vlink.obd.SpeedLimit(90.0, false, null, 2)
+        fun st(kmh: Double, l: com.dreyev.vlink.obd.SpeedLimit) = com.dreyev.vlink.obd.VehicleState(
+            speedKmh = com.dreyev.vlink.obd.Reading(kmh, com.dreyev.vlink.obd.Source.OBD, "0D", now),
+            speedLimit = com.dreyev.vlink.obd.Reading(l, com.dreyev.vlink.obd.Source.PHONE, "OSM", now),
+        )
+        paparazzi.snapshot {
+            VLinkTheme {
+                androidx.compose.foundation.layout.Row(Modifier.fillMaxSize().background(com.dreyev.vlink.ui.C.bg).padding(8.dp)) {
+                    com.dreyev.vlink.ui.EvSpeedGauge(st(100.0, us), UnitPrefs(), 184.dp)
+                    com.dreyev.vlink.ui.EvSpeedGauge(st(85.0, eu), UnitPrefs(UnitSystem.METRIC, TempUnit.C), 184.dp)
+                }
+            }
+        }
+    }
+
     @Test fun driverPanelWide() { wideDriver = true; driverPanel() }
     private var wideDriver = false
 

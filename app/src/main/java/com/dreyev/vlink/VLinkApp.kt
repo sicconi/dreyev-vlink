@@ -52,6 +52,7 @@ class VLinkApp : Application() {
     val alerts by lazy { com.dreyev.vlink.data.AudioAlerts(this) }
     /** Section (average speed camera) check: Start / Stop by the driver. */
     lateinit var averageSpeed: com.dreyev.vlink.data.AverageSpeedMonitor; private set
+    lateinit var speedLimits: com.dreyev.vlink.data.SpeedLimitMonitor; private set
     lateinit var clips: com.dreyev.vlink.data.ClipRecorder; private set
     lateinit var camera: com.dreyev.vlink.data.CameraHub; private set
     lateinit var vision: com.dreyev.vlink.data.LiveDetector; private set
@@ -93,6 +94,7 @@ class VLinkApp : Application() {
         driverCam = com.dreyev.vlink.data.DriverCam(this, camera)
         driverCam.speedKmh = { motion.speedKmh() ?: 0.0 }
         maneuvers = com.dreyev.vlink.data.ManeuverLogger(this, store, motion, scope, vision, driverCam)
+        speedLimits = com.dreyev.vlink.data.SpeedLimitMonitor(this, scope)
         averageSpeed = com.dreyev.vlink.data.AverageSpeedMonitor(this, scope)
         driverCam.monitor.onDriverEvent = { e -> maneuvers.reportDriver(e); alerts.driver(e) }
         driverCam.monitor.onStillClosed = { alerts.stillClosed() }

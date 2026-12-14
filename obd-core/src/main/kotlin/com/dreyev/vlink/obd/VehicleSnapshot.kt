@@ -66,6 +66,9 @@ object VehicleSnapshot {
         add("Longitudinal acceleration (+ = speeding up)", s.longitudinal(now)) { UnitPrefs.signedG(it) }
         add("Lateral acceleration (+ = right)", s.lateral(now)) { UnitPrefs.signedG(it) }
         add("Vertical acceleration", s.vertical()) { "${n(it, 2)} g" }
+        add("Posted speed limit (OpenStreetMap; may be outdated, no work zones)", s.speedLimit) { l ->
+            "${l.signValue} ${if (l.mph) "mph" else "km/h"}" + (l.road?.let { " on $it" } ?: "")
+        }
         add("GPS", s.gps) { g ->
             listOfNotNull(
                 "lat ${n(g.lat, 5)}, lon ${n(g.lon, 5)}",

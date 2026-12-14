@@ -109,6 +109,8 @@ data class VehicleState(
     val phoneAccel: Reading<Accel3>? = null,
     val gps: Reading<GpsFix>? = null,
     val gpsAccelMs2: Reading<Double>? = null,
+    /** Posted speed limit of the road the car is on, from OpenStreetMap (tag "OSM"). */
+    val speedLimit: Reading<SpeedLimit>? = null,
 
     // Estimated
     val speedDerivedLongG: Reading<Double>? = null,

@@ -169,6 +169,8 @@ fun Gauge(
     /** Value the colored arc grows from (e.g. 0 kW on a power gauge with a regen range). */
     origin: Double = min,
     modifier: Modifier = Modifier,
+    /** A red mark on the scale at this value (the posted speed limit). */
+    mark: Double? = null,
 ) {
     val f0 = ((origin - min) / (max - min)).coerceIn(0.0, 1.0).toFloat()
     val f = if (value == null) 0f else ((value - min) / (max - min)).coerceIn(0.0, 1.0).toFloat()
@@ -178,7 +180,13 @@ fun Gauge(
         Box(Modifier.size(size, h)) {
             Canvas(Modifier.size(size, h)) {
                 val k = this.size.width / 100f
-                scale(k, k, pivot = Offset.Zero) { drawGaugeArc(f, ticks, redFrom?.let { ((it - min) / (max - min)).toFloat() }, color, value != null, f0) }
+                scale(k, k, pivot = Offset.Zero) {
+                    drawGaugeArc(f, ticks, redFrom?.let { ((it - min) / (max - min)).toFloat() }, color, value != null, f0)
+                    mark?.let { m ->
+                        val a = -135f + 270f * ((m - min) / (max - min)).coerceIn(0.0, 1.0).toFloat()
+                        drawLine(C.red, pt(a, 49f), pt(a, 35f), 2.6f, StrokeCap.Round)
+                    }
+                }
             }
             Column(
                 Modifier.fillMaxWidth().padding(top = size * 0.36f),

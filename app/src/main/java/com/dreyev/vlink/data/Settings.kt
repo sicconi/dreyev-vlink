@@ -37,6 +37,8 @@ data class AppSettings(
     val eventClips: Boolean = false,
     /** Road camera runs during every trip, whatever page is open, for near-miss detection. On by default. */
     val roadCamera: Boolean = true,
+    /** Posted speed limits from OpenStreetMap: sign on the speed gauge, limit for the average check. On by default. */
+    val speedLimits: Boolean = true,
     /** In-cabin (front) camera for driver attention, alongside the road camera. */
     val cabinCamera: Boolean = false,
     /** Shortest eye closure counted as a microsleep, seconds (1-4, steps of 0.5). */
@@ -90,6 +92,7 @@ class SettingsRepository(private val context: Context) {
         val satellite = booleanPreferencesKey("map_satellite")
         val clips = booleanPreferencesKey("event_clips")
         val roadCamera = booleanPreferencesKey("road_camera")
+        val speedLimits = booleanPreferencesKey("speed_limits")
         val cabinCamera = booleanPreferencesKey("cabin_camera")
         val microsleepS = androidx.datastore.preferences.core.doublePreferencesKey("microsleep_s")
         val avgLimitKmh = androidx.datastore.preferences.core.doublePreferencesKey("avg_limit_kmh")
@@ -126,6 +129,7 @@ class SettingsRepository(private val context: Context) {
             mapSatellite = this[K.satellite] ?: false,
             eventClips = this[K.clips] ?: false,
             roadCamera = this[K.roadCamera] ?: true,
+            speedLimits = this[K.speedLimits] ?: true,
             cabinCamera = this[K.cabinCamera] ?: false,
             microsleepS = (this[K.microsleepS] ?: 1.5).coerceIn(1.0, 4.0),
             avgLimitKmh = this[K.avgLimitKmh] ?: (65 * 1.609344),
@@ -162,6 +166,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setMapSatellite(v: Boolean) = context.dataStore.edit { it[K.satellite] = v }
     suspend fun setEventClips(v: Boolean) = context.dataStore.edit { it[K.clips] = v }
     suspend fun setRoadCamera(v: Boolean) = context.dataStore.edit { it[K.roadCamera] = v }
+    suspend fun setSpeedLimits(v: Boolean) = context.dataStore.edit { it[K.speedLimits] = v }
     suspend fun setCabinCamera(v: Boolean) = context.dataStore.edit { it[K.cabinCamera] = v }
     suspend fun setAlert(kind: String, v: Boolean) = context.dataStore.edit {
         it[when (kind) { "distracted" -> K.alertDistracted; "drowsy" -> K.alertDrowsy; else -> K.alertSpeed }] = v

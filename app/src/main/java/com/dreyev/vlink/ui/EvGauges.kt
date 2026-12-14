@@ -1,6 +1,8 @@
 package com.dreyev.vlink.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,11 +80,52 @@ fun EvSpeedGauge(s: VehicleState, u: UnitPrefs, size: Dp) {
     val kmh = s.speedKmh?.value ?: s.gps?.value?.speedKmh
     val src = s.speedKmh?.source ?: s.gps?.let { Source.PHONE }
     val tag = s.speedKmh?.let { if (it.source == Source.OBD) "0D" else it.tag } ?: "GPS"
-    Gauge(
-        value = kmh?.let { u.speed(it) }, size = size, label = "Speed", unit = u.speedUnit, source = src, sourceTag = tag,
-        min = 0.0, max = if (u.speedUnit == "mph") 120.0 else 200.0, ticks = 6, display = h.speed,
-        sub = s.gps?.value?.speedKmh?.let { "GPS " + u.fmtSpeed(it, 1) },
-    )
+    val limit = s.speedLimit?.takeIf { it.isFresh(maxAgeMs = 5_000) }?.value
+    // Arc amber above the posted limit, red 10 mph / 15 km/h over it.
+    val color = when {
+        limit == null || kmh == null -> C.obd
+        kmh > limit.kmh + (if (u.imperial) 16.1 else 15.0) -> C.red
+        kmh > limit.kmh + 1.0 -> Color(0xFFFFA726)
+        else -> C.obd
+    }
+    Box(Modifier.width(size)) {
+        Gauge(
+            value = kmh?.let { u.speed(it) }, size = size, label = "Speed", unit = u.speedUnit, source = src, sourceTag = tag,
+            min = 0.0, max = if (u.speedUnit == "mph") 120.0 else 200.0, ticks = 6, display = h.speed,
+            sub = s.gps?.value?.speedKmh?.let { "GPS " + u.fmtSpeed(it, 1) },
+            color = color, mark = limit?.let { u.speed(it.kmh) },
+        )
+        if (limit != null) SpeedLimitSign(limit, u, size * 0.24f, Modifier.align(Alignment.TopEnd))
+    }
+}
+
+/**
+ * The posted limit as a road sign: US style (white rectangle, "SPEED LIMIT") when the map gives
+ * mph, else a red ring. The number is shown in the app's units. "© OSM" credits the map.
+ */
+@Composable
+fun SpeedLimitSign(limit: com.dreyev.vlink.obd.SpeedLimit, u: UnitPrefs, w: Dp, modifier: Modifier = Modifier) {
+    val n = Math.round(u.speed(limit.kmh)).toString()
+    Column(modifier.semantics { contentDescription = "Speed limit $n ${u.speedUnit}, from OpenStreetMap" }, horizontalAlignment = Alignment.CenterHorizontally) {
+        if (limit.mph) {
+            Column(
+                Modifier.width(w).background(Color.White, androidx.compose.foundation.shape.RoundedCornerShape(w * 0.1f))
+                    .border(w * 0.04f, Color.Black, androidx.compose.foundation.shape.RoundedCornerShape(w * 0.1f)).padding(vertical = w * 0.05f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("SPEED", color = Color.Black, fontSize = (w.value * 0.16f).sp, lineHeight = (w.value * 0.17f).sp, fontWeight = FontWeight.Bold)
+                Text("LIMIT", color = Color.Black, fontSize = (w.value * 0.16f).sp, lineHeight = (w.value * 0.17f).sp, fontWeight = FontWeight.Bold)
+                Text(n, color = Color.Black, fontSize = (w.value * 0.38f).sp, lineHeight = (w.value * 0.4f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        } else {
+            Box(
+                Modifier.size(w).background(Color.White, androidx.compose.foundation.shape.CircleShape)
+                    .border(w * 0.11f, Color(0xFFD32F2F), androidx.compose.foundation.shape.CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Text(n, color = Color.Black, fontSize = (w.value * (if (n.length > 2) 0.3f else 0.38f)).sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+        }
+        Text("© OSM", color = C.textFaint, fontSize = 8.sp, maxLines = 1)
+    }
 }
 
 /**
