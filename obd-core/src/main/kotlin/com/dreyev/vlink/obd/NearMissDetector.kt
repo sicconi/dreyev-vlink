@@ -78,8 +78,10 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
     }
     private var brake: Brake? = null
 
-    private class Swerve(val startMs: Long, val side: Int, val speedKmh: Double, val ttcBefore: Lead) {
+    private class Swerve(val startMs: Long, val side: Int, val speedKmh: Double, val ttcBefore: Lead, val baseDps: Double) {
         var peakYawDev = 0.0; var endMs = startMs
+        /** Heading change against the road's turn rate before the swerve (°): near 0 when we steered out and back. */
+        var netDeg = 0.0; var lastT = startMs
     }
     private var swerve: Swerve? = null
 
@@ -238,18 +240,22 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
             if (abs(yawDev) >= SWERVE_DPS && v >= SWERVE_MIN_KMH && !s.phoneMoving && s.timeMs >= quietUntil) {
                 val before = closest(s.timeMs - 2_500, s.timeMs)
                 if ((before.ttcS ?: 99.0) <= SWERVE_TTC_S) {
-                    swerve = Swerve(s.timeMs, sign(yawDev).toInt(), v, before).also { it.peakYawDev = yawDev }
+                    swerve = Swerve(s.timeMs, sign(yawDev).toInt(), v, before, s.yawDps - yawDev).also { it.peakYawDev = yawDev }
                     close = null; closeRun = 0   // the swerve is the reaction to it
                 }
             }
             return
         }
         if (abs(yawDev) > abs(sw.peakYawDev)) sw.peakYawDev = yawDev
+        sw.netDeg += (s.yawDps - sw.baseDps) * (s.timeMs - sw.lastT) / 1000.0; sw.lastT = s.timeMs
         if (abs(yawDev) >= SWERVE_DPS / 2) sw.endMs = s.timeMs
         if (s.timeMs - sw.endMs >= POST_MS) { finishSwerve(sw); swerve = null }
     }
 
     private fun finishSwerve(sw: Swerve) {
+        // A swerve steers away and back, so the heading ends up about where it was. A lasting change
+        // is the road bending (Dec 13: an S-shaped exit ramp, -55° in 4 s, read as a swerve).
+        if (abs(sw.netDeg) > SWERVE_MAX_NET_DEG) { trace("near-miss: swerve-like turn not reported (heading changed %.0f°: the road)".format(sw.netDeg)); return }
         val crossing = crossings.firstOrNull { !it.claimed && it.tMs in (sw.startMs - 1_000)..(sw.endMs + POST_MS) }
         if (crossing != null) { if (!crossing.finalized) finalizeCrossing(crossing); crossing.claimed = true }
         trace("near-miss: evasive swerve ${if (sw.side > 0) "left" else "right"}, peak %.1f °/s, ttc before %s".format(sw.peakYawDev, f(sw.ttcBefore.ttcS)))
@@ -640,6 +646,8 @@ class NearMissDetector(private val onEvent: (ManeuverEvent) -> Unit) {
         const val SWERVE_DPS = 6.0
         const val SWERVE_MIN_KMH = 30.0
         const val SWERVE_TTC_S = 1.8
+        /** Heading change over a swerve beyond which it is a bend in the road, not a swerve. */
+        const val SWERVE_MAX_NET_DEG = 20.0
         // Close call with no reaction.
         const val CLOSE_TTC_S = 1.0
         const val CLOSE_MAX_M = 30.0

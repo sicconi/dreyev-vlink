@@ -272,4 +272,14 @@ class NearMissDetectorTest {
         d.finish()
         assertTrue(out.none { it.type == ManeuverType.HARD_BRAKE }, "$out")
     }
+
+    @Test
+    fun sCurveRampWithACarAheadIsNotASwerve() {
+        // Dec 13: exit ramp turning left (+8 °/s), then right (-15 °/s) for 4 s, a car close ahead.
+        val ev = run(16.0, World(36 / 3.6, leadGap = 12.0, leadV = 36 / 3.6)) { t, w ->
+            if (t >= 4.0 && t < 4.05) w.leadV = 26 / 3.6
+            w.yaw = when { t < 6.0 -> 8.0; t < 10.0 -> -15.0; else -> 0.0 }
+        }
+        assertTrue(ev.none { it.type == ManeuverType.EVASIVE_SWERVE }, "$ev")
+    }
 }
