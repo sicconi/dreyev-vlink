@@ -138,6 +138,16 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     @Volatile private var gpu = false
     private var loadedGpu = false                         // exec thread only: what was asked when loaded
     private var gpuFailed = false                         // exec thread only
+    /**
+     * The detector on the GPU (LiteRT), when the GPU setting is on. It is tried after the CPU has
+     * run [CPU_SAMPLES] frames, timed for [TRIAL_FRAMES], and kept only if clearly faster than the
+     * CPU; otherwise the CPU stays for this camera run. Exec thread only.
+     */
+    private var gpuDet: RoadDetector? = null
+    private var gpuTrial = 0
+    private var gpuVerdict: String? = null                // why the CPU is used despite the setting
+    private val cpuMs = ArrayList<Long>()
+    private val gpuMs = ArrayList<Long>()
 
     @Volatile private var lanesOn = true
     /** Lane lines on or off (off saves the lane model's work). */
@@ -191,6 +201,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
      * come out upright.
      */
     fun start(user: String, rotation: Int) {
+        main.removeCallbacks(shutdown)
         users += user
         pageOpen = USER_PAGE in users
         if (analysis != null) { if (user == USER_PAGE) setRotation(rotation); return }
@@ -213,16 +224,29 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         AppLog.event("vision: started for $users")
     }
 
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val shutdown = Runnable { if (users.isEmpty()) shutDown() }
+
+    /**
+     * Main thread. When the page closes, the camera and models are kept for [PAGE_GRACE_MS]: the
+     * page is rebuilt on every rotation and tab switch, and reloading the models each time cost
+     * more than keeping them (Dec 13 log: ~10 restarts in 3 min).
+     */
     fun stop(user: String) {
         if (!users.remove(user)) return
         pageOpen = USER_PAGE in users
         if (users.isNotEmpty()) { AppLog.event("vision: $user done, still running for $users"); return }
+        main.removeCallbacks(shutdown)
+        if (user == USER_PAGE) main.postDelayed(shutdown, PAGE_GRACE_MS) else shutDown()
+    }
+
+    private fun shutDown() {
         val ia = analysis ?: return
         analysis = null
         ia.clearAnalyzer()
         hub.detach(KEY)
         resetLanes(close = true)
-        exec.execute { tracker.clear(); cutIn.clear(); laneFinder.reset(); detector?.close(); detector = null; lastT = 0; fps = 0f; lastCpuMs = -1 }
+        exec.execute { tracker.clear(); cutIn.clear(); laneFinder.reset(); closeDetectors(); gpuVerdict = null; lastT = 0; fps = 0f; lastCpuMs = -1 }
         _frame.value = null
         _running.value = false
         AppLog.event("vision: stopped")
@@ -291,9 +315,10 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         val t0 = SystemClock.uptimeMillis()
         if (!pageOpen && t0 - lastAnalyzedT < 1000 / BACKGROUND_FPS) return
         lastAnalyzedT = t0
-        if (detector != null && loadedAccurate != accurate) { detector?.close(); detector = null; tracker.clear(); lastT = 0 }
+        if ((detector != null || gpuDet != null) && loadedAccurate != accurate) { closeDetectors(); gpuVerdict = null; tracker.clear(); lastT = 0 }
         val gpuNow = gpu
-        val det = detector ?: createDetector(img)
+        if (!gpuNow && gpuDet != null) { closeGpuDet(); AppLog.event("vision: detector back on the CPU (GPU setting off)") }
+        if (!gpuNow) gpuVerdict = null
         // Focal length in pixels: the frame's long side spans the part of the sensor it was cut
         // from (a 4:3 frame from a wider sensor drops the sides). Doesn't depend on rotation.
         val long = max(img.width, img.height).toFloat(); val short = kotlin.math.min(img.width, img.height).toFloat()
@@ -304,14 +329,13 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         val bmp = pool.upright(img)
         val t = SystemClock.uptimeMillis()
         Perf.add(Perf.K.ROAD_PREP, t - tPrep)
-        val result = det.detectForVideo(BitmapImageBuilder(bmp).build(), t)
+        val raw = detectBoxes(img, bmp, t, gpuNow)
         val inferMs = (SystemClock.uptimeMillis() - t).toInt()
         Perf.add(Perf.K.ROAD_MODEL, inferMs.toLong())
+        Perf.roadOn = if (gpuDet != null) (if (gpuTrial < TRIAL_FRAMES) "GPU trial" else "GPU") else "CPU"
         val w = bmp.width.toFloat(); val h = bmp.height.toFloat()
-        val boxes = result.detections().mapNotNull { d ->
-            val c = d.categories().firstOrNull() ?: return@mapNotNull null
-            val r = d.boundingBox()
-            val b = VisionBox(r.left.coerceAtLeast(0f), r.top.coerceAtLeast(0f), r.right.coerceAtMost(w), r.bottom.coerceAtMost(h), c.categoryName(), c.score())
+        val boxes = raw.mapNotNull { r ->
+            val b = VisionBox(r.left.coerceAtLeast(0f), r.top.coerceAtLeast(0f), r.right.coerceAtMost(w), r.bottom.coerceAtMost(h), r.label, r.score)
             // Our own hood or dash seen as a "car": very wide and sitting on the bottom edge.
             if (b.bottom >= h - 2f && b.width > w * 0.7f) null else b
         }
@@ -332,7 +356,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         lastT = t
         if (t - loadAt >= 2_000) { load = sampleLoad(t); loadAt = t }
         _frame.value = Frame(bmp, vehicles, fps, inferMs, img.width, img.height, if (loadedAccurate) 448 else 320, loadedAccurate, load,
-            when { !loadedGpu -> "CPU"; gpuFailed -> "CPU (no GPU)"; else -> "GPU" }, lanes,
+            when { gpuDet != null -> gpuDet!!.processor; gpuNow && gpuVerdict != null -> "CPU ($gpuVerdict)"; else -> "CPU" }, lanes,
             laneRes?.overlay, laneRes?.rect, when {
                 !lanesOn -> "lanes off"
                 laneRes != null -> "lanes ${laneModel.processor} ${laneRes.ms} ms" + (if (laneRate > 0f) ", %.0f/s".format(laneRate) else "") + (lanePacer.reason?.let { " ($it)" } ?: "") +
@@ -353,6 +377,64 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         for (i in lum.indices) { val c = lum[i]; lum[i] = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8 }
         return laneFinder.update(lum, sw, sh).scaled(bmp.width / sw.toFloat())
     }
+
+    private fun closeGpuDet() { gpuDet?.close(); gpuDet = null; gpuTrial = 0; gpuMs.clear(); Perf.roadOn = null }
+    private fun closeDetectors() { detector?.close(); detector = null; closeGpuDet(); cpuMs.clear() }
+
+    /** Boxes from the GPU detector when it's in use, else MediaPipe on the CPU. Exec thread. */
+    private fun detectBoxes(img: ImageProxy, bmp: Bitmap, t: Long, gpuNow: Boolean): List<VisionBox> {
+        // Time to try the GPU: the CPU has a baseline and nothing has ruled the GPU out yet.
+        if (gpuNow && gpuDet == null && gpuVerdict == null && cpuMs.size >= CPU_SAMPLES && _gpuCrashed.value == null) {
+            markGpu("detector")
+            try {
+                gpuDet = RoadDetector(context, loadedAccurate, VehicleTracker.KINDS.keys)
+                gpuTrial = 0; gpuMs.clear()
+                AppLog.event("vision: trying the detector on the ${gpuDet!!.processor} (CPU takes ${median(cpuMs)} ms)")
+            } catch (e: Throwable) {
+                markGpu(null)
+                gpuVerdict = "no GPU"
+                AppLog.error("vision: detector can't run on the GPU, staying on the CPU", e)
+            }
+        }
+        val g = gpuDet
+        if (g != null) {
+            val t0 = SystemClock.uptimeMillis()
+            val out = try { g.detect(bmp, MIN_SCORE, 20) } catch (e: Throwable) {
+                AppLog.error("vision: GPU detector failed, back to the CPU", e)
+                closeGpuDet(); markGpu(null); gpuVerdict = "GPU error"
+                null
+            }
+            if (out != null) {
+                val ms = SystemClock.uptimeMillis() - t0
+                if (gpuTrial < TRIAL_FRAMES) {
+                    if (++gpuTrial > WARMUP_FRAMES) gpuMs += ms
+                    if (gpuTrial == TRIAL_FRAMES) {
+                        val gm = median(gpuMs); val cm = median(cpuMs)
+                        markGpu(null)
+                        if (gm <= cm * GPU_FASTER) {
+                            AppLog.event("vision: detector stays on the ${g.processor}: $gm ms vs CPU $cm ms")
+                            detector?.close(); detector = null
+                        } else {
+                            AppLog.event("vision: GPU is not faster ($gm ms vs CPU $cm ms): detector back on the CPU")
+                            closeGpuDet(); gpuVerdict = "GPU slower"
+                        }
+                    }
+                }
+                return out
+            }
+        }
+        val det = detector ?: createDetector(img)
+        val t0 = SystemClock.uptimeMillis()
+        val result = det.detectForVideo(BitmapImageBuilder(bmp).build(), t)
+        if (gpuNow && gpuDet == null && gpuVerdict == null) { cpuMs += SystemClock.uptimeMillis() - t0; if (cpuMs.size > 60) cpuMs.removeAt(0) }
+        return result.detections().mapNotNull { d ->
+            val c = d.categories().firstOrNull() ?: return@mapNotNull null
+            val r = d.boundingBox()
+            VisionBox(r.left, r.top, r.right, r.bottom, c.categoryName(), c.score())
+        }
+    }
+
+    private fun median(l: List<Long>): Long = if (l.isEmpty()) 0 else l.sorted()[l.size / 2]
 
     /**
      * The GPU runs the float16 models (the int8 ones are made for the CPU). If the phone's GPU
@@ -407,6 +489,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     companion object {
         const val USER_PAGE = "page"
         const val USER_TRIP = "trip"
+        const val PAGE_GRACE_MS = 8_000L
         /** Frame rate cap while only a trip uses the camera (TTC needs ~10/s). */
         const val BACKGROUND_FPS = 12
         private const val KEY = "vision"
@@ -416,5 +499,11 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         private const val MODEL_GPU = "efficientdet_lite0_fp16.tflite"
         private const val MODEL_ACCURATE_GPU = "efficientdet_lite2_fp16.tflite"
         private const val MIN_SCORE = 0.35f
+        /** CPU frames timed before the GPU is tried, GPU frames timed (the first few warm up). */
+        private const val CPU_SAMPLES = 20
+        private const val TRIAL_FRAMES = 25
+        private const val WARMUP_FRAMES = 5
+        /** The GPU is kept when it takes at most this share of the CPU's time. */
+        private const val GPU_FASTER = 0.85
     }
 }

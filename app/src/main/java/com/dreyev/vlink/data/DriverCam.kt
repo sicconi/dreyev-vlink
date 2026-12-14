@@ -83,6 +83,7 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
     fun setRotation(rotation: Int) { analysis?.let { if (it.targetRotation != rotation) it.targetRotation = rotation } }
 
     fun start(user: String, rotation: Int) {
+        main.removeCallbacks(shutdown)
         users += user
         if (analysis != null) { setRotation(rotation); return }
         _error.value = null
@@ -104,8 +105,17 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
         AppLog.event("driver cam: started for $users")
     }
 
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val shutdown = Runnable { if (users.isEmpty()) shutDown() }
+
+    /** Main thread. After the page closes the camera and model stay for a few seconds (rotation, tab switch). */
     fun stop(user: String) {
         if (!users.remove(user) || users.isNotEmpty()) return
+        main.removeCallbacks(shutdown)
+        if (user == USER_PAGE) main.postDelayed(shutdown, LiveDetector.PAGE_GRACE_MS) else shutDown()
+    }
+
+    private fun shutDown() {
         val ia = analysis ?: return
         analysis = null
         ia.clearAnalyzer()

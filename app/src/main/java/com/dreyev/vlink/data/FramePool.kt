@@ -71,6 +71,9 @@ object Perf {
 
     @Synchronized fun add(k: K, ms: Long) { sums[k.ordinal] += ms; counts[k.ordinal]++ }
 
+    /** Where the road model runs now ("CPU", "GPU"), shown after its timing. */
+    @Volatile var roadOn: String? = null
+
     private var lastWall = 0L
     private var lastCpu = -1L
 
@@ -84,7 +87,8 @@ object Perf {
         val s = periodMs / 1000.0
         val parts = K.entries.filter { counts[it.ordinal] > 0 }.map {
             val n = counts[it.ordinal]
-            "%s %.1f/s %.0f ms".format(java.util.Locale.US, it.label, n / s, sums[it.ordinal].toDouble() / n)
+            "%s %.1f/s %.0f ms".format(java.util.Locale.US, it.label, n / s, sums[it.ordinal].toDouble() / n) +
+                (if (it == K.ROAD_MODEL) roadOn?.let { r -> " ($r)" } ?: "" else "")
         }
         sums.fill(0); counts.fill(0)
         val pm = context.getSystemService(android.os.PowerManager::class.java)
