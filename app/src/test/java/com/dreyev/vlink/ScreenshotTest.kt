@@ -309,13 +309,13 @@ class ScreenshotTest {
         val st = com.dreyev.vlink.obd.DriverState(
             0, com.dreyev.vlink.obd.Attention.DISTRACTED, true, false, false, 2.4, 2.4, 3.1, 0.04, 15.0, 160.0, 0, -22.0, -18.0, 0.12, 0.55, yawns15Min = 1, mouthOpen = 0.62, yawning = true, kss = 6.8, eyeLeft = 0.1, eyeRight = 0.7,
         )
-        val bmp = android.graphics.Bitmap.createBitmap(180, 240, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF505860.toInt()) }
+        val bmp = fakeCabinFrame()
         val eyes = listOf(0.35f to 0.42f, 0.42f to 0.40f, 0.48f to 0.42f, 0.58f to 0.42f, 0.64f to 0.40f, 0.70f to 0.42f)
         if (wideDriver) {
             paparazzi.snapshot {
                 VLinkTheme {
                     Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF2A3A4A))) {
-                        com.dreyev.vlink.ui.DriverPanelContent(st, com.dreyev.vlink.data.DriverCam.View(bmp, eyes, null, 18, 10f, listOf(0.5f to 0.55f, 0.68f to 0.57f, 0.52f to 0.38f, 0.42f to 0.62f), eyes.take(3), eyes.drop(3), android.graphics.RectF(0.42f, 0.66f, 0.6f, 0.78f)), null, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(8.dp), wide = true)
+                        com.dreyev.vlink.ui.DriverPanelContent(st, com.dreyev.vlink.data.DriverCam.View(bmp, eyes, android.graphics.RectF(0.30f, 0.28f, 0.74f, 0.80f), 18, 10f, listOf(0.5f to 0.55f, 0.68f to 0.57f, 0.52f to 0.38f, 0.42f to 0.62f), eyes.take(3), eyes.drop(3), android.graphics.RectF(0.42f, 0.66f, 0.6f, 0.78f)), null, Modifier.align(androidx.compose.ui.Alignment.BottomCenter).padding(8.dp), wide = true)
                     }
                 }
             }
@@ -324,7 +324,7 @@ class ScreenshotTest {
         paparazzi.snapshot {
             VLinkTheme {
                 Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black)) {
-                    com.dreyev.vlink.ui.DriverPanelContent(st, com.dreyev.vlink.data.DriverCam.View(bmp, eyes, null, 18, 10f, listOf(0.5f to 0.55f, 0.68f to 0.57f, 0.52f to 0.38f, 0.42f to 0.62f), eyes.take(3), eyes.drop(3), android.graphics.RectF(0.42f, 0.66f, 0.6f, 0.78f)), null, Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(8.dp))
+                    com.dreyev.vlink.ui.DriverPanelContent(st, com.dreyev.vlink.data.DriverCam.View(bmp, eyes, android.graphics.RectF(0.30f, 0.28f, 0.74f, 0.80f), 18, 10f, listOf(0.5f to 0.55f, 0.68f to 0.57f, 0.52f to 0.38f, 0.42f to 0.62f), eyes.take(3), eyes.drop(3), android.graphics.RectF(0.42f, 0.66f, 0.6f, 0.78f)), null, Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(8.dp))
                 }
             }
         }
@@ -433,14 +433,23 @@ class ScreenshotTest {
         paparazzi.snapshot { VLinkTheme { com.dreyev.vlink.ui.LicensesScreen {} } }
     }
 
+    /** A 360x480 cabin frame with a face-like oval in it. */
+    private fun fakeCabinFrame() = android.graphics.Bitmap.createBitmap(360, 480, android.graphics.Bitmap.Config.ARGB_8888).apply {
+        eraseColor(0xFF303840.toInt())
+        val c = android.graphics.Canvas(this)
+        val p = android.graphics.Paint().apply { isAntiAlias = true; color = 0xFFC8A088.toInt() }
+        c.drawOval(android.graphics.RectF(0.30f * 360, 0.28f * 480, 0.74f * 360, 0.80f * 480), p)
+        p.color = 0xFF202020.toInt(); c.drawRect(0.28f * 360, 0.22f * 480, 0.76f * 360, 0.34f * 480, p)
+    }
+
     /** The driver panel as the Camera page shows it, with made-up readings. */
     private val fakeDriver: @androidx.compose.runtime.Composable (Modifier, Boolean) -> Unit = { m, wide ->
         val st = com.dreyev.vlink.obd.DriverState(
             0, com.dreyev.vlink.obd.Attention.DISTRACTED, true, false, false, 2.4, 2.4, 3.1, 0.04, 15.0, 160.0, 0, -22.0, -18.0, 0.12, 0.55, yawns15Min = 1, mouthOpen = 0.62, yawning = true, kss = 6.8, eyeLeft = 0.1, eyeRight = 0.7,
         )
-        val bmp = android.graphics.Bitmap.createBitmap(180, 240, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF505860.toInt()) }
+        val bmp = fakeCabinFrame()
         val eyes = listOf(0.35f to 0.42f, 0.42f to 0.40f, 0.48f to 0.42f, 0.58f to 0.42f, 0.64f to 0.40f, 0.70f to 0.42f)
-        com.dreyev.vlink.ui.DriverPanelContent(st, com.dreyev.vlink.data.DriverCam.View(bmp, eyes, null, 18, 10f, listOf(0.5f to 0.55f, 0.68f to 0.57f, 0.52f to 0.38f, 0.42f to 0.62f), eyes.take(3), eyes.drop(3), android.graphics.RectF(0.42f, 0.66f, 0.6f, 0.78f)), null, m, wide)
+        com.dreyev.vlink.ui.DriverPanelContent(st, com.dreyev.vlink.data.DriverCam.View(bmp, eyes, android.graphics.RectF(0.30f, 0.28f, 0.74f, 0.80f), 18, 10f, listOf(0.5f to 0.55f, 0.68f to 0.57f, 0.52f to 0.38f, 0.42f to 0.62f), eyes.take(3), eyes.drop(3), android.graphics.RectF(0.42f, 0.66f, 0.6f, 0.78f)), null, m, wide)
     }
 
     @Test fun cameraPage() {

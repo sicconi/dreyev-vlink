@@ -24,6 +24,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -434,15 +435,29 @@ fun DriverPanelContent(
     val small = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 11.sp, lineHeight = 13.sp)
     @Composable fun line(t: String, color: Color = Color.White, lines: Int = 1, style: androidx.compose.ui.text.TextStyle = small) =
         Text(t, style = style.copy(color = color), minLines = lines, maxLines = lines, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-    @Composable fun face(m: Modifier) = Box(m, contentAlignment = Alignment.Center) {
+    // The face fills its box: the picture is cropped to a window around the face (smoothed so it
+    // doesn't jitter), instead of fitting the whole cabin frame with black around it.
+    val crop = remember { FloatArray(4) { Float.NaN } }   // window x, y, w, h in bitmap pixels
+    @Composable fun face(m: Modifier) = androidx.compose.foundation.layout.BoxWithConstraints(m.clipToBounds(), contentAlignment = Alignment.Center) {
             if (v != null) {
                 val bmp = v.bitmap
-                Box(
-                    Modifier.aspectRatio(bmp.width.toFloat() / bmp.height, matchHeightConstraintsFirst = bmp.height >= bmp.width)
-                        .graphicsLayer { scaleX = -1f },   // mirrored, like a selfie
-                ) {
-                    androidx.compose.foundation.Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize())
-                    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val bw = bmp.width.toFloat(); val bh = bmp.height.toFloat()
+                val slot = if (constraints.hasBoundedWidth && constraints.hasBoundedHeight && constraints.maxHeight > 0)
+                    constraints.maxWidth.toFloat() / constraints.maxHeight else bw / bh
+                val target = faceWindow(v.faceBox, bw, bh, slot)
+                if (crop[0].isNaN() || kotlin.math.abs(crop[2] / crop[3] - slot) > 0.01f) target.copyInto(crop)
+                else for (i in 0..3) crop[i] += (target[i] - crop[i]) * 0.35f
+                val (wx, wy, ww, wh) = crop.toList()
+                val image = remember(bmp) { bmp.asImageBitmap() }
+                androidx.compose.foundation.Canvas(Modifier.fillMaxSize().graphicsLayer { scaleX = -1f }) {   // mirrored, like a selfie
+                    val kx = size.width / ww; val ky = size.height / wh
+                    fun fx(x: Float) = (x * bw - wx) * kx
+                    fun fy(y: Float) = (y * bh - wy) * ky
+                    drawImage(
+                        image, dstOffset = androidx.compose.ui.unit.IntOffset((-wx * kx).toInt(), (-wy * ky).toInt()),
+                        dstSize = androidx.compose.ui.unit.IntSize((bw * kx).toInt(), (bh * ky).toInt()),
+                        filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium,
+                    )
                         // Eye points: green = eyes open, red = closed (this frame).
                         // Each eye by its own score, to check one eye at a time (e.g. with the head turned).
                         fun eyeColor(score: Double?, level: Double) = when {
@@ -451,17 +466,17 @@ fun DriverPanelContent(
                             else -> Color(0xFF4CD964)
                         }
                         val cl = eyeColor(st?.eyeLeft, st?.closedLevelLeft ?: 1.0); val cr = eyeColor(st?.eyeRight, st?.closedLevelRight ?: 1.0)
-                        v.eyeLeft.forEach { (x, y) -> drawCircle(cl, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)) }
-                        v.eyeRight.forEach { (x, y) -> drawCircle(cr, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(x * size.width, y * size.height)) }
+                        v.eyeLeft.forEach { (x, y) -> drawCircle(cl, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(fx(x), fy(y))) }
+                        v.eyeRight.forEach { (x, y) -> drawCircle(cr, 2.dp.toPx(), androidx.compose.ui.geometry.Offset(fx(x), fy(y))) }
                         // Mouth: amber ring while open wide, red during a yawn.
                         val mo = st?.mouthOpen ?: 0.0
                         val mb = v.mouth
                         if (mb != null && st?.face == true && (st.yawning || mo >= com.dreyev.vlink.obd.DriverMonitor.YAWN_OPEN)) {
                             val pad = 0.25f
-                            val w = (mb.right - mb.left) * size.width; val h = (mb.bottom - mb.top) * size.height
+                            val w = fx(mb.right) - fx(mb.left); val h = fy(mb.bottom) - fy(mb.top)
                             drawOval(
                                 if (st.yawning) TtcRed else TtcAmber,
-                                topLeft = androidx.compose.ui.geometry.Offset(mb.left * size.width - w * pad, mb.top * size.height - h * pad),
+                                topLeft = androidx.compose.ui.geometry.Offset(fx(mb.left) - w * pad, fy(mb.top) - h * pad),
                                 size = androidx.compose.ui.geometry.Size(w * (1 + 2 * pad), h * (1 + 2 * pad)),
                                 style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()),
                             )
@@ -469,8 +484,8 @@ fun DriverPanelContent(
                         // Facing direction: one arrow out of the face from the nose; green = on the road,
                         // amber = looking away, red = away too long.
                         if (v.axes.size == 4) {
-                            val o = androidx.compose.ui.geometry.Offset(v.axes[0].first * size.width, v.axes[0].second * size.height)
-                            val e = androidx.compose.ui.geometry.Offset(v.axes[3].first * size.width, v.axes[3].second * size.height)
+                            val o = androidx.compose.ui.geometry.Offset(fx(v.axes[0].first), fy(v.axes[0].second))
+                            val e = androidx.compose.ui.geometry.Offset(fx(v.axes[3].first), fy(v.axes[3].second))
                             val col = when {
                                 st?.attention == com.dreyev.vlink.obd.Attention.DISTRACTED -> TtcRed
                                 st?.onRoad == false -> TtcAmber
@@ -480,7 +495,6 @@ fun DriverPanelContent(
                             drawLine(col, o, e, 3.dp.toPx(), androidx.compose.ui.graphics.StrokeCap.Round)
                             drawCircle(col, 3.5.dp.toPx(), e)
                         }
-                    }
                 }
             }
     }
@@ -538,9 +552,17 @@ fun DriverPanelContent(
         verticalArrangement = Arrangement.spacedBy(if (short) 1.dp else 4.dp),
     ) {
         if (!short) Text("Driver", color = Color(0xFFB0B0B0), fontSize = 11.sp)
-        face(Modifier.fillMaxWidth().height(if (short) 54.dp else 110.dp))
-        Box(Modifier.fillMaxWidth().height(if (short) 42.dp else 64.dp), contentAlignment = Alignment.Center) {
-            if (st != null) LookDial(st, Modifier.size(if (short) 42.dp else 64.dp))
+        if (short) {
+            // Low screens: face and dial side by side, so the face gets a taller, squarer box.
+            Row(Modifier.fillMaxWidth().height(76.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                face(Modifier.weight(1f).fillMaxHeight())
+                Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) { if (st != null) LookDial(st, Modifier.size(42.dp)) }
+            }
+        } else {
+            face(Modifier.fillMaxWidth().height(110.dp))
+            Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
+                if (st != null) LookDial(st, Modifier.size(64.dp))
+            }
         }
         line(title, titleColor, 2, titleStyle)
         KssBar(st?.kss)
@@ -555,6 +577,31 @@ fun DriverPanelContent(
 }
 
 private val WIDE_H = 108.dp
+
+/**
+ * The part of the cabin frame (bitmap pixels: x, y, w, h) to show in a box of aspect [slot]:
+ * the face with some margin, or the whole frame when no face is found.
+ */
+internal fun faceWindow(face: android.graphics.RectF?, bw: Float, bh: Float, slot: Float): FloatArray {
+    if (face == null || face.width() <= 0f || face.height() <= 0f) {
+        return if (bw / bh > slot) floatArrayOf(0f, (bh - bw / slot) / 2, bw, bw / slot)
+        else floatArrayOf((bw - bh * slot) / 2, 0f, bh * slot, bh)
+    }
+    val fw = face.width() * bw; val fh = face.height() * bh
+    var h = maxOf(fh * FACE_MARGIN, fw * FACE_MARGIN / slot)
+    var w = h * slot
+    // Never cut the face: in a very wide or tall box the window may pass the frame's edge
+    // (black bars there); it only shrinks when it is bigger than the frame both ways.
+    val k = minOf(1f, maxOf(bw / w, bh / h))
+    w *= k; h *= k
+    val cx = face.centerX() * bw; val cy = face.centerY() * bh
+    val x = if (w >= bw) (bw - w) / 2 else (cx - w / 2).coerceIn(0f, bw - w)
+    val y = if (h >= bh) (bh - h) / 2 else (cy - h / 2).coerceIn(0f, bh - h)
+    return floatArrayOf(x, y, w, h)
+}
+
+/** Window size over the face mesh's box: room for hair, chin and the facing arrow. */
+private const val FACE_MARGIN = 1.6f
 
 private const val SLOT_ROWS = 8
 

@@ -247,7 +247,7 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
         const val FPS = 10
         private const val KEY = "driver"
         private const val MODEL = "face_landmarker.task"
-        private const val THUMB_PX = 240
+        private const val THUMB_PX = 480   // the panel zooms in on the face, so keep detail
         /** Below this (20 mph) the face model runs at [SLOW_FPS]. */
         const val SLOW_KMH = 32.2
         const val SLOW_FPS = 5
