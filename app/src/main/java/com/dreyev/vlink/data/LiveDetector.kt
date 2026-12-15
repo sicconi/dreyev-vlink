@@ -313,7 +313,9 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     private fun analyze(img: ImageProxy) {
         // Only a trip needs the frames (page closed): fewer frames, less battery and heat.
         val t0 = SystemClock.uptimeMillis()
-        if (!pageOpen && t0 - lastAnalyzedT < 1000 / BACKGROUND_FPS) return
+        // Page open: at most PAGE_FPS (the GPU could do 30/s, which heated the phone to 95% of its
+        // limit on Dec 14); trip only: BACKGROUND_FPS.
+        if (t0 - lastAnalyzedT < 1000 / (if (pageOpen) PAGE_FPS else BACKGROUND_FPS)) return
         lastAnalyzedT = t0
         if ((detector != null || gpuDet != null) && loadedAccurate != accurate) { closeDetectors(); gpuVerdict = null; tracker.clear(); lastT = 0 }
         val gpuNow = gpu
@@ -492,6 +494,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         const val PAGE_GRACE_MS = 8_000L
         /** Frame rate cap while only a trip uses the camera (TTC needs ~10/s). */
         const val BACKGROUND_FPS = 12
+        /** Frame rate cap with the Camera page open (what the CPU reached before the GPU). */
+        const val PAGE_FPS = 15
         private const val KEY = "vision"
         private const val MODEL = "efficientdet_lite0.tflite"
         private const val MODEL_ACCURATE = "efficientdet_lite2.tflite"
