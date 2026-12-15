@@ -28,8 +28,8 @@ android {
         // Google Play requires API 36 for new apps and updates since Aug 31, 2026.
         targetSdk = 36
         // Bump versionCode by 1 for every upload to Play; versionName is what users see.
-        versionCode = 93
-        versionName = "1.0.92"
+        versionCode = 94
+        versionName = "1.0.93"
         // Phones only: the detector library is ~20 MB per CPU type, so skip the emulator (x86) ones.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
 

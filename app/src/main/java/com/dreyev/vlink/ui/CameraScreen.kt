@@ -180,16 +180,11 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
             gpuOn = settings.visionGpu && gpuCrashed == null, lanesOn = settings.visionLanes, lanesDraw = settings.visionLanesDraw, laneArea = settings.visionLaneArea, laneFill = settings.visionLaneFill,
             onLaneFill = { v -> scope.launch { app.settingsRepo.setVisionLaneFill(v) } },
             onLanes = { on, lines, area -> scope.launch { app.settingsRepo.setVisionLanes(on); app.settingsRepo.setVisionLanesDraw(lines); app.settingsRepo.setVisionLaneArea(area) } },
-            onGpu = { v -> if (v) app.vision.retryGpu(); scope.launch { app.settingsRepo.setVisionGpu(v) } }) { v ->
-            scope.launch { app.settingsRepo.setVisionAccurate(v) }
-        }
-            // Portrait: a low strip along the bottom (the hood/dashboard part of the picture), so the
-            // road ahead stays clear (Roberto, Dec 2026). Landscape keeps the tall panel at the side.
-            if (settings.cabinCamera) {
-                if (orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT)
-                    DriverPanel(app.driverCam, Modifier.align(Alignment.BottomCenter).padding(8.dp), wide = true)
-                else DriverPanel(app.driverCam, Modifier.align(Alignment.BottomEnd).padding(8.dp))
-            }
+            onGpu = { v -> if (v) app.vision.retryGpu(); scope.launch { app.settingsRepo.setVisionGpu(v) } },
+            onAccurate = { v -> scope.launch { app.settingsRepo.setVisionAccurate(v) } },
+            // Portrait: a low strip under the picture; landscape: the tall panel in the right band.
+            driver = if (settings.cabinCamera) { m, wide -> DriverPanel(app.driverCam, m, wide = wide) } else null,
+        )
         }
     } else {
         Column(modifier.fillMaxSize().background(C.bg).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -203,7 +198,9 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
 @Composable
 fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, gpuNote: String? = null, gpuOn: Boolean = false, lanesOn: Boolean = true, lanesDraw: Boolean = true, laneArea: Boolean = true, laneFill: Boolean = true, onLaneFill: ((Boolean) -> Unit)? = null,
     onLanes: ((on: Boolean, lines: Boolean, area: Boolean) -> Unit)? = null,
-    onGpu: ((Boolean) -> Unit)? = null, onAccurate: ((Boolean) -> Unit)? = null) {
+    onGpu: ((Boolean) -> Unit)? = null, onAccurate: ((Boolean) -> Unit)? = null,
+    /** The cabin camera panel, placed by the page: (modifier, wide strip). */
+    driver: (@Composable (Modifier, Boolean) -> Unit)? = null) {
     val tm = rememberTextMeasurer()
     Box(modifier.fillMaxSize().background(Color.Black)) {
         if (frame == null) {
@@ -293,7 +290,7 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                     drawText(m, topLeft = Offset(tx + 4.dp.toPx(), ty))
                 }
             }
-            Column(Modifier.align(Alignment.TopStart).padding(12.dp).widthIn(max = 175.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            @Composable fun infoCards(m: Modifier) = Column(m.widthIn(max = 175.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val card = Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xCC000000)).padding(horizontal = 14.dp, vertical = 8.dp)
                 vehicleAhead(frame)?.let { v ->
                     Column(card) {
@@ -320,10 +317,11 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                     }
                 }
             }
-            Column(Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 4.dp)) {
+            @Composable fun statsBox(m: Modifier, compact: Boolean = false) = Column(m.clip(RoundedCornerShape(8.dp)).background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 4.dp)) {
                 val dim = Color(0xFFDDE3E9)
                 Text(
-                    "%d×%d → %d px · %s · %.0f fps · %d ms per frame".format(frame.camW, frame.camH, frame.modelPx, frame.processor, frame.fps, frame.inferMs),
+                    if (compact) "%s · %.0f fps · %d ms".format(frame.processor, frame.fps, frame.inferMs)
+                    else "%d×%d → %d px · %s · %.0f fps · %d ms per frame".format(frame.camW, frame.camH, frame.modelPx, frame.processor, frame.fps, frame.inferMs),
                     color = dim, fontSize = 13.sp,
                 )
                 frame.load?.let { l ->
@@ -336,25 +334,45 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                     }
                 }
                 frame.laneInfo?.let { Text(it, color = dim, fontSize = 13.sp) }
-                Text("Distances approximate · passenger view only", color = Color(0xFFB8C2CC), fontSize = 12.sp)
+                Text(if (compact) "Approximate · passenger view only" else "Distances approximate · passenger view only", color = Color(0xFFB8C2CC), fontSize = if (compact) 11.sp else 12.sp)
             }
-            if (onAccurate != null) {
-                Column(Modifier.align(Alignment.TopEnd).padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
+            @Composable fun controls(m: Modifier, end: Boolean) = if (onAccurate == null) Unit else Column(m, verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = if (end) Alignment.End else Alignment.Start) {
                     Segmented(listOf(false to "Fast", true to "Accurate"), frame.accurate, onAccurate)
                     if (onGpu != null) Segmented(listOf(false to "Lanes CPU", true to "Lanes GPU"), gpuOn, onGpu)
                     if (onLanes != null) {
                         Segmented(listOf(false to "Lanes off", true to "Lanes on"), lanesOn) { onLanes(it, lanesDraw, laneArea) }
                         // What to draw (the lanes are used either way): the lines, the "in our path" area.
                         if (lanesOn) {
-                            Toggles(listOf("Lines" to lanesDraw, "Lane" to laneFill)) { i, v ->
-                                if (i == 0) onLanes(true, v, laneArea) else onLaneFill?.invoke(v)
+                            Toggles(listOf("Lines" to lanesDraw, "Lane" to laneFill, "Path" to laneArea)) { i, v ->
+                                when (i) { 0 -> onLanes(true, v, laneArea); 1 -> onLaneFill?.invoke(v); else -> onLanes(true, lanesDraw, v) }
                             }
-                            Toggles(listOf("Path area" to laneArea)) { _, v -> onLanes(true, lanesDraw, v) }
                         }
                     }
                     gpuNote?.let {
                         Text(it, color = TtcAmber, fontSize = 13.sp, modifier = Modifier.widthIn(max = 220.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xCC000000)).padding(6.dp))
                     }
+                }
+
+            // Where the picture sits: in portrait the free space is below it, in landscape the bands
+            // at its sides. Buttons, figures and the driver panel go there, so the road stays clear
+            // and they don't cover each other (Roberto, Dec 15).
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                val landscape = maxWidth > maxHeight
+                val aspect = frame.image.width.toFloat() / frame.image.height
+                val band = ((maxWidth - minOf(maxWidth, maxHeight * aspect)) / 2).coerceAtLeast(0.dp)
+                if (!landscape) {
+                    infoCards(Modifier.align(Alignment.TopStart).padding(12.dp))
+                    controls(Modifier.align(Alignment.TopEnd).padding(8.dp), end = true)
+                    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        statsBox(Modifier)
+                        driver?.invoke(Modifier.fillMaxWidth(), true)
+                    }
+                } else {
+                    // Left band: buttons on top, figures at the bottom. Right band: the driver panel.
+                    controls(Modifier.align(Alignment.TopStart).padding(6.dp).widthIn(max = maxOf(band - 8.dp, 150.dp)), end = false)
+                    statsBox(Modifier.align(Alignment.BottomStart).padding(6.dp).widthIn(max = maxOf(band - 8.dp, 200.dp)), compact = true)
+                    infoCards(Modifier.align(Alignment.TopStart).padding(start = band + 10.dp, top = 10.dp))
+                    driver?.invoke(Modifier.align(Alignment.BottomEnd).padding(6.dp), false)
                 }
             }
         }
@@ -368,8 +386,8 @@ private fun Toggles(items: List<Pair<String, Boolean>>, onToggle: (Int, Boolean)
         items.forEachIndexed { i, (name, on) ->
             Box(
                 Modifier.clip(RoundedCornerShape(999.dp)).background(if (on) Color(0xFF2A3A4A) else Color.Transparent)
-                    .clickable { onToggle(i, !on) }.padding(horizontal = 11.dp, vertical = 10.dp),
-            ) { Text((if (on) "✓ " else "") + name, color = if (on) Color(0xFF4CC9F0) else Color(0xFFDDE3E9), fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+                    .clickable { onToggle(i, !on) }.padding(horizontal = 9.dp, vertical = 5.dp),
+            ) { Text((if (on) "✓ " else "") + name, color = if (on) Color(0xFF4CC9F0) else Color(0xFFDDE3E9), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
         }
     }
 }
@@ -381,8 +399,8 @@ private fun <T> Segmented(options: List<Pair<T, String>>, current: T, onPick: (T
             val sel = v == current
             Box(
                 Modifier.clip(RoundedCornerShape(999.dp)).background(if (sel) Color(0xFF2A3A4A) else Color.Transparent)
-                    .clickable { onPick(v) }.padding(horizontal = 11.dp, vertical = 10.dp),
-            ) { Text(name, color = if (sel) Color(0xFF4CC9F0) else Color(0xFFDDE3E9), fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+                    .clickable { onPick(v) }.padding(horizontal = 9.dp, vertical = 5.dp),
+            ) { Text(name, color = if (sel) Color(0xFF4CC9F0) else Color(0xFFDDE3E9), fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
         }
     }
 }
@@ -513,14 +531,16 @@ fun DriverPanelContent(
         }
         return
     }
+    // Short screens (landscape phones): smaller face and dial, tighter rows, so the whole panel fits.
+    val short = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
     Column(
-        modifier.width(160.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xB3000000)).padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier.width(160.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xB3000000)).padding(if (short) 6.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (short) 1.dp else 4.dp),
     ) {
-        Text("Driver", color = Color(0xFFB0B0B0), fontSize = 11.sp)
-        face(Modifier.fillMaxWidth().height(110.dp))
-        Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.Center) {
-            if (st != null) LookDial(st, Modifier.size(64.dp))
+        if (!short) Text("Driver", color = Color(0xFFB0B0B0), fontSize = 11.sp)
+        face(Modifier.fillMaxWidth().height(if (short) 54.dp else 110.dp))
+        Box(Modifier.fillMaxWidth().height(if (short) 42.dp else 64.dp), contentAlignment = Alignment.Center) {
+            if (st != null) LookDial(st, Modifier.size(if (short) 42.dp else 64.dp))
         }
         line(title, titleColor, 2, titleStyle)
         KssBar(st?.kss)
