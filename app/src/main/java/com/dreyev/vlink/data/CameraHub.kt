@@ -31,19 +31,45 @@ class CameraHub(private val context: Context) {
     private val _frontNote = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val frontNote: kotlinx.coroutines.flow.StateFlow<String?> = _frontNote
 
-    init { owner.registry.currentState = Lifecycle.State.CREATED }
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val doRebind = Runnable { rebind() }
+    /** Camera ids Android reports as open (by this app or any other), for the log. */
+    private val inUse = HashSet<String>()
+
+    init {
+        owner.registry.currentState = Lifecycle.State.CREATED
+        // Log when Android sees each camera opened or closed, so the log shows whether the
+        // hardware really closes after we release it (the green privacy dot follows this).
+        try {
+            val cm = context.getSystemService(android.hardware.camera2.CameraManager::class.java)
+            cm.registerAvailabilityCallback(object : android.hardware.camera2.CameraManager.AvailabilityCallback() {
+                override fun onCameraUnavailable(id: String) {
+                    if (!inUse.add(id)) return
+                    AppLog.event("camera hw: $id open" + if (attached.isEmpty() && front.isEmpty()) " (nothing of ours attached: another app?)" else "")
+                }
+                override fun onCameraAvailable(id: String) { if (inUse.remove(id)) AppLog.event("camera hw: $id closed") }
+            }, main)
+        } catch (e: Exception) { AppLog.error("camera: availability callback", e) }
+    }
+
+    /** Several attach/detach calls often come together (trip end stops clips, vision and cabin
+     * camera at once): bind once, after they settle, instead of opening cameras in between. */
+    private fun scheduleRebind() {
+        main.removeCallbacks(doRebind)
+        main.postDelayed(doRebind, SETTLE_MS)
+    }
 
     /** [frontCamera] true = the in-cabin (selfie) camera, run at the same time as the rear one when the phone can. */
     fun attach(key: String, useCase: UseCase, frontCamera: Boolean = false, onBound: (Camera?) -> Unit = {}) {
         if (frontCamera) front[key] = useCase else attached[key] = useCase
         listeners[key] = onBound
-        rebind()
+        scheduleRebind()
     }
 
     fun detach(key: String) {
         if (attached.remove(key) == null && front.remove(key) == null) return
         listeners.remove(key)
-        rebind()
+        scheduleRebind()
     }
 
     /** True if this phone can stream the rear and front cameras at once (Android concurrent cameras). */
@@ -68,7 +94,15 @@ class CameraHub(private val context: Context) {
         try { p.unbindAll() } catch (_: Exception) {}
         val cases = attached.values.toList()
         val frontCases = front.values.toList()
-        if (cases.isEmpty() && frontCases.isEmpty()) { owner.registry.currentState = Lifecycle.State.CREATED; _frontNote.value = null; return }
+        if (cases.isEmpty() && frontCases.isEmpty()) {
+            owner.registry.currentState = Lifecycle.State.CREATED; _frontNote.value = null
+            AppLog.event("camera: all released")
+            // If Android still has a camera open 10 s later, say so in the log.
+            main.postDelayed({
+                if (attached.isEmpty() && front.isEmpty() && inUse.isNotEmpty()) AppLog.event("camera hw: still open 10 s after release: $inUse")
+            }, 10_000)
+            return
+        }
         owner.registry.currentState = Lifecycle.State.RESUMED
         fun notify(keys: Collection<String>, cam: Camera?) = keys.toList().forEach { k -> listeners[k]?.invoke(cam) }
         // Front camera alone.
@@ -123,4 +157,8 @@ class CameraHub(private val context: Context) {
 
     private fun groupOf(cases: List<UseCase>): androidx.camera.core.UseCaseGroup =
         androidx.camera.core.UseCaseGroup.Builder().apply { cases.forEach { addUseCase(it) } }.build()
+
+    private companion object {
+        const val SETTLE_MS = 250L
+    }
 }
