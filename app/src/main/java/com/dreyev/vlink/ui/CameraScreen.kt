@@ -163,8 +163,15 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
         DisposableEffect(owner, settings.cabinCamera) {
             @Suppress("DEPRECATION")
             val rotation = view.display?.rotation ?: (ctx.getSystemService(WindowManager::class.java).defaultDisplay.rotation)
-            if (settings.cabinCamera) app.driverCam.start(com.dreyev.vlink.data.DriverCam.USER_PAGE, rotation)
-            onDispose { app.driverCam.stop(com.dreyev.vlink.data.DriverCam.USER_PAGE) }
+            // Like the road camera: stop when the app goes to the background (Dec 15: the cabin
+            // camera ran for an hour after the trip because the page stayed "open" behind the lock screen).
+            val obs = LifecycleEventObserver { _, e ->
+                if (settings.cabinCamera && e == Lifecycle.Event.ON_START) app.driverCam.start(com.dreyev.vlink.data.DriverCam.USER_PAGE, rotation)
+                if (e == Lifecycle.Event.ON_STOP) app.driverCam.stop(com.dreyev.vlink.data.DriverCam.USER_PAGE)
+            }
+            owner.lifecycle.addObserver(obs)
+            if (settings.cabinCamera && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) app.driverCam.start(com.dreyev.vlink.data.DriverCam.USER_PAGE, rotation)
+            onDispose { owner.lifecycle.removeObserver(obs); app.driverCam.stop(com.dreyev.vlink.data.DriverCam.USER_PAGE) }
         }
         androidx.compose.runtime.LaunchedEffect(orientation) { view.display?.rotation?.let { app.driverCam.setRotation(it) } }
         Box(modifier.fillMaxSize()) {
