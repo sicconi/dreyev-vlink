@@ -128,6 +128,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     val running: StateFlow<Boolean> = _running
     private var lastT = 0L
     private var fps = 0f
+    private var gapMs = 0f
     @Volatile private var accurate = false
     private var loadedAccurate = false                    // exec thread only
     private var load: Load? = null
@@ -246,7 +247,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         ia.clearAnalyzer()
         hub.detach(KEY)
         resetLanes(close = true)
-        exec.execute { tracker.clear(); cutIn.clear(); laneFinder.reset(); closeDetectors(); gpuVerdict = null; lastT = 0; fps = 0f; lastCpuMs = -1 }
+        exec.execute { tracker.clear(); cutIn.clear(); laneFinder.reset(); closeDetectors(); gpuVerdict = null; lastT = 0; fps = 0f; gapMs = 0f; lastCpuMs = -1 }
         _frame.value = null
         _running.value = false
         AppLog.event("vision: stopped")
@@ -315,7 +316,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         val t0 = SystemClock.uptimeMillis()
         // Page open: at most PAGE_FPS (the GPU could do 30/s, which heated the phone to 95% of its
         // limit on Dec 14); trip only: BACKGROUND_FPS.
-        if (t0 - lastAnalyzedT < 1000 / (if (pageOpen) PAGE_FPS else BACKGROUND_FPS)) return
+        // (8 ms slack: a frame arriving a little early shouldn't be skipped for a whole extra frame.)
+        if (t0 - lastAnalyzedT < 1000 / (if (pageOpen) PAGE_FPS else BACKGROUND_FPS) - 8) return
         lastAnalyzedT = t0
         if ((detector != null || gpuDet != null) && loadedAccurate != accurate) { closeDetectors(); gpuVerdict = null; tracker.clear(); lastT = 0 }
         val gpuNow = gpu
@@ -354,8 +356,10 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
             else -> null                                             // the model's first result is on its way
         }
         val cutIns = cutIn.update(vehicles, lanes, t)
-        if (lastT > 0) { val inst = 1000f / (t - lastT).coerceAtLeast(1); fps = if (fps == 0f) inst else fps + (inst - fps) * 0.1f }
-        lastT = t
+        // Rate = 1 / average gap between frames (averaging 1/gap instead read high: Roberto saw
+        // more than the 15/s cap on the page while the real rate was 15).
+        if (lastT > 0) { val gap = (t0 - lastT).coerceAtLeast(1).toFloat(); gapMs = if (gapMs == 0f) gap else gapMs + (gap - gapMs) * 0.1f; fps = 1000f / gapMs }
+        lastT = t0
         if (t - loadAt >= 2_000) { load = sampleLoad(t); loadAt = t }
         _frame.value = Frame(bmp, vehicles, fps, inferMs, img.width, img.height, if (loadedAccurate) 448 else 320, loadedAccurate, load,
             when { gpuDet != null -> gpuDet!!.processor; gpuNow && gpuVerdict != null -> "CPU ($gpuVerdict)"; else -> "CPU" }, lanes,
