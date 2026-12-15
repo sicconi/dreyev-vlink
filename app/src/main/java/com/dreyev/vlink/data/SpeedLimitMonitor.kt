@@ -28,10 +28,13 @@ import java.util.concurrent.TimeUnit
  */
 class SpeedLimitMonitor(private val app: VLinkApp, scope: CoroutineScope) {
     private val limits = SpeedLimits()
-    private val dir = File(app.cacheDir, "osm-limits").apply { mkdirs() }
-    private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(40, TimeUnit.SECONDS).build()
-    private val queue = Channel<Long>(Channel.UNLIMITED)
-    private val queued = HashSet<Long>()
+    private val dir = File(app.cacheDir, "osm-limits-5km").apply { mkdirs() }
+    private val http = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(75, TimeUnit.SECONDS).build()
+    /** Tiles waiting to be loaded; the one nearest the car goes first. */
+    private val queued = LinkedHashSet<Long>()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    @Volatile private var carTile = 0L
+    private val fails = java.util.concurrent.ConcurrentHashMap<Long, Int>()
     /** Tile -> earliest time to try again after a failed download. */
     private val retryAt = java.util.concurrent.ConcurrentHashMap<Long, Long>()
     private var lastFixMs = 0L
@@ -45,9 +48,12 @@ class SpeedLimitMonitor(private val app: VLinkApp, scope: CoroutineScope) {
             }
         }
         scope.launch(Dispatchers.IO) {
-            for (key in queue) {
+            while (isActive) {
+                val key = synchronized(queued) {
+                    queued.minByOrNull { k -> if (k == carTile) -1.0 else dist(k, carTile) }?.also { queued.remove(it) }
+                }
+                if (key == null) { wake.receive(); continue }
                 try { load(key) } catch (e: Exception) { AppLog.error("speed limit tile", e) }
-                synchronized(queued) { queued.remove(key) }
             }
         }
     }
@@ -62,6 +68,7 @@ class SpeedLimitMonitor(private val app: VLinkApp, scope: CoroutineScope) {
         lastFixMs = gps.timeMs
         val g = gps.value
         val kmh = g.speedKmh ?: 0.0
+        carTile = SpeedLimits.tileKey(g.lat, g.lon)
         for (key in limits.neededTiles(g.lat, g.lon, g.headingDeg)) want(key, now, moving = kmh > 5)
         val l = synchronized(limits) { limits.update(now, g.lat, g.lon, g.headingDeg, kmh) }
         publish(l, now)
@@ -81,7 +88,13 @@ class SpeedLimitMonitor(private val app: VLinkApp, scope: CoroutineScope) {
         // Download only when moving, unless the tile is already on the phone.
         if (!moving && !file(key).exists()) return
         synchronized(queued) { if (!queued.add(key)) return }
-        queue.trySend(key)
+        wake.trySend(Unit)
+    }
+
+    /** Distance between two tiles, in tiles. */
+    private fun dist(a: Long, b: Long): Double {
+        val dy = (a / 100_000 - b / 100_000).toDouble(); val dx = (a % 100_000 - b % 100_000).toDouble()
+        return Math.hypot(dx, dy)
     }
 
     private fun file(key: Long) = File(dir, "$key.json")
@@ -93,9 +106,13 @@ class SpeedLimitMonitor(private val app: VLinkApp, scope: CoroutineScope) {
         if (json == null) {
             json = download(key)
             if (json == null) {
-                retryAt[key] = System.currentTimeMillis() + RETRY_MS
+                // Try again soon (the server is often just busy), then less often.
+                val n = (fails[key] ?: 0) + 1; fails[key] = n
+                retryAt[key] = System.currentTimeMillis() + (RETRY_MS * n).coerceAtMost(5 * RETRY_MS)
+                delay(GAP_MS)
                 return
             }
+            fails.remove(key)
             f.writeText(json)
             pruneCache()
             delay(GAP_MS)
@@ -118,7 +135,8 @@ class SpeedLimitMonitor(private val app: VLinkApp, scope: CoroutineScope) {
                         AppLog.event("speed limit: map tile $key from ${url.substringAfter("//").substringBefore('/')}, ${body.length / 1024} KB in ${System.currentTimeMillis() - t0} ms")
                         return body
                     }
-                    AppLog.event("speed limit: tile $key HTTP ${r.code} from ${url.substringAfter("//").substringBefore('/')}")
+                    AppLog.event("speed limit: tile $key HTTP ${r.code} from ${url.substringAfter("//").substringBefore('/')}" +
+                        " after ${System.currentTimeMillis() - t0} ms: " + (body ?: "").replace(Regex("\\s+"), " ").take(160))
                 }
             } catch (e: Exception) {
                 AppLog.event("speed limit: tile $key failed (${e.javaClass.simpleName}: ${e.message})")
@@ -138,14 +156,15 @@ class SpeedLimitMonitor(private val app: VLinkApp, scope: CoroutineScope) {
 
     companion object {
         val ENDPOINTS = listOf(
-            "https://overpass-api.de/api/interpreter",
-            "https://overpass.kumi.systems/api/interpreter",
+            // The mirrors answer in ~1 s or refuse at once; the main server took 35-40 s (Dec 14 drive).
             "https://overpass.private.coffee/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter",
+            "https://overpass-api.de/api/interpreter",
         )
         const val CACHE_MS = 30L * 24 * 3_600_000
         const val MAX_CACHE_BYTES = 60L * 1024 * 1024
         /** Pause between downloads, to be gentle with the free servers. */
         const val GAP_MS = 2_000L
-        const val RETRY_MS = 120_000L
+        const val RETRY_MS = 20_000L
     }
 }

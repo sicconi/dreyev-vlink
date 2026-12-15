@@ -79,7 +79,7 @@ class SpeedLimits {
         for (dy in listOf(-EDGE_M, EDGE_M)) for (dx in listOf(-EDGE_M, EDGE_M)) out += tileKey(lat + dy * mLat, lon + dx * mLon)
         if (headingDeg != null) {
             val a = Math.toRadians(headingDeg)
-            for (d in listOf(AHEAD_M / 2, AHEAD_M)) out += tileKey(lat + d * cos(a) * mLat, lon + d * Math.sin(a) * mLon)
+            for (d in listOf(AHEAD_M / 3, AHEAD_M * 2 / 3, AHEAD_M)) out += tileKey(lat + d * cos(a) * mLat, lon + d * Math.sin(a) * mLon)
         }
         return out.toList()
     }
@@ -92,7 +92,11 @@ class SpeedLimits {
         val best = match(lat, lon, headingDeg?.takeIf { (speedKmh ?: 0.0) >= HEADING_MIN_KMH })
         val cur = current
         if (best == null) {
-            if (cur != null && t - lastMatchMs > LOSE_MS) { current = null; pending = null }
+            // Map not downloaded here yet: keep the last limit (up to [HOLD_UNLOADED_MS]) rather than
+            // drop it; only a loaded map with no road here says "no limit".
+            val loaded = hasTile(tileKey(lat, lon))
+            val wait = if (loaded) LOSE_MS else HOLD_UNLOADED_MS
+            if (cur != null && t - lastMatchMs > wait) { current = null; pending = null }
         } else {
             lastMatchMs = t
             when {
@@ -163,12 +167,12 @@ class SpeedLimits {
     }
 
     companion object {
-        const val TILE_DEG = 0.02
+        const val TILE_DEG = 0.05
         const val MAX_TILES = 60
         /** Load the neighbor tile when the car is this close to a tile edge. */
-        const val EDGE_M = 400.0
+        const val EDGE_M = 1_000.0
         /** ... and the tiles up to this far ahead. */
-        const val AHEAD_M = 1_500.0
+        const val AHEAD_M = 3_000.0
         const val MAX_DIST_M = 25.0
         const val MAX_ANGLE_DEG = 40.0
         const val HEADING_MIN_KMH = 8.0
@@ -176,9 +180,11 @@ class SpeedLimits {
         const val SWITCH_FIXES = 2
         /** No road for this long: no limit shown. */
         const val LOSE_MS = 8_000L
+        /** ... unless the map isn't downloaded there yet: the last limit is kept this long. */
+        const val HOLD_UNLOADED_MS = 120_000L
 
-        const val ROAD_CLASSES = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|road|" +
-            "motorway_link|trunk_link|primary_link|secondary_link|tertiary_link"
+        /** Main roads always (so the car is matched to the right one); smaller ones only with a limit. */
+        const val ROAD_CLASSES = "motorway|trunk|primary|secondary|tertiary|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link"
 
         fun tileKey(lat: Double, lon: Double): Long {
             val y = floor((lat + 90) / TILE_DEG).toLong(); val x = floor((lon + 180) / TILE_DEG).toLong()
@@ -195,7 +201,7 @@ class SpeedLimits {
         /** Overpass QL for one tile: drivable roads with their tags and shapes. */
         fun overpassQuery(key: Long): String {
             val b = tileBox(key).joinToString(",") { "%.5f".format(java.util.Locale.US, it) }
-            return "[out:json][timeout:25];way[\"highway\"~\"^($ROAD_CLASSES)$\"]($b);out tags geom qt;"
+            return "[out:json][timeout:60];(way[\"highway\"~\"^($ROAD_CLASSES)$\"]($b);way[\"highway\"][\"maxspeed\"]($b););out tags geom qt;"
         }
 
         /** Roads from an Overpass JSON answer. */

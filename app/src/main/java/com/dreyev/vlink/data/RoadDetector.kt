@@ -19,7 +19,7 @@ import java.nio.channels.FileChannel
 /**
  * The vehicle detector (EfficientDet-Lite, float16) on the GPU through LiteRT, the runtime the
  * lane model already uses on the GPU without trouble. MediaPipe's own GPU path crashed on
- * several Samsung phones, so here MediaPipe is not used: the frame is letterboxed into the
+ * several Samsung phones, so here MediaPipe is not used: the frame is stretched into the
  * model's square, and the anchors (taken from the model's metadata, assets *.anchors) and
  * overlap removal are done in [SsdDecoder].
  *
@@ -93,11 +93,10 @@ class RoadDetector(context: Context, accurate: Boolean, kinds: Collection<String
 
     /** Vehicles (and people, bikes) in the upright frame [bmp], in its pixels. */
     fun detect(bmp: Bitmap, minScore: Float, maxResults: Int): List<VisionBox> {
-        // Letterbox: whole frame, aspect kept, centered; the padding is mid-gray (0 after normalizing).
-        val k = size / maxOf(bmp.width, bmp.height).toFloat()
-        val ox = (size - bmp.width * k) / 2; val oy = (size - bmp.height * k) / 2
-        square.eraseColor(0xFF808080.toInt())
-        matrix.setScale(k, k); matrix.postTranslate(ox, oy)
+        // Stretched to the model's square, like MediaPipe does on the CPU (no letterbox: Dec 14
+        // drives with a letterbox saw our own car as a "car" 4 m ahead many times).
+        val kx = size / bmp.width.toFloat(); val ky = size / bmp.height.toFloat()
+        matrix.setScale(kx, ky)
         canvas.drawBitmap(bmp, matrix, paint)
         square.getPixels(px, 0, size, 0, 0, size, size)
         input.rewind()
@@ -112,7 +111,7 @@ class RoadDetector(context: Context, accurate: Boolean, kinds: Collection<String
         scoreOut.rewind(); scoreOut.asFloatBuffer().get(scores)
         val dets = SsdDecoder.decode(boxes, scores, anchors, numClasses, classes, minScore, maxResults)
         return dets.map { d ->
-            VisionBox((d.xmin * size - ox) / k, (d.ymin * size - oy) / k, (d.xmax * size - ox) / k, (d.ymax * size - oy) / k, labels[d.cls], d.score)
+            VisionBox(d.xmin * bmp.width, d.ymin * bmp.height, d.xmax * bmp.width, d.ymax * bmp.height, labels[d.cls], d.score)
         }
     }
 

@@ -50,9 +50,15 @@ class SpeedLimitsTest {
         // Driving east on the street: after two fixes the sign switches to 25.
         sl.update(2000, 40.005, -74.0015, 90.0, 40.0)
         assertEquals(25, sl.update(3000, 40.005, -74.0016, 90.0, 40.0)?.signValue)
-        // Far from any road for a while: no limit.
-        sl.update(4000, 40.02, -74.02, 90.0, 40.0)
-        assertNull(sl.update(20_000, 40.02, -74.02, 90.0, 40.0))
+        // Far from any road for a while, on downloaded map: no limit.
+        sl.addTile(SpeedLimits.tileKey(40.02, -73.998), emptyList())
+        sl.update(4000, 40.02, -73.998, 90.0, 40.0)
+        assertNull(sl.update(20_000, 40.02, -73.998, 90.0, 40.0))
+        // Driving into map not downloaded yet: the last limit stays for a while.
+        val sl3 = SpeedLimits(); sl3.addTile(SpeedLimits.tileKey(40.005, -74.0), roads)
+        assertEquals(65, sl3.update(0, 40.002, -74.00002, 2.0, 100.0)?.signValue)
+        assertEquals(65, sl3.update(60_000, 40.3, -74.00002, 2.0, 100.0)?.signValue)
+        assertNull(sl3.update(200_000, 40.3, -74.00002, 2.0, 100.0))
     }
 
     @Test
