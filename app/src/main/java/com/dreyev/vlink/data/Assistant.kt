@@ -388,6 +388,8 @@ class Assistant(private val app: VLinkApp) {
             "lane lines ${onOff(st.visionLanesDraw)}, lane fill ${onOff(st.visionLaneFill)}, path area ${onOff(st.visionLaneArea)}, " +
             "lanes GPU ${onOff(st.visionGpu)}, accurate detector ${onOff(st.visionAccurate)}, event clips ${onOff(st.eventClips)}, satellite map ${onOff(st.mapSatellite)}"
         extra += sceneLines(st.units.imperial)
+        app.sceneWatcher.describe()?.let { extra += it }
+        extra += "Camera to Gemini (camera_look, watch_for): ${onOff(st.cameraToGemini)}"
         app.driverCam.state.value?.takeIf { System.currentTimeMillis() - it.timeMs < 3_000 }?.let { d ->
             extra += "Driver (cabin camera): ${d.attention.label}" +
                 (d.kss?.let { ", estimated sleepiness %.1f on the Karolinska scale (1-10)".format(Locale.US, it) } ?: "") +
@@ -399,6 +401,9 @@ class Assistant(private val app: VLinkApp) {
         extra += "Phone time: ${SimpleDateFormat("EEE HH:mm", Locale.US).format(Date())}"
         return VehicleSnapshot.describe(app.store.state.value, st.units, extra = extra)
     }
+
+    /** The phone detector's view of the road in one line (context for camera questions). */
+    fun sceneSummary(): String = sceneLines(app.settings.value.units.imperial).joinToString("; ")
 
     /** What the Camera page sees (vehicles, people, signs, distances, lane), for questions about the road. */
     private fun sceneLines(imperial: Boolean): List<String> {
@@ -472,6 +477,9 @@ class Assistant(private val app: VLinkApp) {
                 }
                 return ok.put("status", app.averageSpeed.describe(app.settings.value.units) ?: "not running")
             }
+            "camera_look" -> return app.sceneWatcher.ask(args)
+            "watch_for" -> return withContext(Dispatchers.Main) { app.sceneWatcher.watch(args) }
+            "stop_watching" -> return withContext(Dispatchers.Main) { app.sceneWatcher.stop(args) }
             "trip_recording" -> {
                 val start = args.optString("action") == "start"
                 val running = app.trips.recordingFile.value != null
@@ -481,6 +489,9 @@ class Assistant(private val app: VLinkApp) {
             else -> throw IllegalArgumentException("Unknown tool $name")
         }
     }
+
+    /** POST to Gemini with this app's key restrictions headers (also used for camera pictures). */
+    suspend fun postJson(url: String, body: String, headers: Map<String, String>): Pair<Int, String> = post(url, body, headers)
 
     private suspend fun post(url: String, body: String, headers: Map<String, String>): Pair<Int, String> = withContext(Dispatchers.IO) {
         val c = URL(url).openConnection() as HttpURLConnection

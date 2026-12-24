@@ -161,6 +161,7 @@ class CarComposePresenter(private val context: Context, private val app: VLinkAp
                         val parked = speed < 3.0
                         var events by remember { mutableStateOf(false) }
                         if (!parked) events = false
+                        com.dreyev.vlink.ui.WatchBanner(app, Modifier.align(Alignment.TopCenter).padding(top = 56.dp))
                         if (events) com.dreyev.vlink.ui.CarEventsOverlay(review, clips) { events = false }
                         else if (parked && review.isNotEmpty()) Box(Modifier.align(Alignment.BottomStart).padding(start = 14.dp, bottom = 12.dp)) {
                             com.dreyev.vlink.ui.Pill("▶  Events (${review.size})", C.obd) { events = true }

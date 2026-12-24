@@ -45,6 +45,8 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
     private var analysis: ImageAnalysis? = null
     private var landmarker: FaceLandmarker? = null
     private val users = LinkedHashSet<String>()
+    /** Sees each upright frame on the analysis thread (the bitmap is reused afterwards: copy it). */
+    @Volatile var frameTap: ((android.graphics.Bitmap) -> Unit)? = null
     private var lastT = 0L
     private var fps = 0f
     /** One frame buffer (the frame isn't kept after the face model has run). */
@@ -152,6 +154,7 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
                 .build(),
         ).also { landmarker = it; AppLog.event("driver cam: face model on CPU, frames ${img.width}x${img.height}") }
         val bmp = pool.upright(img)
+        frameTap?.let { tap -> try { tap(bmp) } catch (e: Exception) { AppLog.error("driver cam: frame tap", e) } }
         val tm = SystemClock.uptimeMillis()
         Perf.add(Perf.K.FACE_PREP, tm - t)
         val result = lm.detectForVideo(BitmapImageBuilder(bmp).build(), t)

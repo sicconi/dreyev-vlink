@@ -25,6 +25,8 @@ class AudioAlerts(private val app: VLinkApp) {
         SLEEPY(ToneGenerator.TONE_CDMA_ALERT_INCALL_LITE, 800, "Time for a break."),
         SPEED_OVER(ToneGenerator.TONE_CDMA_ABBR_ALERT, 600, "Average speed over the limit."),
         SPEED_CLOSE(ToneGenerator.TONE_PROP_ACK, 250, "Average speed near the limit."),
+        /** A watch task found what the driver asked for (always followed by its own words). */
+        SIGHTING(ToneGenerator.TONE_CDMA_PIP, 450, ""),
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -68,6 +70,17 @@ class AudioAlerts(private val app: VLinkApp) {
 
     /** Spoken on request (e.g. the final average at Stop): always words, if speed sound is on. */
     fun say(text: String) { if (app.settings.value.alertSpeed) main.post { app.assistant.announce(text) } }
+
+    /** A watch task matched: its tone, then what was seen. Main thread. */
+    fun sighting(text: String) {
+        try {
+            val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 90)
+            tg.startTone(Kind.SIGHTING.tone, Kind.SIGHTING.ms)
+            main.postDelayed({ try { tg.release() } catch (_: Exception) {} }, Kind.SIGHTING.ms + 300L)
+        } catch (_: Exception) {}
+        main.postDelayed({ app.assistant.announce(text) }, Kind.SIGHTING.ms + 150L)
+        AppLog.event("alert: sighting \"$text\"")
+    }
 
     private fun play(k: Kind) {
         val first = synchronized(spoken) { spoken.add(k) }

@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -52,6 +54,7 @@ fun maneuverColor(t: ManeuverType): Color = when (t) {
     ManeuverType.NEAR_MISS, ManeuverType.NEAR_MISS_SWERVE -> Color(0xFFFF2D55)
     ManeuverType.DISTRACTED -> C.red
     ManeuverType.DROWSY -> Color(0xFFB04DFF)
+    ManeuverType.SIGHTING -> C.obd
 }
 
 fun maneuverShortName(t: ManeuverType): String = when (t) {
@@ -71,13 +74,16 @@ fun maneuverShortName(t: ManeuverType): String = when (t) {
     ManeuverType.NEAR_MISS_SWERVE -> "Near miss + swerve"
     ManeuverType.DISTRACTED -> "Eyes off road"
     ManeuverType.DROWSY -> "Drowsy"
+    ManeuverType.SIGHTING -> "Seen"
 }
 
 /**
  * The event's name with the driver's part in it, when the cabin camera saw one in the seconds
  * before: "Near miss · drowsy", "Hard braking · distracted".
  */
-fun maneuverTitle(e: ManeuverEvent): String = maneuverShortName(e.type) + (e.driverFactor?.let { " · $it" } ?: "")
+fun maneuverTitle(e: ManeuverEvent): String =
+    if (e.type == ManeuverType.SIGHTING) "Seen: " + (e.note ?: "requested sight")
+    else maneuverShortName(e.type) + (e.driverFactor?.let { " · $it" } ?: "")
 
 /** Braking, cornering, close calls and following distance: no lane-change shape. */
 private val ManeuverType.braking get() = this == ManeuverType.HARD_BRAKE || this == ManeuverType.CLOSE_CALL ||
@@ -217,6 +223,7 @@ fun maneuverFacts(e: ManeuverEvent, u: UnitPrefs, t: ManeuverTuning?): List<Pair
         add("Started" to fmt.format(Date(e.startMs)))
         add("Duration" to "%.1f s".format(Locale.US, e.durationS))
         add("Speed" to UnitPrefs.fmt(u.speed(e.speedKmh), 0) + " " + u.speedUnit)
+        if (e.type == ManeuverType.SIGHTING) { add("You asked for" to (e.note ?: "")); return@buildList }
         val secs = { s: Double -> "%.1f s".format(Locale.US, s) }
         e.driverLook?.let { look ->
             val extra = when {
@@ -296,10 +303,15 @@ fun ManeuverDetailsCard(
         Text(k, color = C.textDim, fontSize = 15.sp, maxLines = 1, modifier = Modifier.weight(1f))
         Text(v, color = C.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
+    val photo = androidx.compose.runtime.remember(e.photo) {
+        e.photo?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it)?.asImageBitmap() }.getOrNull() }
+    }
     @Composable
     fun Title() = Column {
         Text(maneuverTitle(e) + " · " + e.sideName, color = if (r.objected) C.textFaint else color, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         if (r.objected) Text("You marked this not right", color = C.redSoft, fontSize = 14.sp)
+        // Sightings: the picture of the match, with its box.
+        photo?.let { androidx.compose.foundation.Image(it, null, Modifier.padding(top = 8.dp).fillMaxWidth().height(170.dp).clip(RoundedCornerShape(12.dp)), contentScale = androidx.compose.ui.layout.ContentScale.Fit) }
     }
     @Composable
     fun PlayButton() {

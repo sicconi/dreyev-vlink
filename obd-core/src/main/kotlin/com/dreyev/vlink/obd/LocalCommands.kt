@@ -43,6 +43,9 @@ object LocalCommands {
         val t = normalize(text)
         if (t.isEmpty() || t.split(' ').size > 8 || QUESTION.containsMatchIn(t)) return null
         if (isMark(t)) return Command("mark_moment", emptyMap(), "Marked.")
+        // Watch tasks: "stop watching", "cancel the watches", "stop looking" (all of them).
+        if (Regex("""^(?:stop|cancel|end|quit)(?: all)?(?: the)? (?:watching|watches|watch|looking)(?: for everything| for anything| everything)?$""").matches(t))
+            return Command("stop_watching", emptyMap(), "Stopped watching.")
 
         // Pages: "show (me) (the) tires (page)", "go to map", or just "tires".
         Regex("""^(?:(?:show|open|go to|switch to|display|bring up|take me to|back to|go back to)(?: me)?(?: the)?\s+)?(.+?)(?:\s+(?:page|tab|screen|view))?$""").matchEntire(t)?.let { m ->

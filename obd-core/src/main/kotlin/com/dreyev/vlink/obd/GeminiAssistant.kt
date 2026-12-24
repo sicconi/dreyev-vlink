@@ -189,6 +189,20 @@ class GeminiAssistant(
                 .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject())))
             .put(JSONObject().put("name", "average_speed").put("description", "Average speed check for section speed cameras: start it at the highway entrance, stop it at the exit, or just read the status (the 'Average speed check' line).")
                 .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject().put("action", str("start, stop or status", listOf("start", "stop", "status")))).put("required", JSONArray().put("action"))))
+            .put(JSONObject().put("name", "camera_look").put("description", "Look through the phone's camera to answer a question about what can be seen: colors, signs, buildings, vehicles, text, the scene. Road camera by default; the cabin (front, selfie) camera only when the driver asks about themselves or the inside of the car. Returns the answer to say.")
+                .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("question", str("The driver's question, complete"))
+                    .put("camera", str("road or cabin", listOf("road", "cabin")))
+                    .put("seconds_ago", JSONObject().put("type", "number").put("description", "0 for now; up to 10 for something just passed (\"what was that sign?\")")))
+                    .put("required", JSONArray().put("question"))))
+            .put(JSONObject().put("name", "watch_for").put("description", "Keep watching the camera and alert the driver when something appears (\"tell me when you see a large blue building on the right\"). At most 3 at once; each ends after 10 minutes. Stops at the first match unless the driver says every/each/all.")
+                .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject()
+                    .put("what", str("What to look for, with every detail the driver gave (color, size, shape, side), e.g. 'large blue building on the right'"))
+                    .put("every", JSONObject().put("type", "boolean").put("description", "true when the driver wants every match (every, each, all), not just the first"))
+                    .put("camera", str("road (default) or cabin", listOf("road", "cabin"))))
+                    .put("required", JSONArray().put("what"))))
+            .put(JSONObject().put("name", "stop_watching").put("description", "Stop watching for something (or for everything when 'what' is empty).")
+                .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject().put("what", str("Which watch to stop, in the driver's words; empty for all")))))
             .put(JSONObject().put("name", "trip_recording").put("description", "Start or stop recording the trip log (CSV of all signals).")
                 .put("parameters", JSONObject().put("type", "object").put("properties", JSONObject().put("action", str("start or stop", listOf("start", "stop")))).put("required", JSONArray().put("action"))))
 
@@ -199,6 +213,7 @@ class GeminiAssistant(
             - If a value isn't in the data, say the app can't read it from this car. Never invent readings.
             - To switch pages, change settings, mark a moment or start/stop the trip log, call the tools, then confirm in a few words.
             - The "Camera" lines are what the phone's road camera sees right now (object type, our lane or left/right, rough distance, time to collision, cut-ins). Use them for questions about traffic, vehicles, people or signs ahead; say distances are estimates. If the camera isn't running, say it runs while the Camera page is open or during a trip with the Road camera setting on.
+            - For questions about what the camera shows (colors, signs, buildings, text, "what was that?"), call camera_look and say its answer. To be alerted later when something appears, call watch_for, then confirm in a few words and say how late alerts may be (the tool gives the delay). The "Watching" line lists the active watches.
             - You may explain what a value means or whether it is normal, briefly. For anything about safety, tell them to stop safely first. Never encourage looking at the screen while driving.
         """.trimIndent()
     }

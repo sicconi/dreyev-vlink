@@ -122,6 +122,8 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
     private var analysis: ImageAnalysis? = null
     /** Who needs the camera now. Main thread. */
     private val users = LinkedHashSet<String>()
+    /** Sees each upright frame on the analysis thread (the bitmap is reused afterwards: copy it). */
+    @Volatile var frameTap: ((Bitmap) -> Unit)? = null
     @Volatile private var pageOpen = false
     private val _running = MutableStateFlow(false)
     /** True while the detector is running (for the page, a trip, or both). */
@@ -331,6 +333,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
         if (!opticsLogged && focalMm > 0f) { opticsLogged = true; AppLog.event("vision: %.0f° wide in the %dx%d frames (focal %.0f px)".format(Math.toDegrees(2 * kotlin.math.atan(long / 2.0 / focalPx)), img.width, img.height, focalPx)) }
         val tPrep = SystemClock.uptimeMillis()
         val bmp = pool.upright(img)
+        frameTap?.let { tap -> try { tap(bmp) } catch (e: Exception) { AppLog.error("vision: frame tap", e) } }
         val t = SystemClock.uptimeMillis()
         Perf.add(Perf.K.ROAD_PREP, t - tPrep)
         val raw = detectBoxes(img, bmp, t, gpuNow)

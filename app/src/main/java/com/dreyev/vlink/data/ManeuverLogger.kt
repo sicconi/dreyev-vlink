@@ -152,7 +152,12 @@ class ManeuverLogger(
                 while (true) {
                     val de = driverEvents.poll() ?: break
                     val d = drive
-                    if (d != null) write(d, de) else showLive(de)
+                    if (d != null) write(d, de)
+                    else {
+                        // A sighting belongs in the events list even with no drive log running.
+                        if (de.type == com.dreyev.vlink.obd.ManeuverType.SIGHTING) _review.value = _review.value + Reviewed(de.startMs, de)
+                        showLive(de)
+                    }
                 }
                 val s = store.state.value
                 val speedR = s.speedKmh?.takeIf { now - it.timeMs < 3_000 }
@@ -253,7 +258,7 @@ class ManeuverLogger(
         ev.write(
             "time_ms,type,side,start_ms,end_ms,duration_s,speed_kmh,net_offset_m,peak_offset_m,peak_heading_deg,peak_lat_g," +
                 "peak_jerk_gps,signaled,wrong_signal,creep_m,creep_steer_dps,steer_reversals,busy_after_ratio,lat,lon,mismatch_pct,merged,fit_t," +
-                "peak_decel_g,min_ttc_s,min_headway_s,min_dist_m,lead,lane_crossed,lateral_mps,swerved,driver_look,driver_off_road_s,driver_glance_s,driver_eyes_closed_s\n",
+                "peak_decel_g,min_ttc_s,min_headway_s,min_dist_m,lead,lane_crossed,lateral_mps,swerved,driver_look,driver_off_road_s,driver_glance_s,driver_eyes_closed_s,note,photo\n",
         )
         lateinit var drive: Drive
         lateinit var nearMiss: com.dreyev.vlink.obd.NearMissDetector
@@ -282,6 +287,12 @@ class ManeuverLogger(
         AppLog.event("driver event: ${e.type.label}, ${e.driverLook}")
     }
 
+    /** A watch-task match: into the events list (with the drive log, or shown only). */
+    fun reportSighting(e: ManeuverEvent) {
+        driverEvents.add(e)
+        AppLog.event("sighting: ${e.note} (${e.sideName})")
+    }
+
     private fun showLive(e: ManeuverEvent) {
         _live.value = e
         liveJob?.cancel()
@@ -292,7 +303,8 @@ class ManeuverLogger(
     var onEvent: (ManeuverEvent) -> Unit = {}
 
     private fun write(d: Drive, ev: ManeuverEvent) {
-        val fromCabin = ev.type == com.dreyev.vlink.obd.ManeuverType.DISTRACTED || ev.type == com.dreyev.vlink.obd.ManeuverType.DROWSY
+        val fromCabin = ev.type == com.dreyev.vlink.obd.ManeuverType.DISTRACTED || ev.type == com.dreyev.vlink.obd.ManeuverType.DROWSY ||
+            ev.type == com.dreyev.vlink.obd.ManeuverType.SIGHTING
         val e = if (fromCabin) ev else driverCam?.takeIf { it.running.value }?.let { c -> try { synchronized(c.monitor) { c.monitor.annotate(ev) } } catch (_: Exception) { ev } } ?: ev
         try { onEvent(e) } catch (x: Exception) { AppLog.error("maneuver: onEvent failed", x) }
         _lastEvent.value = e
@@ -317,6 +329,7 @@ class ManeuverLogger(
                 f(e.peakDecelG), f(e.minTtcS), f(e.minHeadwayS), f(e.minDistanceM, 1), e.leadLabel ?: "",
                 e.laneCrossed?.let { if (it) "1" else "0" } ?: "", f(e.lateralMps), if (e.swerved) "1" else "0",
                 e.driverLook ?: "", f(e.driverOffRoadS), f(e.driverGlanceS), f(e.driverEyesClosedS),
+                e.note?.replace(",", ";")?.replace("\n", " ") ?: "", e.photo?.substringAfterLast('/') ?: "",
             ).joinToString(","),
         )
         d.ev.newLine(); d.ev.flush()

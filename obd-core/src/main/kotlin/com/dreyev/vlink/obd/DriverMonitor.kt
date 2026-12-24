@@ -361,7 +361,7 @@ class DriverMonitor(private val onEvent: (String) -> Unit = {}) {
         val st = state
         val drowsyNow = st != null && st.attention == Attention.DROWSY && kotlin.math.abs(st.timeMs - e.startMs) <= 10_000
         val factor = when {
-            e.type == ManeuverType.DISTRACTED || e.type == ManeuverType.DROWSY -> null
+            e.type == ManeuverType.DISTRACTED || e.type == ManeuverType.DROWSY || e.type == ManeuverType.SIGHTING -> null
             l.faceSeen < 0.5 -> null
             l.eyesClosedS >= 0.5 || drowsyNow -> "drowsy"
             l.longestGlanceS >= 1.0 || l.offRoadS >= 1.0 -> "distracted"

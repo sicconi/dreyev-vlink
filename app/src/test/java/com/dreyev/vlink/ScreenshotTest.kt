@@ -429,6 +429,27 @@ class ScreenshotTest {
         return r!!.scaled(2f)
     }
 
+    @Test fun watchBanner() {
+        val t = com.dreyev.vlink.obd.WatchTask(1, "large blue building on the right", false, com.dreyev.vlink.obd.WatchCamera.ROAD, 0, 600_000)
+        val t2 = com.dreyev.vlink.obd.WatchTask(2, "gas station", true, com.dreyev.vlink.obd.WatchCamera.ROAD, 0, 600_000)
+        val photo = android.graphics.Bitmap.createBitmap(384, 216, android.graphics.Bitmap.Config.ARGB_8888).apply {
+            eraseColor(0xFF8FB4D8.toInt())
+            val c = android.graphics.Canvas(this); val p = android.graphics.Paint()
+            p.color = 0xFF505860.toInt(); c.drawRect(0f, 150f, 384f, 216f, p)
+            p.color = 0xFF2F6FD0.toInt(); c.drawRect(250f, 40f, 350f, 150f, p)
+            p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = 4f; p.color = 0xFF39C5FF.toInt(); c.drawRect(244f, 34f, 356f, 154f, p)
+        }
+        val hit = com.dreyev.vlink.obd.WatchHit(t, "right side, ahead", floatArrayOf(0.15f, 0.65f, 0.7f, 0.92f), "blue glass office block")
+        paparazzi.snapshot {
+            VLinkTheme {
+                androidx.compose.foundation.layout.Column(Modifier.background(androidx.compose.ui.graphics.Color(0xFF202830)).padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp)) {
+                    com.dreyev.vlink.ui.WatchBannerContent(listOf(t, t2), null)
+                    com.dreyev.vlink.ui.WatchBannerContent(listOf(t, t2), com.dreyev.vlink.data.SceneWatcher.Shown(hit, photo, 0))
+                }
+            }
+        }
+    }
+
     @Test fun licensesPage() {
         paparazzi.snapshot { VLinkTheme { com.dreyev.vlink.ui.LicensesScreen {} } }
     }

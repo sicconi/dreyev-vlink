@@ -46,6 +46,8 @@ enum class ManeuverType(val label: String, val severity: Int) {
     // From the cabin camera ([DriverMonitor]).
     DISTRACTED("Eyes off the road too long", 5),
     DROWSY("Drowsy: eyes closing", 6),
+    /** Something the driver asked to be told about ([SceneWatch]); not a driving event. */
+    SIGHTING("Requested sight", 0),
 }
 
 /** A detected maneuver. Side: +1 = left, −1 = right. */
@@ -109,10 +111,20 @@ data class ManeuverEvent(
      * compound event: driver state + the traffic situation.
      */
     val driverFactor: String? = null,
+    /** Sightings: what was asked for, and the saved photo of the match (file path). */
+    val note: String? = null,
+    val photo: String? = null,
 ) {
     val durationS get() = (endMs - startMs) / 1000.0
-    val needsReview get() = type != ManeuverType.LANE_CHANGE_SMOOTH
+    val needsReview get() = type != ManeuverType.LANE_CHANGE_SMOOTH && type != ManeuverType.SIGHTING
     val sideName get() = if (side > 0) "left" else if (side < 0) "right" else "ahead"
+
+    companion object {
+        /** A watch-task match as an event (shown in the events list with its photo). */
+        fun sighting(t: Long, speedKmh: Double, side: Int, note: String, photo: String?) = ManeuverEvent(
+            ManeuverType.SIGHTING, side, t, t + 1_000, speedKmh, 0.0, 0.0, 0.0, 0.0, 0.0, false, false, note = note, photo = photo,
+        )
+    }
 }
 
 /**
@@ -648,6 +660,7 @@ data class ManeuverTuning(
                     ManeuverType.NEAR_MISS, ManeuverType.NEAR_MISS_SWERVE -> 6.0
                     ManeuverType.DISTRACTED -> 3.0
                     ManeuverType.DROWSY -> 4.0
+                    ManeuverType.SIGHTING -> 0.0
                 }
             }
             return (100.0 * good / (good + bad)).toInt()

@@ -376,6 +376,22 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                     Switch(settings.speedLimits, { v -> scope.launch { app.settingsRepo.setSpeedLimits(v) } }, colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
                 }
             }
+            // ---- Camera pictures to Gemini (questions, watch tasks) ----
+            DashCard(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Camera to Gemini", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Lets Hey Drive answer questions about what the camera sees (\"what does that sign say?\") and watch for things " +
+                                "(\"tell me when you see a large blue building on the right\"). Pictures go to Google's Gemini only while you ask " +
+                                "a question or a watch is running (one picture every 2 seconds, at most 3 watches, 10 minutes each). Watches for " +
+                                "things the phone already knows (a truck, a person, a stop sign) never send pictures. Uses your Gemini key's quota.",
+                            color = C.textFaint, fontSize = 11.sp,
+                        )
+                    }
+                    Switch(settings.cameraToGemini, { v -> scope.launch { app.settingsRepo.setCameraToGemini(v) } }, colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
+                }
+            }
             // ---- Event clips (rear camera) ----
             run {
                 val ctx = androidx.compose.ui.platform.LocalContext.current

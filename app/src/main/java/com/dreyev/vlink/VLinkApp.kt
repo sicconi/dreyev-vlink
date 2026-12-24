@@ -57,6 +57,8 @@ class VLinkApp : Application() {
     lateinit var camera: com.dreyev.vlink.data.CameraHub; private set
     lateinit var vision: com.dreyev.vlink.data.LiveDetector; private set
     lateinit var driverCam: com.dreyev.vlink.data.DriverCam; private set
+    /** Camera questions and "tell me when you see ..." watches (Hey Drive). */
+    lateinit var sceneWatcher: com.dreyev.vlink.data.SceneWatcher; private set
     /** The app is on screen (an activity is started). Android allows starting camera use in the background service only then. */
     val visible = kotlinx.coroutines.flow.MutableStateFlow(false)
     /** Camera permission, refreshed whenever the app comes to the front (a grant re-checks the camera users). */
@@ -96,6 +98,7 @@ class VLinkApp : Application() {
         maneuvers = com.dreyev.vlink.data.ManeuverLogger(this, store, motion, scope, vision, driverCam)
         speedLimits = com.dreyev.vlink.data.SpeedLimitMonitor(this, scope)
         averageSpeed = com.dreyev.vlink.data.AverageSpeedMonitor(this, scope)
+        sceneWatcher = com.dreyev.vlink.data.SceneWatcher(this, scope)
         driverCam.monitor.onDriverEvent = { e -> maneuvers.reportDriver(e); alerts.driver(e) }
         driverCam.monitor.onStillClosed = { alerts.stillClosed() }
         maneuvers.onEvent = { e -> clips.request(e.startMs, e.startMs, e.endMs, e.type.name.lowercase().replace('_', '-')) }
