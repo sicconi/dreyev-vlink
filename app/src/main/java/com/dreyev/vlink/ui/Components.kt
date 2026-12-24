@@ -398,8 +398,8 @@ fun SteeringWheel(deg: Double?, size: Dp = 120.dp) {
 
 /** Centered bar for ±1 g. */
 @Composable
-fun AxisBar(value: Double?, modifier: Modifier = Modifier, color: Color = C.phone) {
-    Canvas(modifier.height(10.dp)) {
+fun AxisBar(value: Double?, modifier: Modifier = Modifier, color: Color = C.phone, height: Dp = 10.dp) {
+    Canvas(modifier.height(height)) {
         val r = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx())
         drawRoundRect(C.track, cornerRadius = r)
         if (value != null) {

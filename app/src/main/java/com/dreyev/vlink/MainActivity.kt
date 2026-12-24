@@ -234,6 +234,8 @@ private fun Dashboard(app: VLinkApp) {
     val mapScope = androidx.compose.runtime.rememberCoroutineScope()
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
+    val tablet = com.dreyev.vlink.ui.isTabletWindow()
+
     if (showSettings) {
         BackHandler { showSettings = false }
         SettingsScreen(app) { showSettings = false }
@@ -257,6 +259,7 @@ private fun Dashboard(app: VLinkApp) {
             mapPins = com.dreyev.vlink.ui.maneuverPins(review, u),
             onRejectLive = { app.maneuvers.rejectLive(it) },
             camera = { com.dreyev.vlink.ui.CameraPage(app) },
+            tablet = tablet,
         )
     } else {
         Column(Modifier.fillMaxSize()) {
@@ -284,6 +287,14 @@ private fun Dashboard(app: VLinkApp) {
                 reviewPortrait.firstOrNull { it.id == pickedPin }?.let { r ->
                     com.dreyev.vlink.ui.ManeuverDetailsDialog(r, u, app.maneuvers.tuning, app.maneuvers::objectTo, app.maneuvers::undoObjection, clipsNow[r.id]) { pickedPin = null }
                 } }
+            else if (tablet) {
+                val logging by app.maneuvers.active.collectAsState()
+                val marks by app.maneuvers.marks.collectAsState()
+                com.dreyev.vlink.ui.TabletPortraitPage(
+                    tab, s, u, now, { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() },
+                    ManeuverLogState(logging, marks, { app.maneuvers.mark() }, reviewPortrait, app.maneuvers::objectTo, app.maneuvers::undoObjection, app.maneuvers.tuning, clipsNow),
+                )
+            }
             else FitToHeight(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
                     when (tab) {

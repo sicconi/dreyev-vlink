@@ -51,6 +51,8 @@ fun LandscapeDashboard(
     onRejectLive: ((com.dreyev.vlink.obd.ManeuverEvent) -> Unit)? = null,
     /** Phone only: the live Camera page. Without it (the car screen) there is no Camera tab. */
     camera: (@Composable () -> Unit)? = null,
+    /** Tablet-size window: pages use the large layouts of TabletScreens.kt (never on the car screen). */
+    tablet: Boolean = false,
 ) {
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -75,6 +77,7 @@ fun LandscapeDashboard(
                 val r = log?.review?.firstOrNull { it.id == picked }
                 if (log != null && r != null) ManeuverDetailsDialog(r, u, log.tuning, log.onObject, log.onUndo, log.clips[r.id]) { picked = null }
             }
+            else if (tablet) TabletLandscapePage(tab, s, u, now, onResetTrip, onResetLongTerm, maneuverLog)
             else FitToHeight(Modifier.fillMaxSize()) {
                 Box(Modifier.fillMaxSize()) {
                     when (tab) {

@@ -82,7 +82,7 @@ private fun SmallKv(k: String, v: String) {
 }
 
 @Composable
-private fun PedalBar(label: String, fraction: Double?, value: String?, color: androidx.compose.ui.graphics.Color, r: Reading<*>?, fb: Source) {
+internal fun PedalBar(label: String, fraction: Double?, value: String?, color: androidx.compose.ui.graphics.Color, r: Reading<*>?, fb: Source) {
     Column(Modifier.width(44.dp).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(value ?: "N/A", color = if (value == null) C.textFaint else C.text, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         VerticalBar(fraction, color, Modifier.width(26.dp).weight(1f))

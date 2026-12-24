@@ -67,7 +67,7 @@ fun efficiencyColorArgb(e: Efficiency, v: Double?): Int {
 private fun barMax(e: Efficiency): Double =
     if (e.electric) 10.0 else maxOf(20.0, (e.lifetime ?: e.trip ?: 10.0) * 2.0)
 
-private fun instantText(e: Efficiency?, u: UnitPrefs): Pair<String, Color> = when {
+internal fun instantText(e: Efficiency?, u: UnitPrefs): Pair<String, Color> = when {
     e == null -> "N/A" to C.textFaint
     e.charging -> "CHARGING" to C.green
     e.recovering -> (if (e.electric) "REGEN" else "COAST") to EFF_REGEN
@@ -109,7 +109,7 @@ fun EfficiencyBar(e: Efficiency?, modifier: Modifier = Modifier, height: Dp = 10
 
 /** "EFFICIENCY · mi/kWh": the unit keeps its own case (KWH/100 KM reads badly). */
 @Composable
-private fun EffTitle(unit: String) {
+internal fun EffTitle(unit: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         SectionLabel("Efficiency")
         Text(" · $unit", color = C.textDim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -158,7 +158,7 @@ fun EfficiencyStrip(
 
 /** "Reset trip" right away; "Reset long-term" asks first, since it can't be undone. */
 @Composable
-private fun ResetButtons(onResetTrip: () -> Unit, onResetLongTerm: () -> Unit, compact: Boolean = false) {
+internal fun ResetButtons(onResetTrip: () -> Unit, onResetLongTerm: () -> Unit, compact: Boolean = false) {
     var confirm by remember { mutableStateOf(false) }
     val h = if (compact) 40.dp else 48.dp
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

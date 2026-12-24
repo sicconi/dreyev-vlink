@@ -62,7 +62,7 @@ data class ManeuverLogState(
 )
 
 @Composable
-private fun ManeuverLogRow(m: ManeuverLogState, u: UnitPrefs, stacked: Boolean = false) {
+internal fun ManeuverLogRow(m: ManeuverLogState, u: UnitPrefs, stacked: Boolean = false) {
     var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     val label = if (m.active) "Maneuver log recording" + (if (m.marks > 0) " · ${m.marks} marked" else "") else "Maneuver log starts when you drive faster"
     val color = if (m.active) C.textDim else C.textFaint
@@ -99,7 +99,7 @@ fun DynamicsLandscape(s: VehicleState, u: UnitPrefs, maneuverLog: ManeuverLogSta
 
 /** Landscape: "Review" and "Mark" stacked at the right edge of the Dynamics page. */
 @Composable
-private fun ManeuverSideButtons(m: ManeuverLogState, u: UnitPrefs, modifier: Modifier) {
+internal fun ManeuverSideButtons(m: ManeuverLogState, u: UnitPrefs, modifier: Modifier) {
     var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     val kept = m.review.filter { !it.objected }.map { it.event }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -124,7 +124,7 @@ private fun SideButton(label: String, sub: String?, color: Color, enabled: Boole
 }
 
 @Composable
-private fun BigValue(label: String, value: String, modifier: Modifier = Modifier, color: Color = C.text, size: Int = 24) {
+internal fun BigValue(label: String, value: String, modifier: Modifier = Modifier, color: Color = C.text, size: Int = 24) {
     Column(modifier) {
         Text(label.uppercase(), color = C.textMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.5.sp, maxLines = 1)
         Text(value, color = if (value == "N/A") C.textFaint else color, fontSize = size.sp, fontWeight = FontWeight.Bold, fontFamily = NumberFont, maxLines = 1)
@@ -160,7 +160,7 @@ fun BigGForceCard(s: VehicleState, circle: Dp, modifier: Modifier = Modifier, co
     }
 }
 
-private fun gColor(g: Double?): Color {
+internal fun gColor(g: Double?): Color {
     val m = kotlin.math.abs(g ?: 0.0)
     return when { m >= 0.5 -> G_EXTREME; m >= 0.35 -> G_HARD; else -> C.text }
 }

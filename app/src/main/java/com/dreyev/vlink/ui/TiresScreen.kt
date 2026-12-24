@@ -104,8 +104,8 @@ fun TpmsNote(modifier: Modifier = Modifier) {
 }
 
 @Composable
-/** [compact]: landscape card, stretched to fill its share of the page height. */
-fun TireCard(c: Corner, t: TireState?, u: UnitPrefs, now: Long, compact: Boolean = false, modifier: Modifier = Modifier) {
+/** [compact]: landscape card, stretched to fill its share of the page height. [fill]: stretch the full-size card too (tablet). */
+fun TireCard(c: Corner, t: TireState?, u: UnitPrefs, now: Long, compact: Boolean = false, modifier: Modifier = Modifier, fill: Boolean = false) {
     val kpa = t?.pressureKpa?.value
     val band = tireBand(kpa)
     val alert = band == TireBand.LOW || band == TireBand.HIGH
@@ -130,7 +130,7 @@ fun TireCard(c: Corner, t: TireState?, u: UnitPrefs, now: Long, compact: Boolean
         if (!compact) Text("${u.fmtTemp(t?.tempC?.value)} tire temp", color = if (t?.tempC == null) C.textFaint else C.textDim, fontSize = 14.sp)
         if (t?.sensorSilent == true) Text("No signal from this sensor", color = C.mfr, fontSize = 12.sp, maxLines = 1)
         else ageText(t?.pressureKpa, now)?.let { Text("Updated $it", color = C.textFaint, fontSize = if (compact) 14.sp else 12.sp) }
-        if (compact) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+        if (compact || fill) androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
         Box(Modifier.fillMaxWidth().height(1.dp).background(C.border))
         val kv = if (compact) 15 else 13
         RowKV("Wheel", t?.wheelSpeedKmh?.value?.let { u.fmtSpeed(it, 1) + " " + u.speedUnit } ?: "N/A", t?.wheelSpeedKmh, Source.MFR, kv)
