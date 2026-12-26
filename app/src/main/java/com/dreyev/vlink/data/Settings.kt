@@ -72,6 +72,8 @@ data class AppSettings(
     val wakeWordAlways: Boolean = false,
     /** "Hey Drive" through the quiet model trained on the driver's voice (off = the beeping recognizer). */
     val wakeQuiet: Boolean = true,
+    /** The first-time tour was finished; later starts show only the logo dial. */
+    val tourSeen: Boolean = false,
 )
 
 /** Persisted settings (DataStore). First launch = Imperial + °F. */
@@ -87,6 +89,7 @@ class SettingsRepository(private val context: Context) {
         val wakeWord = booleanPreferencesKey("wake_word")
         val wakeWordAlways = booleanPreferencesKey("wake_word_always")
         val wakeQuiet = booleanPreferencesKey("wake_quiet")
+        val tourSeen = booleanPreferencesKey("tour_seen")
         val mount = stringPreferencesKey("mount_calibration")
         val theme = stringPreferencesKey("theme_mode")
         val boot = booleanPreferencesKey("start_at_boot")
@@ -151,6 +154,7 @@ class SettingsRepository(private val context: Context) {
             wakeWord = this[K.wakeWord] ?: Edition.voiceModel,
             wakeWordAlways = this[K.wakeWordAlways] ?: false,
             wakeQuiet = this[K.wakeQuiet] ?: true,
+            tourSeen = this[K.tourSeen] ?: false,
         )
     }
 
@@ -189,6 +193,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setWakeWord(v: Boolean) = context.dataStore.edit { it[K.wakeWord] = v }
     suspend fun setWakeWordAlways(v: Boolean) = context.dataStore.edit { it[K.wakeWordAlways] = v }
     suspend fun setWakeQuiet(v: Boolean) = context.dataStore.edit { it[K.wakeQuiet] = v }
+    suspend fun setTourSeen() = context.dataStore.edit { it[K.tourSeen] = true }
     suspend fun setKeepScreenOn(v: Boolean) = context.dataStore.edit { it[K.screenOn] = v }
     suspend fun setMountCalibration(v: String?) = context.dataStore.edit {
         if (v == null) it.remove(K.mount) else it[K.mount] = v

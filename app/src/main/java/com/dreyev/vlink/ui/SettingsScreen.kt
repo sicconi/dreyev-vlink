@@ -96,6 +96,18 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
         }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
 
+            // ---- Guide ----
+            LocalHelp.current?.let { help ->
+                DashCard(Modifier.fillMaxWidth()) {
+                    SectionLabel("Help")
+                    Text("What the app does, what is on each page and what you can say. Also opens when you tap the dreyev logo.", color = C.textFaint, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ActionButton("Open the guide", C.obd, onClick = help.openGuide)
+                        ActionButton("Replay the tour", C.textDim, onClick = help.replayTour)
+                    }
+                }
+            }
+
             // ---- Adapter ----
             DashCard(Modifier.fillMaxWidth()) {
                 SectionLabel("OBD-II adapter")

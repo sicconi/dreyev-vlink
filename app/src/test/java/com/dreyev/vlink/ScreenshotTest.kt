@@ -356,7 +356,7 @@ class ScreenshotTest {
     }
 
     /** A road scene drawn with plain shapes: a near car closing fast, a truck farther left, a far car. */
-    private fun cameraFrame(): com.dreyev.vlink.data.LiveDetector.Frame {
+    internal fun cameraFrame(): com.dreyev.vlink.data.LiveDetector.Frame {
         val bmp = android.graphics.Bitmap.createBitmap(640, 480, android.graphics.Bitmap.Config.ARGB_8888)
         val c = android.graphics.Canvas(bmp)
         val p = android.graphics.Paint()
@@ -464,7 +464,7 @@ class ScreenshotTest {
     }
 
     /** The driver panel as the Camera page shows it, with made-up readings. */
-    private val fakeDriver: @androidx.compose.runtime.Composable (Modifier, Boolean) -> Unit = { m, wide ->
+    internal val fakeDriver: @androidx.compose.runtime.Composable (Modifier, Boolean) -> Unit = { m, wide ->
         val st = com.dreyev.vlink.obd.DriverState(
             0, com.dreyev.vlink.obd.Attention.DISTRACTED, true, false, false, 2.4, 2.4, 3.1, 0.04, 15.0, 160.0, 0, -22.0, -18.0, 0.12, 0.55, yawns15Min = 1, mouthOpen = 0.62, yawning = true, kss = 6.8, eyeLeft = 0.1, eyeRight = 0.7,
         )

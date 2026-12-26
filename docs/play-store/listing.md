@@ -79,4 +79,4 @@ Speed limit data © OpenStreetMap contributors. dreyev VLink is not affiliated w
 
 Under App content › App access choose **All or some functionality is restricted** and add:
 
-> The app needs an OBD-II Bluetooth adapter plugged into a car. To review without one: open the app, tap the gear icon (top right), then **Demo: EV** or **Demo: gas car**. A simulated car drives all screens. No login is needed.
+> The app needs an OBD-II Bluetooth adapter plugged into a car. To review without one: open the app, swipe to the end of the tour and tap **Demo car**. Later, tap the gear icon (top right), then **Demo: EV** or **Demo: gas car**. A simulated car drives all screens. No login is needed.

@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -132,11 +133,22 @@ fun Pill(text: String, fg: Color, bg: Color, modifier: Modifier = Modifier, font
     }
 }
 
+/** The dreyev logo: white letters on dark backgrounds, the blue original on light ones. */
 @Composable
-fun LogoChip(height: Dp = 20.dp) {
-    Box(Modifier.clip(RoundedCornerShape(8.dp)).background(C.logoChip).padding(horizontal = 7.dp, vertical = 4.dp)) {
-        Image(painterResource(R.drawable.dreyev_logo), contentDescription = "dreyev", modifier = Modifier.height(height))
-    }
+fun Logo(width: Dp, modifier: Modifier = Modifier, onDark: Boolean = C.isDark) = Image(
+    painterResource(if (onDark) R.drawable.dreyev_logo_white else R.drawable.dreyev_logo), contentDescription = "dreyev",
+    modifier = modifier.size(width, width * (331f / 1023f)),
+)
+
+/** Logo in the page headers. Tapping it opens the guide; on the car screen it's only a logo. */
+@Composable
+fun LogoChip() {
+    val help = LocalHelp.current
+    if (help == null) Box(Modifier.height(28.dp), contentAlignment = Alignment.Center) { Logo(76.dp) }
+    else Box(
+        Modifier.height(44.dp).clip(RoundedCornerShape(8.dp)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open the guide", onClick = help.openGuide),
+        contentAlignment = Alignment.Center,
+    ) { Logo(76.dp) }
 }
 
 @Composable
