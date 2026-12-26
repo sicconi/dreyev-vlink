@@ -89,7 +89,7 @@ class GuideArtTest {
         val f = t.cameraFrame()
         shot {
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxWidth().weight(1f)) { CameraView(f, null, gpuOn = true, onLanes = { _, _, _ -> }, onGpu = {}, onAccurate = {}, driver = t.fakeDriver) }
+                Box(Modifier.fillMaxWidth().weight(1f)) { CameraView(f, null, gpuOn = true, onLanes = { _, _, _ -> }, onGpu = {}, onAccurate = {}, cabinOn = true, onCabin = {}, driver = t.fakeDriver) }
                 BottomTabs(Tab.entries, Tab.CAMERA) {}
             }
         }

@@ -47,7 +47,11 @@ class CameraHub(private val context: Context) {
                     if (!inUse.add(id)) return
                     AppLog.event("camera hw: $id open" + if (attached.isEmpty() && front.isEmpty()) " (nothing of ours attached: another app?)" else "")
                 }
-                override fun onCameraAvailable(id: String) { if (inUse.remove(id)) AppLog.event("camera hw: $id closed") }
+                override fun onCameraAvailable(id: String) {
+                    if (!inUse.remove(id)) return
+                    AppLog.event("camera hw: $id closed")
+                    if (pairMissing) { main.removeCallbacks(pairCheck); main.postDelayed(pairCheck, 1_000) }
+                }
             }, main)
         } catch (e: Exception) { AppLog.error("camera: availability callback", e) }
     }
@@ -79,7 +83,90 @@ class CameraHub(private val context: Context) {
         }
     } catch (_: Exception) { false }
 
+    /** The cabin camera is wanted, but Android offered no rear + front pair: ask again now and then. */
+    private var pairMissing = false
+    private var pairChecks = 0
+    private var resetting = false
+    /** CameraX restarts since the pair last worked. Each one blinks the road camera, so only a few. */
+    private var pairRestarts = 0
+    /** Makes the front camera without CameraX, for when it sees no pair: (onRunning, onFailed). */
+    var frontDirect: ((() -> Unit, (String) -> Unit) -> DirectFrontCamera)? = null
+    private var direct: DirectFrontCamera? = null
+    /** Tries that failed since the cabin camera was last switched on: each may disturb the road camera. */
+    private var directFails = 0
+    private val pairCheck = Runnable { checkPair() }
+    private val directTry = Runnable { if (pairMissing) startDirect() }
+
+    /** What Android answers right now (CameraX asks only once, when it starts, and keeps that answer). */
+    private fun pairNow(log: Boolean): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 30) return false
+        return try {
+            val cm = context.getSystemService(android.hardware.camera2.CameraManager::class.java)
+            fun facing(id: String) = try {
+                when (cm.getCameraCharacteristics(id).get(android.hardware.camera2.CameraCharacteristics.LENS_FACING)) {
+                    android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK -> "back"
+                    android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT -> "front"
+                    else -> "other"
+                }
+            } catch (_: Exception) { "?" }
+            val sets = cm.concurrentCameraIds
+            if (log) AppLog.event("camera: Android's concurrent sets " + sets.map { s -> s.map { "$it ${facing(it)}" } } +
+                ", all cameras " + cm.cameraIdList.map { "$it ${facing(it)}" } + ", in use $inUse, feature " +
+                context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_CONCURRENT) +
+                ", ${android.os.Build.MODEL} Android ${android.os.Build.VERSION.RELEASE}")
+            sets.any { s -> val f = s.map { facing(it) }; "back" in f && "front" in f }
+        } catch (e: Exception) { AppLog.error("camera: concurrent sets", e); false }
+    }
+
+    /** Android lists no pair, so CameraX won't try. Ask for the front camera ourselves. */
+    private fun startDirect() {
+        val make = frontDirect ?: return
+        if (direct != null || directFails >= MAX_DIRECT_TRIES || front.isEmpty()) return
+        direct = make({
+            AppLog.event("camera: front camera runs beside the rear one (direct)")
+            _frontNote.value = null; pairMissing = false; main.removeCallbacks(pairCheck)
+        }, {
+            direct = null; directFails++
+            if (front.isNotEmpty() && attached.isNotEmpty()) {
+                _frontNote.value = NOTE_WAIT
+                if (!pairMissing) { pairMissing = true; pairChecks = 0 }
+                main.removeCallbacks(pairCheck); main.postDelayed(pairCheck, 5_000)
+            }
+        }).also { it.start() }
+    }
+
+    private fun stopDirect() { direct?.stop(); direct = null }
+
+    private fun checkPair() {
+        if (!pairMissing || front.isEmpty() || attached.isEmpty()) return
+        val p = provider ?: return
+        if (pairNow(log = pairChecks < 3) && pairRestarts < MAX_PAIR_RESTARTS) {
+            // Android offers the pair now, but CameraX still holds the old answer: start it afresh.
+            AppLog.event("camera: rear+front pair available now, restarting CameraX")
+            pairMissing = false
+            restartCameraX(p)
+        } else {
+            pairChecks++
+            startDirect()
+            main.removeCallbacks(pairCheck)
+            main.postDelayed(pairCheck, (5_000L * pairChecks).coerceAtMost(60_000L))
+        }
+    }
+
+    @android.annotation.SuppressLint("VisibleForTests") // the only way to make CameraX ask Android again
+    private fun restartCameraX(p: ProcessCameraProvider) {
+        resetting = true
+        stopDirect()
+        pairRestarts++
+        provider = null
+        p.shutdownAsync().addListener({ resetting = false; rebind() }, ContextCompat.getMainExecutor(context))
+    }
+
     private fun rebind() {
+        if (resetting) return   // binds when CameraX is back
+        pairMissing = false; main.removeCallbacks(pairCheck)
+        stopDirect()
+        if (front.isEmpty()) directFails = 0
         val p = provider
         if (p == null) {
             if (loading) return
@@ -129,7 +216,7 @@ class CameraHub(private val context: Context) {
                         ),
                     )
                     val back = both.cameras.getOrNull(0); val fr = both.cameras.getOrNull(1)
-                    _frontNote.value = null
+                    _frontNote.value = null; pairRestarts = 0
                     AppLog.event("camera: bound rear ${attached.keys} + front ${front.keys} (concurrent)")
                     notify(attached.keys, back); notify(front.keys, fr)
                     return
@@ -139,8 +226,20 @@ class CameraHub(private val context: Context) {
                     try { p.unbindAll() } catch (_: Exception) {}
                 }
             } else {
-                _frontNote.value = "This phone can't run the front and rear cameras at the same time"
                 AppLog.event("camera: no concurrent rear+front support; cabin camera waits")
+                if (pairNow(log = true) && pairRestarts < MAX_PAIR_RESTARTS) {
+                    AppLog.event("camera: Android does offer the pair, restarting CameraX")
+                    restartCameraX(p)
+                    return
+                }
+                if (context.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_CONCURRENT)) {
+                    // The phone can do it, so the "no" may pass: another app holding a camera, say.
+                    _frontNote.value = NOTE_WAIT
+                    pairMissing = true; pairChecks = 0
+                    main.postDelayed(pairCheck, 5_000)
+                    // Once the rear camera has had time to open: it keeps priority.
+                    main.removeCallbacks(directTry); main.postDelayed(directTry, 1_500)
+                } else _frontNote.value = "This phone can't run the front and rear cameras at the same time"
             }
             notify(front.keys, null)
         } else _frontNote.value = null
@@ -160,5 +259,8 @@ class CameraHub(private val context: Context) {
 
     private companion object {
         const val SETTLE_MS = 250L
+        const val MAX_DIRECT_TRIES = 3
+        const val NOTE_WAIT = "Android isn't offering both cameras right now. Close other camera apps; trying again…"
+        const val MAX_PAIR_RESTARTS = 3
     }
 }

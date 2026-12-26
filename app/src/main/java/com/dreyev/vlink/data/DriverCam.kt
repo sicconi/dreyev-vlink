@@ -47,7 +47,7 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
     private val users = LinkedHashSet<String>()
     /** Sees each upright frame on the analysis thread (the bitmap is reused afterwards: copy it). */
     @Volatile var frameTap: ((android.graphics.Bitmap) -> Unit)? = null
-    private var lastT = 0L
+    @Volatile private var lastT = 0L
     private var fps = 0f
     /** One frame buffer (the frame isn't kept after the face model has run). */
     private val pool = FramePool(1)
@@ -82,13 +82,16 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
     /** Why the cabin camera can't run with the road camera on this phone, if so. */
     val note: StateFlow<String?> get() = hub.frontNote
 
-    fun setRotation(rotation: Int) { analysis?.let { if (it.targetRotation != rotation) it.targetRotation = rotation } }
+    @Volatile private var turned = 0
+
+    fun setRotation(rotation: Int) { turned = rotation; analysis?.let { if (it.targetRotation != rotation) it.targetRotation = rotation } }
 
     fun start(user: String, rotation: Int) {
         main.removeCallbacks(shutdown)
         users += user
         if (analysis != null) { setRotation(rotation); return }
         _error.value = null
+        turned = rotation
         val ia = ImageAnalysis.Builder()
             .setResolutionSelector(
                 ResolutionSelector.Builder()
@@ -102,6 +105,16 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
             .build()
         ia.setAnalyzer(exec) { img -> try { analyze(img) } catch (e: Throwable) { onError(e) } finally { img.close() } }
         analysis = ia
+        // If Android lists no rear + front pair, the hub tries the front camera on its own with this.
+        hub.frontDirect = { onRunning, onFailed ->
+            DirectFrontCamera(
+                context, main, exec, rotation = { turned }, wants = { due(SystemClock.uptimeMillis()) },
+                onFrame = { bmp ->
+                    try { val t = SystemClock.uptimeMillis(); analyze(bmp, t) } catch (e: Throwable) { onError(e) }
+                },
+                onRunning = { _error.value = null; onRunning() }, onFailed = onFailed,
+            )
+        }
         hub.attach(KEY, ia, frontCamera = true) { cam -> if (cam == null && hub.frontNote.value == null) _error.value = "Cabin camera could not start" }
         _running.value = true
         AppLog.event("driver cam: started for $users")
@@ -135,10 +148,18 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
 
     private fun analyze(img: ImageProxy) {
         val t = SystemClock.uptimeMillis()
+        if (due(t)) analyze(pool.upright(img), t)
+    }
+
+    private fun due(t: Long): Boolean {
         // Below 20 mph (no driver alerts there) half the rate is enough for eye closure and gaze;
         // full rate whenever the driver panel is on screen, for testing.
         val rate = if (speedKmh() < SLOW_KMH && viewers.get() <= 0) SLOW_FPS else FPS
-        if (t - lastT < 1000 / rate) return
+        return t - lastT >= 1000 / rate
+    }
+
+    /** One upright frame, taken at [t] (uptime ms). Analysis thread. */
+    private fun analyze(bmp: Bitmap, t: Long) {
         val now = System.currentTimeMillis()
         val lm = landmarker ?: FaceLandmarker.createFromOptions(
             context,
@@ -152,8 +173,7 @@ class DriverCam(private val context: Context, private val hub: CameraHub) {
                 .setOutputFaceBlendshapes(true)
                 .setOutputFacialTransformationMatrixes(true)
                 .build(),
-        ).also { landmarker = it; AppLog.event("driver cam: face model on CPU, frames ${img.width}x${img.height}") }
-        val bmp = pool.upright(img)
+        ).also { landmarker = it; AppLog.event("driver cam: face model on CPU, frames ${bmp.width}x${bmp.height}") }
         frameTap?.let { tap -> try { tap(bmp) } catch (e: Exception) { AppLog.error("driver cam: frame tap", e) } }
         val tm = SystemClock.uptimeMillis()
         Perf.add(Perf.K.FACE_PREP, tm - t)

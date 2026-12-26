@@ -217,7 +217,7 @@ class VLinkApp : Application() {
      */
     fun shutdown() {
         com.dreyev.vlink.data.AppLog.event("close app")
-        scope.launch(Dispatchers.IO) { copyAppLog() }
+        val copied = scope.launch(Dispatchers.IO) { copyAppLog() }
         efficiency.save()
         trips.stop()
         maneuvers.stop()
@@ -227,6 +227,23 @@ class VLinkApp : Application() {
         location.stop()
         motion.stop()
         stopService(Intent(this, ObdService::class.java))
+        // Android keeps the emptied process around, and with it anything it learned once at the
+        // start (which cameras can run together; Google refusing the map). End it, so opening the
+        // app again really starts it afresh. Only while nothing uses it: not if the driver
+        // came back, not while the car screen is on.
+        scope.launch(Dispatchers.IO) {
+            copied.join()
+            repeat(4) {
+                kotlinx.coroutines.delay(5_000)   // files and settings finish writing
+                val me = android.app.ActivityManager.RunningAppProcessInfo()
+                android.app.ActivityManager.getMyMemoryState(me)
+                if (me.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) return@launch
+                if (me.importance >= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED) {
+                    com.dreyev.vlink.data.AppLog.event("closed for good")
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }
+            }
+        }
     }
 
     /** Give the adapter back to the dashboard after the signal finder. */

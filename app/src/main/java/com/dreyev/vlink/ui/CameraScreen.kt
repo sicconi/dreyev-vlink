@@ -183,6 +183,8 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
             onLanes = { on, lines, area -> scope.launch { app.settingsRepo.setVisionLanes(on); app.settingsRepo.setVisionLanesDraw(lines); app.settingsRepo.setVisionLaneArea(area) } },
             onGpu = { v -> if (v) app.vision.retryGpu(); scope.launch { app.settingsRepo.setVisionGpu(v) } },
             onAccurate = { v -> scope.launch { app.settingsRepo.setVisionAccurate(v) } },
+            // The cabin camera is off on a new install; here it's easy to find.
+            cabinOn = settings.cabinCamera, onCabin = { v -> scope.launch { app.settingsRepo.setCabinCamera(v) } },
             // Portrait: a low strip under the picture; landscape: the tall panel in the right band.
             driver = if (settings.cabinCamera) { m, wide -> DriverPanel(app.driverCam, m, wide = wide) } else null,
         )
@@ -200,6 +202,7 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
 fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = Modifier, fahrenheit: Boolean = true, gpuNote: String? = null, gpuOn: Boolean = false, lanesOn: Boolean = true, lanesDraw: Boolean = true, laneArea: Boolean = true, laneFill: Boolean = true, onLaneFill: ((Boolean) -> Unit)? = null,
     onLanes: ((on: Boolean, lines: Boolean, area: Boolean) -> Unit)? = null,
     onGpu: ((Boolean) -> Unit)? = null, onAccurate: ((Boolean) -> Unit)? = null,
+    cabinOn: Boolean = false, onCabin: ((Boolean) -> Unit)? = null,
     /** The cabin camera panel, placed by the page: (modifier, wide strip). */
     driver: (@Composable (Modifier, Boolean) -> Unit)? = null) {
     val tm = rememberTextMeasurer()
@@ -339,6 +342,8 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
             }
             @Composable fun controls(m: Modifier, end: Boolean) = if (onAccurate == null) Unit else Column(m, verticalArrangement = Arrangement.spacedBy(5.dp), horizontalAlignment = if (end) Alignment.End else Alignment.Start) {
                     Segmented(listOf(false to "Fast", true to "Accurate"), frame.accurate, onAccurate)
+                    // Sideways the left band is full, so there it goes over the driver panel on the right.
+                    if (onCabin != null && end) Segmented(listOf(false to "Cabin off", true to "Cabin on"), cabinOn, onCabin)
                     if (onGpu != null) Segmented(listOf(false to "Lanes CPU", true to "Lanes GPU"), gpuOn, onGpu)
                     if (onLanes != null) {
                         Segmented(listOf(false to "Lanes off", true to "Lanes on"), lanesOn) { onLanes(it, lanesDraw, laneArea) }
@@ -374,6 +379,9 @@ fun CameraView(frame: LiveDetector.Frame?, error: String?, modifier: Modifier = 
                     statsBox(Modifier.align(Alignment.BottomStart).padding(6.dp).widthIn(max = maxOf(band - 8.dp, 200.dp)), compact = true)
                     infoCards(Modifier.align(Alignment.TopStart).padding(start = band + 10.dp, top = 10.dp))
                     driver?.invoke(Modifier.align(Alignment.BottomEnd).padding(6.dp), false)
+                    if (onCabin != null) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                        Segmented(listOf(false to "Cabin off", true to "Cabin on"), cabinOn, onCabin)
+                    }
                 }
             }
         }

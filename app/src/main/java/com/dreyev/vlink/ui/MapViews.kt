@@ -88,6 +88,8 @@ fun TraceMap(
     pins: List<MapPin> = emptyList(),
     /** Set: tapping a pin calls this instead of showing the map's own bubble. */
     onPinClick: ((Long) -> Unit)? = null,
+    /** True while the "Map did not load" box is up, so the page can keep its buttons off it. */
+    onProblem: (Boolean) -> Unit = {},
 ) {
     if (!mapsAvailable()) {
         Box(modifier.background(C.cardInner)) {
@@ -124,6 +126,7 @@ fun TraceMap(
             problem = text
         }
     }
+    LaunchedEffect(problem != null) { onProblem(problem != null) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val tapPx = with(density) { 36.dp.toPx() }.toDouble()
     val pinHeadPx = with(density) { 20.dp.toPx() }.toDouble()
@@ -170,12 +173,10 @@ fun TraceMap(
         }
     }
     problem?.let { msg ->
-        Text(
-            msg,
-            Modifier.align(Alignment.BottomCenter).padding(12.dp).clip(RoundedCornerShape(10.dp))
-                .background(C.card).padding(12.dp),
-            color = C.text, fontSize = 13.sp,
-        )
+        // Selectable, so the fingerprints can be copied into Google Cloud.
+        Box(Modifier.align(Alignment.BottomCenter).padding(12.dp).clip(RoundedCornerShape(10.dp)).background(C.card).padding(12.dp)) {
+            androidx.compose.foundation.text.selection.SelectionContainer { Text(msg, color = C.text, fontSize = 13.sp) }
+        }
     }
     }
     // Any pan, pinch or twist by the driver stops following, so the map stays where they put it.
@@ -209,10 +210,12 @@ fun MapScreen(
     val last = trail.lastOrNull()?.let { LatLng(it.first, it.second) }
     val camera = rememberCameraPositionState { position = CameraPosition.fromLatLngZoom(last ?: LatLng(0.0, 0.0), if (last == null) 2f else 16.5f) }
     val scope = rememberCoroutineScope()
+    var problem by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         TraceMap(
             trail, if (moving) s.gps?.value?.headingDeg else null, Modifier.fillMaxSize(), follow = follow, zoom = 16.5f, noticeTop = 84.dp,
             satellite = satellite, camera = camera, onUserMove = { follow = false }, pins = pins, onPinClick = onPinClick,
+            onProblem = { problem = it },
         )
         if (live) {
             // Top right: map / satellite. Right side: zoom in, zoom out.
@@ -244,11 +247,11 @@ fun MapScreen(
                 MapChip("GPS", g?.let { "±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "No fix", if (g == null) C.textDim else C.phone, small = true, tight = tight)
             }
         }
-        Column(Modifier.align(Alignment.BottomEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
+        if (!problem) Column(Modifier.align(Alignment.BottomEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
             MapButton(if (follow) "Following" else "Follow car", if (follow) C.obd else C.textDim) { follow = !follow }
             MapButton("Clear trace", C.textDim, onClear)
         }
-        if (s.gps == null) {
+        if (s.gps == null && !problem) {
             Text("Waiting for GPS fix…", Modifier.align(Alignment.BottomStart).padding(16.dp).clip(RoundedCornerShape(8.dp)).background(C.card.copy(alpha = 0.9f)).padding(8.dp), color = C.textDim, fontSize = 12.sp)
         }
     }
