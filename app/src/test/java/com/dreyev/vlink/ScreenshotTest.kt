@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
@@ -185,6 +186,17 @@ class ScreenshotTest {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
         val s = TestStates.ev(TestStates.simulated())
         paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { MapScreen(s, UnitPrefs(), TestStates.trail) {} } } }
+    }
+
+    /** The live map's buttons: none may cover another, on a short phone and before the first fix too. */
+    @Test fun mapButtonsLandscape() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val s = TestStates.ev(TestStates.simulated())
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxWidth().height(280.dp).background(C.bg)) { MapScreen(s, UnitPrefs(), TestStates.trail, controls = true) {} } } }
+    }
+    @Test fun mapButtonsPortrait() {
+        val s = TestStates.ev(TestStates.simulated()).copy(gps = null)
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxWidth().height(640.dp).background(C.bg)) { MapScreen(s, UnitPrefs(), emptyList(), controls = true) {} } } }
     }
 
     @Test fun driveLandscapeIoniq5() {

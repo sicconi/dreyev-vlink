@@ -53,6 +53,8 @@ fun LandscapeDashboard(
     camera: (@Composable () -> Unit)? = null,
     /** Tablet-size window: pages use the large layouts of TabletScreens.kt (never on the car screen). */
     tablet: Boolean = false,
+    /** About where the phone is, for the map until the first GPS fix. */
+    rough: Pair<Double, Double>? = null,
 ) {
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -72,7 +74,7 @@ fun LandscapeDashboard(
                 // Phone: tap a pin for the event's details and a thumbs-down. The car map has no review.
                 var picked by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<Long?>(null) }
                 val pins = if (maneuverLog != null) maneuverPins(maneuverLog.review, u, withRejected = true) else mapPins
-                MapScreen(s, u, trail, mapSatellite, onMapSatellite, pins, if (maneuverLog != null) ({ id: Long -> picked = id }) else null, onClearTrail)
+                MapScreen(s, u, trail, mapSatellite, onMapSatellite, pins, if (maneuverLog != null) ({ id: Long -> picked = id }) else null, rough = rough, onClear = onClearTrail)
                 val log = maneuverLog
                 val r = log?.review?.firstOrNull { it.id == picked }
                 if (log != null && r != null) ManeuverDetailsDialog(r, u, log.tuning, log.onObject, log.onUndo, log.clips[r.id]) { picked = null }

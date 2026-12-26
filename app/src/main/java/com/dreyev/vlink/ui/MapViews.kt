@@ -73,6 +73,14 @@ fun mapsAvailable(): Boolean = BuildConfig.HAS_MAPS_KEY && !MapsSwitch.offline &
 /** A detected maneuver shown on the map: colored like its chip; tap it for type and time. */
 data class MapPin(val id: Long, val lat: Double, val lon: Double, val color: androidx.compose.ui.graphics.Color, val title: String, val snippet: String, val faded: Boolean = false)
 
+/** Where a map opens: at the car, else about where the phone is, else the whole country; never at 0,0. */
+private fun startPosition(last: LatLng?, rough: Pair<Double, Double>?, zoom: Float): CameraPosition = when {
+    last != null -> CameraPosition.fromLatLngZoom(last, zoom)
+    rough != null -> CameraPosition.fromLatLngZoom(LatLng(rough.first, rough.second), ROUGH_ZOOM)
+    else -> CameraPosition.fromLatLngZoom(LatLng(39.8, -98.6), 3.5f)
+}
+private const val ROUGH_ZOOM = 14f
+
 @Composable
 fun TraceMap(
     trail: List<Pair<Double, Double>>,
@@ -90,6 +98,8 @@ fun TraceMap(
     onPinClick: ((Long) -> Unit)? = null,
     /** True while the "Map did not load" box is up, so the page can keep its buttons off it. */
     onProblem: (Boolean) -> Unit = {},
+    /** About where the phone is, shown until the first GPS fix. */
+    rough: Pair<Double, Double>? = null,
 ) {
     if (!mapsAvailable()) {
         Box(modifier.background(C.cardInner)) {
@@ -101,11 +111,19 @@ fun TraceMap(
         return
     }
     val last = trail.lastOrNull()?.let { LatLng(it.first, it.second) }
-    val own = rememberCameraPositionState { position = CameraPosition.fromLatLngZoom(last ?: LatLng(0.0, 0.0), if (last == null) 2f else zoom) }
+    val own = rememberCameraPositionState { position = startPosition(last, rough, zoom) }
     val camera = camera ?: own
-    LaunchedEffect(camera) {
-        // First fix after the map opened at (0, 0): jump there instead of flying across the globe.
-        if (last != null && camera.position.zoom < 5f) camera.position = CameraPosition.fromLatLngZoom(last, zoom)
+    // Opened before the position was known: jump there as soon as it is. A plain move, not the
+    // follow animation below, which any other map movement cancels for good while parked.
+    val placed = rememberSaveable { mutableStateOf(0) }   // 0 = nowhere yet, 1 = roughly, 2 = GPS
+    LaunchedEffect(camera, last != null, rough) {
+        if (last != null) {
+            if (placed.value < 2 && (follow || camera.position.zoom < 5f)) camera.position = CameraPosition.fromLatLngZoom(last, zoom)
+            placed.value = 2
+        } else if (rough != null && placed.value == 0) {
+            if (camera.position.zoom < 5f) camera.position = startPosition(null, rough, zoom)
+            placed.value = 1
+        }
     }
     val dark = C.isDark
     val style = remember(dark, satellite) { if (dark && !satellite) MapStyleOptions(DARK_MAP_STYLE) else null }
@@ -199,6 +217,9 @@ fun MapScreen(
     satelliteSetting: Boolean? = null, onSatelliteChange: (Boolean) -> Unit = {},
     pins: List<MapPin> = emptyList(),
     onPinClick: ((Long) -> Unit)? = null,
+    rough: Pair<Double, Double>? = null,
+    /** The live map's buttons (tests show them without a map). */
+    controls: Boolean = mapsAvailable(),
     onClear: () -> Unit,
 ) {
     var follow by rememberSaveable { mutableStateOf(true) }
@@ -206,34 +227,16 @@ fun MapScreen(
     var localSatellite by rememberSaveable { mutableStateOf(false) }
     val satellite = satelliteSetting ?: localSatellite
     val moving = (s.gps?.value?.speedKmh ?: 0.0) > 5.0
-    val live = mapsAvailable()
     val last = trail.lastOrNull()?.let { LatLng(it.first, it.second) }
-    val camera = rememberCameraPositionState { position = CameraPosition.fromLatLngZoom(last ?: LatLng(0.0, 0.0), if (last == null) 2f else 16.5f) }
+    val camera = rememberCameraPositionState { position = startPosition(last, rough, 16.5f) }
     val scope = rememberCoroutineScope()
     var problem by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         TraceMap(
             trail, if (moving) s.gps?.value?.headingDeg else null, Modifier.fillMaxSize(), follow = follow, zoom = 16.5f, noticeTop = 84.dp,
             satellite = satellite, camera = camera, onUserMove = { follow = false }, pins = pins, onPinClick = onPinClick,
-            onProblem = { problem = it },
+            onProblem = { problem = it }, rough = rough,
         )
-        if (live) {
-            // Top right: map / satellite. Right side: zoom in, zoom out.
-            Box(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
-                MapButton(if (satellite) "Map" else "Satellite", C.textDim) { if (satelliteSetting != null) onSatelliteChange(!satellite) else localSatellite = !localSatellite }
-            }
-            Column(Modifier.align(Alignment.CenterEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
-                // Compass: always visible, needle points north; tap to turn north up again.
-                CompassButton(camera.position.bearing) {
-                    scope.launch {
-                        val p = camera.position
-                        camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(p).bearing(0f).tilt(0f).build()), 300)
-                    }
-                }
-                RoundMapButton("+", "Zoom in") { scope.launch { camera.animate(CameraUpdateFactory.zoomIn(), 250) } }
-                RoundMapButton("−", "Zoom out") { scope.launch { camera.animate(CameraUpdateFactory.zoomOut(), 250) } }
-            }
-        }
         // Top left: large speed, distance, power and GPS quality, readable while driving.
         // Always stacked down the left edge, so the middle of the map (the trace) stays clear.
         // Landscape is short, so the chips are a little tighter there.
@@ -247,12 +250,46 @@ fun MapScreen(
                 MapChip("GPS", g?.let { "±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "No fix", if (g == null) C.textDim else C.phone, small = true, tight = tight)
             }
         }
-        if (!problem) Column(Modifier.align(Alignment.BottomEnd).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
-            MapButton(if (follow) "Following" else "Follow car", if (follow) C.obd else C.textDim) { follow = !follow }
-            MapButton("Clear trace", C.textDim, onClear)
-        }
-        if (s.gps == null && !problem) {
-            Text("Waiting for GPS fix…", Modifier.align(Alignment.BottomStart).padding(16.dp).clip(RoundedCornerShape(8.dp)).background(C.card.copy(alpha = 0.9f)).padding(8.dp), color = C.textDim, fontSize = 12.sp)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth > maxHeight
+            if (controls) Column(
+                // Sideways the map is short: the zoom buttons start at the top there.
+                Modifier.align(if (wide) Alignment.TopEnd else Alignment.CenterEnd).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End,
+            ) {
+                // Compass: always visible, needle points north; tap to turn north up again.
+                CompassButton(camera.position.bearing) {
+                    scope.launch {
+                        val p = camera.position
+                        camera.animate(CameraUpdateFactory.newCameraPosition(CameraPosition.Builder(p).bearing(0f).tilt(0f).build()), 300)
+                    }
+                }
+                RoundMapButton("+", "Zoom in") { scope.launch { camera.animate(CameraUpdateFactory.zoomIn(), 250) } }
+                RoundMapButton("−", "Zoom out") { scope.launch { camera.animate(CameraUpdateFactory.zoomOut(), 250) } }
+            }
+            if (!problem) {
+                val followButton = @Composable { MapButton(if (follow) "Following" else "Follow car", if (follow) C.obd else C.textDim) { follow = !follow } }
+                val clearButton = @Composable { MapButton("Clear trace", C.textDim, onClear) }
+                val corner = Modifier.align(Alignment.BottomEnd).padding(12.dp)
+                if (wide) Row(corner, horizontalArrangement = Arrangement.spacedBy(8.dp)) { followButton(); clearButton() }
+                else Column(corner, verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) { followButton(); clearButton() }
+
+                val waiting = @Composable { m: Modifier ->
+                    if (s.gps == null) Text("Waiting for GPS fix…", m.clip(RoundedCornerShape(8.dp)).background(C.card.copy(alpha = 0.9f)).padding(8.dp), color = C.textDim, fontSize = 12.sp)
+                }
+                // Lower left, clear of Google's logo, which has to stay visible: above it, or beside it
+                // sideways, where the speed boxes reach far down.
+                Column(
+                    Modifier.align(Alignment.BottomStart).padding(
+                        start = if (wide) 100.dp else 12.dp, bottom = if (wide) 8.dp else if (controls) 36.dp else 12.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!wide) waiting(Modifier)
+                    if (controls) MapButton(if (satellite) "Map" else "Satellite", C.textDim) { if (satelliteSetting != null) onSatelliteChange(!satellite) else localSatellite = !localSatellite }
+                }
+                if (wide) waiting(Modifier.align(Alignment.BottomCenter).padding(12.dp))
+            }
         }
     }
 }
