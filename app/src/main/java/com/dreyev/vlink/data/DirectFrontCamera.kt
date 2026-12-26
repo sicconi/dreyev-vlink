@@ -74,7 +74,14 @@ class DirectFrontCamera(
                     openSession(d, r, h)
                 }
                 override fun onDisconnected(d: CameraDevice) { d.close(); fail("taken by another camera user") }
-                override fun onError(d: CameraDevice, error: Int) { d.close(); fail("error $error") }
+                override fun onError(d: CameraDevice, error: Int) { d.close(); fail(when (error) {
+                    ERROR_CAMERA_IN_USE -> "in use by another app"
+                    ERROR_MAX_CAMERAS_IN_USE -> "Android allows no second open camera"
+                    ERROR_CAMERA_DISABLED -> "disabled by a device policy"
+                    ERROR_CAMERA_DEVICE -> "device error"
+                    ERROR_CAMERA_SERVICE -> "camera service error"
+                    else -> "error $error"
+                }) }
             }, main)
             AppLog.event("camera direct: opening front $id at $size, sensor $sensorDeg°")
         } catch (e: Exception) { fail(e.message ?: e.javaClass.simpleName) }
