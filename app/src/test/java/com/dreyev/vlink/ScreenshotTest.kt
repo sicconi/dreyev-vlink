@@ -470,6 +470,17 @@ class ScreenshotTest {
         }
     }
 
+    @Test fun tripEndQuestion() {
+        paparazzi.snapshot {
+            VLinkTheme {
+                androidx.compose.foundation.layout.Column(Modifier.background(com.dreyev.vlink.ui.C.bg).padding(24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(24.dp)) {
+                    com.dreyev.vlink.ui.TripEndCard(listOf("Watching for police stations"), {}, {})
+                    com.dreyev.vlink.ui.TripEndCard(listOf("Watching for a large blue building on the right", "Trip log recording", "Average speed check"), {}, {})
+                }
+            }
+        }
+    }
+
     @Test fun licensesPage() {
         paparazzi.snapshot { VLinkTheme { com.dreyev.vlink.ui.LicensesScreen {} } }
     }

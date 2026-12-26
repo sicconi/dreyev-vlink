@@ -8,6 +8,7 @@ import com.dreyev.vlink.obd.GeminiAssistant
 import com.dreyev.vlink.obd.GeminiVision
 import com.dreyev.vlink.obd.ManeuverEvent
 import com.dreyev.vlink.obd.SceneWatch
+import com.dreyev.vlink.obd.TripTracker
 import com.dreyev.vlink.obd.WatchCamera
 import com.dreyev.vlink.obd.WatchHit
 import com.dreyev.vlink.obd.WatchTask
@@ -53,6 +54,15 @@ class SceneWatcher(private val app: VLinkApp, private val scope: CoroutineScope)
     private val _shown = MutableStateFlow<Shown?>(null)
     val shown: StateFlow<Shown?> = _shown
     fun dismiss() { _shown.value = null }
+
+    private val _paused = MutableStateFlow(false)
+    /** The trip ended and the driver hasn't said yet whether to go on: nothing is checked or sent. */
+    val paused: StateFlow<Boolean> = _paused
+    fun pause() {
+        _paused.value = true
+        rings.values.forEach { r -> synchronized(r) { r.clear() } }   // no pictures kept after the trip
+    }
+    fun resume() { _paused.value = false; if (watch.tasks.isNotEmpty()) start() }
 
     private var loop: Job? = null
     /** Detector track ids already reported, per "every" task (the same truck isn't reported twice). */
@@ -140,6 +150,7 @@ class SceneWatcher(private val app: VLinkApp, private val scope: CoroutineScope)
             is SceneWatch.Added.Refused -> JSONObject().put("error", r.why)
             is SceneWatch.Added.Ok -> {
                 val t = r.task
+                app.trip.newTask()
                 publish()
                 start()
                 val delayS = SceneWatch.delayS(SceneWatch.INTERVAL_MS, vision.checkMs, t.local != null)
@@ -169,6 +180,20 @@ class SceneWatcher(private val app: VLinkApp, private val scope: CoroutineScope)
         return JSONObject().put("ok", true).put("stopped", gone.size).put("final", final)
     }
 
+    /** Ends every task without a word (trip over, app closed). */
+    fun stopAll(why: String) {
+        watch.stop(null).forEach { seenTracks.remove(it.id); AppLog.event("watch ${it.id}: closed ($why)") }
+        _paused.value = false
+        publish()
+    }
+
+    /** Tasks still within their time; the ones past it go without a word. */
+    fun current(): List<WatchTask> {
+        watch.expire().forEach { seenTracks.remove(it.id); AppLog.event("watch ${it.id}: time was up") }
+        publish()
+        return watch.tasks
+    }
+
     /** "Watching" line for the assistant's snapshot. */
     fun describe(): String? {
         val now = System.currentTimeMillis()
@@ -188,10 +213,12 @@ class SceneWatcher(private val app: VLinkApp, private val scope: CoroutineScope)
                 watch.expire().forEach { t ->
                     seenTracks.remove(t.id)
                     AppLog.event("watch ${t.id}: ended after ${SceneWatch.DURATION_MS / 60_000} min")
-                    say("Stopped watching for ${t.what}.")
+                    // Only to someone who is driving or looking: not from a parked car or a locked phone.
+                    if (app.trip.phase.value == TripTracker.Phase.DRIVING || (app.visible.value && !_paused.value)) say("Stopped watching for ${t.what}.")
                 }
                 publish()
                 if (watch.tasks.isEmpty()) break
+                if (_paused.value) { delay(1_000); continue }
                 checkLocal()
                 val now = System.currentTimeMillis()
                 if (now - lastRemote >= SceneWatch.INTERVAL_MS) {
@@ -203,7 +230,7 @@ class SceneWatcher(private val app: VLinkApp, private val scope: CoroutineScope)
                         val hits = try { vision.check(ts, shot.jpeg, cam == WatchCamera.CABIN) }
                             catch (e: kotlinx.coroutines.CancellationException) { throw e }
                             catch (e: Exception) { AppLog.event("watch check failed: ${e.message}"); delay(5_000); emptyList() }
-                        for (h in hits) if (watch.matched(h.task.id)) found(h, shot.jpeg, shot.t)
+                        for (h in hits) if (!_paused.value && watch.matched(h.task.id)) found(h, shot.jpeg, shot.t)
                     }
                 }
                 delay(250)

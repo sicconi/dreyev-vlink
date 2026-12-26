@@ -251,7 +251,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text("Road camera during trips", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "While the car is on, the rear camera watches the road on every page, even with the screen off, to catch near misses " +
+                                "While the car is on, the rear camera watches the road on every page, even with the screen off, and stops when the trip ends. It catches near misses " +
                                     "(hard braking or swerving with a very short time to collision), close calls and lane changes into tight gaps. " +
                                     "Everything stays on the phone. Android allows this only if the app was opened once during the trip. Uses more battery and warms the phone." +
                                     (if (settings.roadCamera && !granted) " Needs camera access." else "") + (if (running) " Running now." else ""),

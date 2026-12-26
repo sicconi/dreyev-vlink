@@ -247,6 +247,7 @@ private fun AssistantHost(app: VLinkApp, content: @Composable () -> Unit) {
         Box(Modifier.fillMaxSize()) {
             content()
             com.dreyev.vlink.ui.WatchBanner(app, Modifier.align(Alignment.TopCenter).padding(top = 60.dp))
+            com.dreyev.vlink.ui.TripEndQuestion(app)
             com.dreyev.vlink.ui.AssistantPanel(state, { a.dismiss() }, { q -> a.ask(q) })
         }
     }
