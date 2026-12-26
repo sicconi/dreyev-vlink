@@ -73,6 +73,7 @@ Speed limit data © OpenStreetMap contributors. dreyev VLink is not affiliated w
 | Asset | File | Play requirement |
 |---|---|---|
 | App icon | `graphics/icon-512.png` | 512×512 PNG |
+| App icon, AA test app | `graphics/icon-512-aa.png` | 512×512 PNG |
 | Feature graphic | `graphics/feature-graphic-1024x500.png` | 1024×500 PNG/JPEG |
 | Phone screenshots | `screenshots/01…05*.png`, plus the Map and Vehicle & GPS tabs captured on your phone | 2–8 images, 320–3840 px, max 2:1 |
 

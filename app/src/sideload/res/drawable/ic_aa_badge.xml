@@ -1,0 +1,9 @@
+<!-- "AA" on the right of the gauge, where the blue arc stops: tells the test app from the public one. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M72.8,42 h8.4 a6,6 0 0,1 0,12 h-8.4 a6,6 0 0,1 0,-12 z"
+        android:fillColor="#F2F5F8" android:strokeColor="#0B0E12" android:strokeWidth="1.6" />
+    <path android:pathData="M70.6,50.8 L73.2,44.9 L75.8,50.8 M71.5,49 H74.9 M78.2,50.8 L80.8,44.9 L83.4,50.8 M79.1,49 H82.5"
+        android:strokeColor="#0B0E12" android:strokeWidth="1.5" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>
