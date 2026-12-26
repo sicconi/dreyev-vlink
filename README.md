@@ -7,7 +7,7 @@ Bluetooth adapter and shows the car's data on analog and digital gauges, in port
 ## Install the APK
 
 1. Copy `dreyev-vlink-debug.apk` to the phone and open it (allow "Install unknown apps" for
-   your file manager when asked). Android 8.0 or newer.
+   your file manager when asked). Android 9 or newer.
 2. Pair the VLink in **Android Settings › Bluetooth** (PIN `1234` or `0000`).
    BLE-only models don't need pairing; use **Scan for BLE adapters** in the app.
 3. Open the app, allow Bluetooth and location, tap the gear, pick the adapter.
@@ -43,14 +43,15 @@ All values are stored metric internally.
 
 Requires JDK 17+ and the Android SDK (platform 36).
 
-Two flavors: `play` (`com.dreyev.vlink`, the Google Play phone app, no Android Auto) and
+Two apps from the same code: `play` (`com.dreyev.vlink`, the public phone app, no Android Auto) and
 `sideload` (`com.dreyev.vlink.sideload`, "dreyev VLink AA", adds the Android Auto module from
-`app/src/sideload`). Releasing to Play: see [docs/play-store/RELEASE.md](docs/play-store/RELEASE.md).
+`app/src/sideload`, for internal testers). A change in `app/src/main` reaches both. What differs, and
+releasing to Play: see [docs/play-store/RELEASE.md](docs/play-store/RELEASE.md).
 
 ```
 ./gradlew :app:assemblePlayDebug             # phone app APK → app/build/outputs/apk/play/debug/
 ./gradlew :app:assembleSideloadDebug         # phone + Android Auto APK
-./gradlew :app:bundlePlayRelease             # signed AAB for Google Play (needs your upload key)
+./gradlew :app:releaseBoth                   # both signed AABs for Google Play (needs the upload key)
 ./gradlew -PcoreOnly=true :obd-core:test     # data-layer tests, no Android SDK needed
 ./gradlew :app:recordPaparazziSideloadDebug  # render phone + car screens to app/src/test/snapshots/images
 ```
