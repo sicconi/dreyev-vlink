@@ -17,8 +17,6 @@ import com.dreyev.vlink.VLinkApp
 import com.dreyev.vlink.obd.LinkState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
-import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
 
 /** Foreground service that keeps the Bluetooth link and GPS running with the screen off. */
@@ -68,12 +66,12 @@ class ObdService : LifecycleService() {
         // Road camera (near misses): runs during a trip, whatever page is open, even in the background.
         lifecycleScope.launch {
             kotlinx.coroutines.flow.combine(
-                app.settings.map { listOf(it.eventClips, it.roadCamera, it.cabinCamera) }.distinctUntilChanged(), app.maneuvers.active, tripActive(app), app.visible, app.cameraGranted,
-            ) { set, logging, trip, visible, _ -> set + listOf(logging, trip, visible) }
+                app.settings.map { listOf(it.eventClips, it.roadCamera, it.cabinCamera) }.distinctUntilChanged(), app.maneuvers.active, app.trip.cameras, app.visible, app.cameraGranted,
+            ) { set, logging, cams, visible, _ -> set + listOf(logging && cams.paused, cams.trip, visible, cams.keepRoad, cams.keepCabin) }
                 .collect { l ->
-                    val clipsOn = l[0]; val roadOn = l[1]; val cabinOn = l[2]; val logging = l[3]; val trip = l[4]; val visible = l[5]
+                    val clipsOn = l[0]; val roadOn = l[1]; val cabinOn = l[2]; val logging = l[3]; val trip = l[4]; val visible = l[5]; val keepRoad = l[6]; val keepCabin = l[7]
                     val granted = checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                    if ((clipsOn || roadOn || cabinOn) && granted && !cameraType) {
+                    if ((clipsOn || roadOn || cabinOn || keepRoad || keepCabin) && granted && !cameraType) {
                         cameraType = if (visible) addCameraType() else false
                         if (!cameraType && !cameraTypeNoted && (logging || trip)) {
                             cameraTypeNoted = true
@@ -84,15 +82,17 @@ class ObdService : LifecycleService() {
                     val rot = if (visible) displayRotation() else app.motion.mountRotation() ?: displayRotation()
                     // With the app in the background (phone locked) only a trip running now counts: the drive
                     // log stays open up to 10 min after the car stops, and the camera kept running with it
-                    // (Roberto, Dec 2026). On screen, the open drive log keeps it on too, for testing.
+                    // (Roberto, Dec 2026). On screen, the open drive log keeps it on too while the car stands
+                    // (paused), for testing. Once the trip has ended (TripTracker) everything stops, except
+                    // what the driver chose to keep watching for.
                     val run = trip || (visible && logging)
                     if (clipsOn && granted && run && cameraType) app.clips.start(rot)
                     else app.clips.stop()
-                    if (roadOn && granted && run && cameraType) {
+                    if (granted && cameraType && ((roadOn && run) || keepRoad)) {
                         app.vision.start(com.dreyev.vlink.data.LiveDetector.USER_TRIP, rot)
                     } else app.vision.stop(com.dreyev.vlink.data.LiveDetector.USER_TRIP)
                     // Cabin camera (driver attention): same rules, alongside the road camera.
-                    if (cabinOn && granted && run && cameraType) app.driverCam.start(com.dreyev.vlink.data.DriverCam.USER_TRIP, rot)
+                    if (granted && cameraType && ((cabinOn && run) || keepCabin)) app.driverCam.start(com.dreyev.vlink.data.DriverCam.USER_TRIP, rot)
                     else app.driverCam.stop(com.dreyev.vlink.data.DriverCam.USER_TRIP)
                 }
         }
@@ -103,20 +103,6 @@ class ObdService : LifecycleService() {
     private var baseTypes = 0
     private var cameraType = false
     private var cameraTypeNoted = false
-
-    /**
-     * A trip is on: the car is READY (engine running) or moving above 10 km/h. Goes off only
-     * after [TRIP_OFF_MS] of neither, so a stop at a light or a short dropout doesn't restart the camera.
-     */
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private fun tripActive(app: VLinkApp) = app.store.state.map { s ->
-        val now = System.currentTimeMillis()
-        val ready = s.engine?.takeIf { now - it.timeMs < 10_000 }?.value == com.dreyev.vlink.obd.EngineState.ON
-        val speed = s.speedKmh?.takeIf { now - it.timeMs < 5_000 }?.value ?: s.gps?.takeIf { now - it.timeMs < 5_000 }?.value?.speedKmh
-        ready || (speed ?: 0.0) >= 10.0
-    }.distinctUntilChanged().transformLatest { on ->
-        if (on) emit(true) else { kotlinx.coroutines.delay(TRIP_OFF_MS); emit(false) }
-    }.onStart { emit(false) }.distinctUntilChanged()
 
     /**
      * Android lets a service use the camera in the background only if it declared that while the
@@ -166,6 +152,5 @@ class ObdService : LifecycleService() {
 
     companion object {
         const val CHANNEL = "obd_link"
-        const val TRIP_OFF_MS = 60_000L
     }
 }

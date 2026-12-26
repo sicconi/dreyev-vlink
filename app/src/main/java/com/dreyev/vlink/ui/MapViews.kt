@@ -243,11 +243,17 @@ fun MapScreen(
         val g = s.gps?.value
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val tight = maxWidth > maxHeight
+            // On a very short screen four boxes would reach the Map/Satellite button: GPS goes beside Speed.
+            val gpsBeside = tight && s.isEv && controls && maxHeight < 308.dp
+            val gpsChip = @Composable { MapChip("GPS", g?.let { "±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "No fix", if (g == null) C.textDim else C.phone, small = true, tight = tight) }
             Column(Modifier.align(Alignment.TopStart).padding(if (tight) 8.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(if (tight) 6.dp else 8.dp)) {
-                MapChip("Speed", (s.speedKmh?.value ?: g?.speedKmh)?.let { u.fmtSpeed(it) + " " + u.speedUnit } ?: "N/A", tight = tight)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MapChip("Speed", (s.speedKmh?.value ?: g?.speedKmh)?.let { u.fmtSpeed(it) + " " + u.speedUnit } ?: "N/A", tight = tight)
+                    if (gpsBeside) gpsChip()
+                }
                 MapChip("Dist.", u.fmtDistance(PhoneLocation.lengthM(trail) / 1000.0) + " " + u.distanceUnit, tight = tight)
                 if (s.isEv) MapChip("Power", s.hvPowerKw?.value?.let { String.format(java.util.Locale.US, "%.0f kW", it) } ?: "N/A", powerColor(s.hvPowerKw?.value), tight = tight)
-                MapChip("GPS", g?.let { "±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "No fix", if (g == null) C.textDim else C.phone, small = true, tight = tight)
+                if (!gpsBeside) gpsChip()
             }
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -277,12 +283,9 @@ fun MapScreen(
                 val waiting = @Composable { m: Modifier ->
                     if (s.gps == null) Text("Waiting for GPS fix…", m.clip(RoundedCornerShape(8.dp)).background(C.card.copy(alpha = 0.9f)).padding(8.dp), color = C.textDim, fontSize = 12.sp)
                 }
-                // Lower left, clear of Google's logo, which has to stay visible: above it, or beside it
-                // sideways, where the speed boxes reach far down.
+                // Lower left, just above Google's logo, which has to stay visible.
                 Column(
-                    Modifier.align(Alignment.BottomStart).padding(
-                        start = if (wide) 100.dp else 12.dp, bottom = if (wide) 8.dp else if (controls) 36.dp else 12.dp,
-                    ),
+                    Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = if (controls) 36.dp else 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (!wide) waiting(Modifier)

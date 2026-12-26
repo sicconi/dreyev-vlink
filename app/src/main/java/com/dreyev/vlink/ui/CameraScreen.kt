@@ -145,8 +145,10 @@ fun CameraPage(app: VLinkApp, modifier: Modifier = Modifier) {
         }
         // Watching the camera isn't touching the screen: keep it on while this page is open
         // (elsewhere the phone's own screen timeout applies).
-        DisposableEffect(view) {
-            view.keepScreenOn = true
+        // After a trip the phone may lock again, which also stops the page's camera.
+        val parked by app.trip.parked.collectAsState()
+        DisposableEffect(view, parked) {
+            view.keepScreenOn = !parked
             onDispose { view.keepScreenOn = false }
         }
         // The app handles rotation itself (no restart), so tell the camera when the phone turns.

@@ -105,6 +105,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                         ActionButton("Open the guide", C.obd, onClick = help.openGuide)
                         ActionButton("Replay the tour", C.textDim, onClick = help.replayTour)
                     }
+                    PrivacyLink()
                 }
             }
 
@@ -250,7 +251,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text("Road camera during trips", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "While the car is on, the rear camera watches the road on every page, even with the screen off, to catch near misses " +
+                                "While the car is on, the rear camera watches the road on every page, even with the screen off, and stops when the trip ends. It catches near misses " +
                                     "(hard braking or swerving with a very short time to collision), close calls and lane changes into tight gaps. " +
                                     "Everything stays on the phone. Android allows this only if the app was opened once during the trip. Uses more battery and warms the phone." +
                                     (if (settings.roadCamera && !granted) " Needs camera access." else "") + (if (running) " Running now." else ""),
@@ -523,6 +524,25 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
             Text("Trip logs are saved to Downloads/dreyev-vlink as CSV.", color = C.textFaint, fontSize = 11.sp, modifier = Modifier.padding(bottom = 24.dp))
         }
     }
+}
+
+/** Where docs/privacy-policy.html is published; Google Play needs the same address in the listing. */
+const val PRIVACY_URL = "https://dreyev-web.appspot.com/vlink-privacy"
+
+@Composable
+fun PrivacyLink() {
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    var failed by remember { mutableStateOf(false) }
+    ActionButton("Privacy policy", C.textDim) {
+        // No browser on the phone: show the address instead.
+        failed = try { uri.openUri(PRIVACY_URL); false } catch (_: Exception) { true }
+    }
+    if (failed) Text(PRIVACY_URL, color = C.textDim, fontSize = 13.sp)
+    // The policy is the public app's; the AA test app does one thing more.
+    if (com.dreyev.vlink.data.Edition.gemini) Text(
+        "This test version also sends your questions to Google Gemini, with camera pictures if you turn that on.",
+        color = C.textFaint, fontSize = 13.sp,
+    )
 }
 
 private fun previewRows(u: UnitPrefs) = listOf(

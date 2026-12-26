@@ -32,7 +32,10 @@ class DrivingReceiver : BroadcastReceiver() {
                 AppLog.event("driving detected (Activity Recognition)")
                 app.wakeUp("driving detected")
                 app.linkTrigger("driving detected", carSign = true)
-            } else AppLog.event("driving ended (Activity Recognition)")
+            } else {
+                AppLog.event("driving ended (Activity Recognition)")
+                (context.applicationContext as? VLinkApp)?.trip?.leftVehicle()
+            }
         }
     }
 
