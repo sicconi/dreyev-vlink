@@ -1,6 +1,6 @@
 # "Hey Drive" wake-word model
 
-`app/src/main/assets/wakeword/hey_drive.tflite` is a small classifier on top of the openWakeWord
+`app/src/sideload/assets/wakeword/hey_drive.tflite` is a small classifier on top of the openWakeWord
 feature models (`melspectrogram.tflite`, `embedding_model.tflite`, Apache 2.0): input [1,16,96]
 (16 speech embeddings = 1.3 s), output one sigmoid score. `WakeWord.kt` runs the same pipeline on the phone.
 

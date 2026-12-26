@@ -1,11 +1,13 @@
-"""Builds app/src/main/assets/third_party_notices.txt from lic.tsv (see README.md)."""
+"""Builds third_party_notices.txt for one flavor from its lic.tsv (see README.md).
+Pass "aa" as the 4th argument for the AA app: it adds the car library and the lane and voice models."""
 import sys, collections
 tsv, apache_txt, out = sys.argv[1], sys.argv[2], sys.argv[3]
+aa = sys.argv[4:] == ['aa']
 rows = [l.rstrip('\n').split('\t') for l in open(tsv, encoding='utf-8') if l.strip()]
 
 def bucket(r):
     g, a, lic = r[0], r[1], r[4]
-    if g == 'com.google.android.gms': return 'GOOGLE'
+    if g in ('com.google.android.gms', 'com.google.android.play'): return 'GOOGLE'
     if a == 'camera-core': return 'APACHE'          # also bundles libyuv (BSD-3), listed below
     if 'Apache' in lic: return 'APACHE'
     if 'MIT' in lic: return 'MIT'                    # checker-compat-qual: GPL2+CPE or MIT, MIT chosen
@@ -51,33 +53,37 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FO
 DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
 OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."""
 
+WAKE = """
+  - openWakeWord melspectrogram and speech embedding feature models (github.com/dscripka/openWakeWord;
+    the embedding model is derived from Google's speech_embedding model, Apache License 2.0).
+    The "Hey Drive" classifier on top of them was trained for this app.""" if aa else ""
+
+LANES = """
+
+  - TwinLiteNet lane detection model code (github.com/chequanghuy/TwinLiteNet)
+  Copyright (c) 2023 Chế Quang Huy
+  Note: the TwinLiteNet weights in this build were trained on the BDD100K dataset, which is
+  licensed for non-commercial use only. This build is for testing.""" if aa else ""
+
 text = f"""dreyev VLink: open-source and third-party notices
 
 This app is built with the open-source software below. Each is used under its license; the
 full license texts follow the lists.
 
 == Apache License 2.0 ({len(groups['APACHE'])} libraries) ==
-AndroidX (Jetpack Compose, CameraX, Android for Cars App Library, DataStore, Lifecycle, ...),
+AndroidX (Jetpack Compose, CameraX, {"Android for Cars App Library, " if aa else ""}DataStore, Lifecycle, ...),
 Kotlin, MediaPipe Tasks, LiteRT (TensorFlow Lite), Guava, Maps Compose and their dependencies:
 {lst(groups['APACHE'])}
 
 == Models ==
 Models (Apache License 2.0):
   - EfficientDet-Lite0 / EfficientDet-Lite2 object detection models (MediaPipe / TensorFlow)
-  - MediaPipe Face Landmarker (face detector, Face Mesh V2 and blendshapes models; Google)
-  - openWakeWord melspectrogram and speech embedding feature models (github.com/dscripka/openWakeWord;
-    the embedding model is derived from Google's speech_embedding model, Apache License 2.0).
-    The "Hey Drive" classifier on top of them was trained for this app.
+  - MediaPipe Face Landmarker (face detector, Face Mesh V2 and blendshapes models; Google){WAKE}
 
 == MIT License ==
 {lst(groups['MIT'])}
   Copyright (c) 2004-present by the Checker Framework developers
-  (checker-compat-qual is offered under GPL 2 with Classpath exception or MIT; used under MIT.)
-
-  - TwinLiteNet lane detection model code (github.com/chequanghuy/TwinLiteNet)
-  Copyright (c) 2023 Chế Quang Huy
-  Note: the TwinLiteNet weights in this build were trained on the BDD100K dataset, which is
-  licensed for non-commercial use only. This build is for testing.
+  (checker-compat-qual is offered under GPL 2 with Classpath exception or MIT; used under MIT.){LANES}
 
 == BSD 3-Clause License ==
 {lst(groups['BSD'])}
@@ -85,11 +91,16 @@ Models (Apache License 2.0):
   - libyuv (inside androidx.camera:camera-core)
   Copyright 2011 The LibYuv Project Authors.
 
-== Google Play services / Google Maps SDK (not open source) ==
+== Google Play services, Play Core and Google Maps SDK (not open source) ==
 {lst(groups['GOOGLE'])}
   Used under the Android Software Development Kit License
-  (https://developer.android.com/studio/terms) and the Google Maps Platform Terms of Service
+  (https://developer.android.com/studio/terms), the Play Core Software Development Kit Terms of
+  Service (https://developer.android.com/guide/playcore/license) and the Google Maps Platform Terms of Service
   (https://cloud.google.com/maps-platform/terms). Map data (c) Google and its data providers.
+
+== Map data ==
+Posted speed limits: (c) OpenStreetMap contributors, available under the Open Database License
+(https://www.openstreetmap.org/copyright).
 
 == Vehicle data ==
 Hyundai IONIQ 5 PID definitions are partly based on OBDb/Hyundai-IONIQ-5

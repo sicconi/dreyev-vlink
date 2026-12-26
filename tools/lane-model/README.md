@@ -1,6 +1,6 @@
 # Lane model (TwinLiteNet)
 
-`app/src/main/assets/twinlite_lanes_{a,b,c}.tflite` are TwinLiteNet (https://github.com/chequanghuy/TwinLiteNet,
+`app/src/sideload/assets/twinlite_lanes_{a,b,c}.tflite` are TwinLiteNet (https://github.com/chequanghuy/TwinLiteNet,
 MIT license) converted for LiteRT. Input: 1×360×640×3 RGB floats 0..1 (NHWC). Outputs `drivable` and
 `lanes`, each 1×360×640×2 logits (channel 1 > channel 0 = yes).
 

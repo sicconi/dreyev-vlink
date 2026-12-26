@@ -58,16 +58,16 @@ data class AppSettings(
     val visionAccurate: Boolean = false,
     /** Camera page: run the detector on the GPU. */
     val visionGpu: Boolean = false,
-    /** Camera page: lane lines on. */
-    val visionLanes: Boolean = true,
+    /** Camera page: lane lines on. Off by default with the simple finder (public app), which wanders. */
+    val visionLanes: Boolean = Edition.laneModel,
     /** Draw the lane lines (when off, lanes are still found and used, just not shown). */
     val visionLanesDraw: Boolean = true,
     /** Tint the "in our path" area between the lane lines. */
     val visionLaneArea: Boolean = true,
     /** Light green fill between our lane's lines. */
     val visionLaneFill: Boolean = true,
-    /** Listen for "Hey Drive" (on the phone) while the car is on and the app is open. */
-    val wakeWord: Boolean = true,
+    /** Listen for "Hey Drive" (on the phone) while the car is on and the app is open. Off by default in the public app. */
+    val wakeWord: Boolean = Edition.voiceModel,
     /** "Hey Drive" also when the car is off (app open), e.g. to try it at a desk. */
     val wakeWordAlways: Boolean = false,
     /** "Hey Drive" through the quiet model trained on the driver's voice (off = the beeping recognizer). */
@@ -144,11 +144,11 @@ class SettingsRepository(private val context: Context) {
             liveVoice = this[K.liveVoice] ?: true,
             visionAccurate = this[K.visionAccurate] ?: false,
             visionGpu = this[K.visionGpu] ?: false,
-            visionLanes = this[K.visionLanes] ?: true,
+            visionLanes = this[K.visionLanes] ?: Edition.laneModel,
             visionLanesDraw = this[K.visionLanesDraw] ?: true,
             visionLaneArea = this[K.visionLaneArea] ?: true,
             visionLaneFill = this[K.visionLaneFill] ?: true,
-            wakeWord = this[K.wakeWord] ?: true,
+            wakeWord = this[K.wakeWord] ?: Edition.voiceModel,
             wakeWordAlways = this[K.wakeWordAlways] ?: false,
             wakeQuiet = this[K.wakeQuiet] ?: true,
         )

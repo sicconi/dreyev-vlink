@@ -100,7 +100,7 @@ class LiveDetector(private val context: Context, private val hub: CameraHub) {
      */
     private val laneExec = Executors.newSingleThreadExecutor()
     private val laneModel = LaneModel(context)                    // laneExec thread only (GPU delegate is bound to it)
-    @Volatile private var laneModelFailed = false
+    @Volatile private var laneModelFailed = !Edition.laneModel
     @Volatile private var laneError: String? = null
     @Volatile private var lastLane: LaneModel.Result? = null
     @Volatile private var laneBusy = false

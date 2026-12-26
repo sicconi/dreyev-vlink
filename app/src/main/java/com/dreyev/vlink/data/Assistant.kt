@@ -33,7 +33,8 @@ import java.util.Locale
 /**
  * Voice assistant on the phone: Android speech recognition hears the question, [GeminiAssistant]
  * answers it with the car's live data and can switch pages or change settings, and the answer is
- * spoken (TextToSpeech) and shown. Needs GEMINI_API_KEY at build time and the microphone permission.
+ * spoken (TextToSpeech) and shown. Needs the microphone permission. Without Gemini ([Edition.gemini],
+ * the public app) it does the on-phone commands only.
  */
 class Assistant(private val app: VLinkApp) {
     sealed interface State {
@@ -54,7 +55,7 @@ class Assistant(private val app: VLinkApp) {
     /** The page on screen, set by the dashboard (sent with each question). */
     @Volatile var page: Tab = Tab.DRIVE
 
-    val hasKey get() = BuildConfig.GEMINI_API_KEY.isNotEmpty()
+    val hasKey get() = Edition.gemini
 
     private val gemini = GeminiAssistant(BuildConfig.GEMINI_API_KEY, ::post, ::runTool)
     /** Gemini Live: Gemini's own voice, one session per conversation. The old path is the fallback. */
@@ -93,7 +94,7 @@ class Assistant(private val app: VLinkApp) {
      */
     fun updateWake(allowed: Boolean) {
         val st = _state.value
-        val want = allowed && hasKey && wakeAvailable && app.settings.value.wakeWord && !wakeHold.value &&
+        val want = allowed && wakeAvailable && app.settings.value.wakeWord && !wakeHold.value &&
             androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
             st !is State.Listening && st !is State.Thinking && !_speaking.value
         val model = useModel
@@ -191,7 +192,6 @@ class Assistant(private val app: VLinkApp) {
     /** [quiet]: recognizer beep muted and, unless [panel], no panel until speech starts. */
     private fun listen(followUp: Boolean = false, quiet: Boolean = false, restart: Boolean = false, retried: Boolean = false, panel: Boolean = false) {
         var silent = quiet && !panel
-        if (!hasKey) { _state.value = State.Error("The assistant needs a Gemini API key in the build."); return }
         if (!SpeechRecognizer.isRecognitionAvailable(app)) { _state.value = State.Error("Speech recognition isn't available on this phone."); return }
         warmUpTts()
         val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(app).also { recognizer = it }
@@ -276,6 +276,12 @@ class Assistant(private val app: VLinkApp) {
     fun ask(question: String) {
         job?.cancel()
         LocalCommands.parse(question)?.let { runLocal(question, it); return }
+        if (!hasKey) {
+            AppLog.event("assistant: not an on-phone command: \"$question\"")
+            convo = false
+            _state.value = State.Error("I don't know that command. Try \"show the tires\", \"switch to metric\" or \"mark this moment\".", question)
+            return
+        }
         _state.value = State.Thinking(question)
         job = app.scope.launch {
             val t0 = System.currentTimeMillis()

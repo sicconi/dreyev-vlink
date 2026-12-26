@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dreyev.vlink.data.Edition
 import com.dreyev.vlink.VLinkApp
 import com.dreyev.vlink.bt.AdapterDevice
 import com.dreyev.vlink.bt.LinkKind
@@ -377,7 +378,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                 }
             }
             // ---- Camera pictures to Gemini (questions, watch tasks) ----
-            DashCard(Modifier.fillMaxWidth()) {
+            if (Edition.gemini) DashCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Camera to Gemini", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -456,7 +457,7 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                     Switch(settings.wakeQuiet, { v -> scope.launch { app.settingsRepo.setWakeQuiet(v) } },
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (Edition.gemini) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Gemini voice answers", color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         Text("Questions get a faster, natural spoken answer from Gemini Live. Turn off to use the phone's own voice. Quick commands (pages, settings, mark) always run on the phone.", color = C.textFaint, fontSize = 11.sp)
@@ -464,8 +465,8 @@ fun SettingsScreen(app: VLinkApp, onBack: () -> Unit) {
                     Switch(settings.liveVoice, { v -> scope.launch { app.settingsRepo.setLiveVoice(v) } },
                         colors = SwitchDefaults.colors(checkedTrackColor = C.obd, checkedThumbColor = C.bg))
                 }
-                Text("Tap the mic next to Settings and speak. Answers are read aloud and shown at the top. Questions go to Google Gemini with the car's current readings.", color = C.textFaint, fontSize = 12.sp)
-                ActionButton("Teach “Hey Drive” your voice (3 min)", C.obd) { showVoice = true }
+                Text("Tap the mic next to Settings and speak. Answers are read aloud and shown at the top." + if (Edition.gemini) " Questions go to Google Gemini with the car's current readings." else "", color = C.textFaint, fontSize = 12.sp)
+                if (Edition.voiceModel) ActionButton("Teach “Hey Drive” your voice (3 min)", C.obd) { showVoice = true }
                 VoiceHelp.forEach { (title, body) ->
                     Column {
                         Text(title, color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)

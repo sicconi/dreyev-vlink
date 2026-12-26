@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dreyev.vlink.data.Edition
 import com.dreyev.vlink.data.Assistant.State
 import kotlinx.coroutines.delay
 
@@ -104,28 +105,29 @@ fun MicButton(state: State, wake: Boolean = false, onClick: () -> Unit) {
 }
 
 /** Example phrases, rotated in the panel while listening and listed in Settings. */
-val VoiceExamples = listOf(
-    "What's the hottest battery module?",
+val VoiceExamples = listOfNotNull(
+    "What's the hottest battery module?".takeIf { Edition.gemini },
     "Show me the tires",
     "Switch to metric units",
     "Mark this moment",
-    "How fast is the rear motor spinning?",
+    "How fast is the rear motor spinning?".takeIf { Edition.gemini },
     "Turn on the path area",
-    "Is my 12 volt battery OK?",
+    "Is my 12 volt battery OK?".takeIf { Edition.gemini },
     "Start the trip log",
     "Use the dark theme",
-    "How many lane changes this drive?",
+    "How many lane changes this drive?".takeIf { Edition.gemini },
 )
 
 /** What the assistant can do, grouped, for the "What can I ask?" list in Settings. */
-val VoiceHelp = listOf(
+val VoiceHelp = listOfNotNull(
     "Pages" to "\"Show Drive / Dynamics / Tires / Vehicle / Map / Camera\"",
     "Settings" to "Units (metric or imperial), °C or °F, theme (dark, light, system), keep screen on, satellite map, event clips. Camera page: lanes, lane lines, lane fill, path area, lanes on GPU, accurate detector.",
     "Actions" to "\"Mark this moment\", \"Start / stop the trip log\"",
-    "Questions" to "Any value the app reads from the car or phone, even if no card shows it: cell and module temperatures, motor RPM and power, wheel speeds, 12 V battery, seat belts, GPS altitude and heading, efficiency, this drive's maneuvers. It can also say whether a value is normal.",
+    ("Questions" to "Any value the app reads from the car or phone, even if no card shows it: cell and module temperatures, motor RPM and power, wheel speeds, 12 V battery, seat belts, GPS altitude and heading, efficiency, this drive's maneuvers. It can also say whether a value is normal.").takeIf { Edition.gemini },
     "Hands-free" to "Say \"Hey Drive\" while the car is on and the app is open, or ask in one go: \"Hey Drive, show the tires\" (switch above). After each answer it keeps listening for 8 seconds, so you can give the next command without \"Hey Drive\"; silence closes it.",
-    "Fast commands" to "Page switches, on/off settings, units, theme, trip log and \"Mark this moment\" are done right on the phone (green phone icon), in a fraction of a second. Questions go to Gemini (colored sparkle) and take a few seconds.",
-    "Tip" to "Ask \"What can you do?\" any time. It answers in the language you speak.",
+    "Fast commands" to "Page switches, on/off settings, units, theme, trip log and \"Mark this moment\" are done right on the phone (green phone icon), in a fraction of a second." +
+        if (Edition.gemini) " Questions go to Gemini (colored sparkle) and take a few seconds." else "",
+    ("Tip" to "Ask \"What can you do?\" any time. It answers in the language you speak.").takeIf { Edition.gemini },
 )
 
 /** What the assistant heard and answered, over the top of the page. Answers fade away on their own. */
