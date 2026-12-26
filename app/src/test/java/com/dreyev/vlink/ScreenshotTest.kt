@@ -188,11 +188,19 @@ class ScreenshotTest {
         paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { MapScreen(s, UnitPrefs(), TestStates.trail) {} } } }
     }
 
+    @Test fun privacyLink() = paparazzi.snapshot { VLinkTheme { Column(Modifier.background(C.bg).padding(16.dp)) { com.dreyev.vlink.ui.PrivacyLink() } } }
+
     /** The live map's buttons: none may cover another, on a short phone and before the first fix too. */
     @Test fun mapButtonsLandscape() {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
         val s = TestStates.ev(TestStates.simulated())
         paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxWidth().height(280.dp).background(C.bg)) { MapScreen(s, UnitPrefs(), TestStates.trail, controls = true) {} } } }
+    }
+    /** As tall as the map on a Samsung A55. */
+    @Test fun mapButtonsLandscapeA55() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val s = TestStates.ev(TestStates.simulated())
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxWidth().height(313.dp).background(C.bg)) { MapScreen(s, UnitPrefs(), TestStates.trail, controls = true) {} } } }
     }
     @Test fun mapButtonsPortrait() {
         val s = TestStates.ev(TestStates.simulated()).copy(gps = null)

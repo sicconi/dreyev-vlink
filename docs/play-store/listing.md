@@ -64,9 +64,9 @@ Speed limit data © OpenStreetMap contributors. dreyev VLink is not affiliated w
 
 ## Contact details
 
-* Email: (required, shown publicly). Use an address you're happy to publish.
+* Email: sicconi@dreyev.com (shown publicly)
 * Website: optional (for example https://dreyev.com)
-* Privacy policy URL: where you host `docs/privacy-policy.html`
+* Privacy policy URL: https://dreyev-web.appspot.com/vlink-privacy (the page is `docs/privacy-policy.html`; the app links to it in Settings > Help)
 
 ## Graphics
 
