@@ -8,53 +8,54 @@ dreyev VLink: OBD2 Dashboard
 
 ## Short description (max 80 characters)
 
-Live gauges for your car from a VLink OBD-II Bluetooth adapter. EV aware.
+Turn your phone into a live car dashboard. Gas or electric, via OBD2 Bluetooth.
 
 ## Full description (max 4000 characters)
 
-dreyev VLink turns your phone into a live dashboard for your car. Plug a VLink (or other ELM327-compatible) OBD-II Bluetooth adapter into the car's diagnostic port, pair it, and see your car's data on clear analog and digital gauges.
+See what your car is really doing. dreyev VLink turns your Android phone or tablet into a live dashboard, using a small Bluetooth adapter plugged into your car's OBD-II port.
 
-WHAT YOU SEE
-• Drive: speed, RPM or electric power, pedals, efficiency, and the posted speed limit where the map has it
-• Dynamics: g-force, steering angle, and a log of hard braking, swerves and lane changes
-• Tires: pressure and temperature for each tire
-• Vehicle: VIN, odometer, outside temperature, battery or engine, and phone GPS
-• Map: a full-screen Google map with your drive trace
-• Phone and tablet layouts, portrait and landscape, dark and light themes
+Speed, power, tire pressures, efficiency, g-forces and more appear on clear analog and digital gauges you can read at a glance. It works with gas, diesel, hybrid and electric cars.
 
-ELECTRIC CARS
-The app detects electric cars automatically. On EVs it shows battery power (with regen), state of charge, high-voltage battery data and the READY state. It includes a built-in profile for the Hyundai Ioniq 5 (2022–2024).
+LIVE GAUGES
+• Speed, with the posted limit where map data has it
+• RPM and engine load, or battery power and regeneration on electric cars
+• Efficiency now, for this trip and long term
+• Tire pressure and temperature, on cars that report them
+• G-forces, pedals and steering angle
+• 12 V battery, outside temperature, odometer and VIN
 
-OPTIONAL ROAD AND CABIN CAMERAS
-With your permission, the rear camera spots vehicles, people and stop signs ahead, estimates distance and time to collision, and notes close calls. You can save short clips of events. The front camera can note when the driver looks away or closes their eyes. Pictures are analyzed on your phone and are not uploaded.
+MADE FOR ELECTRIC CARS TOO
+The app detects an electric car automatically and switches to EV gauges: state of charge, battery power, regeneration and battery temperature. A detailed profile for the 2022–2024 Hyundai Ioniq 5 is built in.
 
-AVERAGE SPEED CHECK
-Start it at the entrance of an average-speed zone. The app shows your running average and warns you when it goes over the limit plus your margin.
+LEARN FROM EVERY DRIVE
+• A log of hard braking, swerves and lane changes
+• Your route on a full-screen map
+• An average speed check for zones that time you between two points, with a warning when you go over your chosen margin
+• Trip recordings you can open in a spreadsheet
 
-VOICE COMMANDS
-Tap the mic and say "show the tires", "switch to metric" or "mark this moment".
+OPTIONAL CAMERAS
+Turn on the rear camera to spot vehicles and people ahead, estimate their distance and note close calls. Turn on the front camera to note when the driver looks away or their eyes close. The pictures are analyzed on your phone and never uploaded.
 
-KNOW WHERE EACH NUMBER COMES FROM
-Every value is labeled with its source: standard OBD-II, manufacturer-specific data, the phone's own sensors, or an estimate. If your car doesn't report something, the app shows N/A instead of guessing.
+JUST SAY IT
+Tap the microphone and say "show the tires", "switch to metric" or "mark this moment".
 
-UNITS YOUR WAY
-US units and °F by default, with metric and °C a tap away. Your choice is remembered.
+KNOW THE SOURCE
+Every value shows where it comes from: the car, the phone or an estimate. If your car doesn't report something, you see N/A, not a guess.
 
-TRIP AND SIGNAL LOGS
-Record trips to CSV and use the built-in signal finder to explore your car's data. Logs are saved to Downloads/dreyev-vlink on your phone, and you choose whether to share them.
-
-PRIVACY
-No account, no ads and no analytics. Car data, video and logs stay on your phone unless you share them. Maps come from Google and speed limits from OpenStreetMap, so those services see the approximate area you're in.
+YOUR DATA STAYS YOURS
+No account, no ads, no analytics of ours. Car data, video and logs stay on your phone unless you share them. Maps come from Google and speed limits from OpenStreetMap, so those services see the approximate area you're in.
 
 WHAT YOU NEED
-• A VLink or other ELM327-compatible OBD-II adapter (Bluetooth Classic or BLE)
+• A VLink or other ELM327-compatible OBD-II adapter, Bluetooth Classic or Bluetooth LE (sold separately)
 • Android 9 or newer
-• Try it without a car: Settings › Demo runs a simulated vehicle
+No adapter yet? Try the demo car first.
+
+Available data depends on your car. Most cars report the basics, such as speed and engine data. Tire, steering, brake and battery details need a profile for your model, and you can import one.
 
 SAFETY
-Mount your phone securely and set it up before you drive. Don't interact with the app while driving. dreyev VLink is an information display. It is not a collision-warning, driver-monitoring, medical or diagnostic system, it can miss things or be wrong, and it never replaces your attention. Follow the signs on the road, not the limit shown in the app.
+Mount your phone securely and set up the app before you drive. dreyev VLink is an information display. It is not a collision-warning, driver-monitoring, medical or diagnostic system. It can miss things or be wrong, and it never replaces your attention. Always follow the signs on the road.
 
-Speed limit data © OpenStreetMap contributors. dreyev VLink is not affiliated with Vgate, Hyundai, or any car maker.
+Speed limit data © OpenStreetMap contributors. dreyev VLink is not affiliated with Vgate, Hyundai or any other car maker.
 
 ## Category and tags
 
