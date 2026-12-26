@@ -34,13 +34,58 @@ import com.dreyev.vlink.obd.EngineState
 import com.dreyev.vlink.obd.LinkState
 import com.dreyev.vlink.obd.VehicleState
 
-enum class Tab(val title: String) { DRIVE("Drive"), TIRES("Tires & chassis"), VEHICLE("Vehicle & GPS"), MAP("Map") }
+/** [short] goes on the tab bar (five tabs share the width); [title] heads the page. */
+enum class Tab(val title: String, val short: String) {
+    DRIVE("Drive", "Drive"), DYNAMICS("Dynamics", "Dynamics"), TIRES("Tires", "Tires"), VEHICLE("Vehicle & GPS", "Vehicle"), MAP("Map", "Map"), CAMERA("Camera", "Camera")
+}
+
+/** The car screen has no Camera page (no video while driving on the car display). */
+val CarTabs: List<Tab> = Tab.entries - Tab.CAMERA
 
 fun linkTitle(s: VehicleState): Pair<String, Color> = when (s.link.state) {
     LinkState.CONNECTED -> (if (s.link.simulated) "Demo mode" else "VLink connected") to C.green
     LinkState.CONNECTING, LinkState.INITIALIZING -> "Connecting…" to C.mfr
     LinkState.ERROR -> "Reconnecting…" to C.red
     LinkState.DISCONNECTED -> "Not connected" to C.textFaint
+}
+
+/**
+ * Compact link status for the landscape header: a plug that is plugged in (connected; purple in
+ * demo mode) or pulled apart (connecting in amber, disconnected or lost in red, with a slash).
+ * Replaces the text title, which wrapped and squeezed the page below. Tap opens Settings.
+ */
+@Composable
+fun LinkIcon(s: VehicleState, onClick: () -> Unit) {
+    val st = s.link.state
+    val connected = st == LinkState.CONNECTED
+    val color = when (st) {
+        LinkState.CONNECTED -> if (s.link.simulated) C.phone else C.green
+        LinkState.CONNECTING, LinkState.INITIALIZING -> C.mfr
+        LinkState.ERROR -> C.red
+        LinkState.DISCONNECTED -> C.textFaint
+    }
+    val desc = linkTitle(s).first
+    Box(
+        Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).background(C.card).border(1.5.dp, color, RoundedCornerShape(22.dp))
+            .semantics { contentDescription = "Adapter: $desc" }.clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.foundation.Canvas(Modifier.size(28.dp)) {
+            val k = size.width / 28f
+            val gap = if (connected) 0f else 3.5f
+            // Plug (left): body plus two prongs pointing right.
+            drawRoundRect(color, androidx.compose.ui.geometry.Offset((4f - gap) * k, 9f * k), androidx.compose.ui.geometry.Size(7f * k, 10f * k), androidx.compose.ui.geometry.CornerRadius(2f * k))
+            drawLine(color, androidx.compose.ui.geometry.Offset((11f - gap) * k, 11.5f * k), androidx.compose.ui.geometry.Offset((14.5f - gap) * k, 11.5f * k), 1.8f * k)
+            drawLine(color, androidx.compose.ui.geometry.Offset((11f - gap) * k, 16.5f * k), androidx.compose.ui.geometry.Offset((14.5f - gap) * k, 16.5f * k), 1.8f * k)
+            drawLine(color, androidx.compose.ui.geometry.Offset(0f, 14f * k), androidx.compose.ui.geometry.Offset((4f - gap) * k, 14f * k), 2f * k)
+            // Socket (right).
+            drawRoundRect(color, androidx.compose.ui.geometry.Offset((14.5f + gap) * k, 9f * k), androidx.compose.ui.geometry.Size(7f * k, 10f * k), androidx.compose.ui.geometry.CornerRadius(2f * k))
+            drawLine(color, androidx.compose.ui.geometry.Offset((21.5f + gap) * k, 14f * k), androidx.compose.ui.geometry.Offset(28f * k, 14f * k), 2f * k)
+            if (st == LinkState.ERROR || st == LinkState.DISCONNECTED) {
+                drawLine(color, androidx.compose.ui.geometry.Offset(6f * k, 25f * k), androidx.compose.ui.geometry.Offset(22f * k, 3f * k), 2.2f * k, androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+        }
+    }
 }
 
 fun linkSubtitle(s: VehicleState): String = when (s.link.state) {
@@ -84,11 +129,12 @@ fun ScreenHeader(
                     StatusDot(dot)
                     Text(title, color = C.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
-                Text(subtitle, color = C.textFaint, fontSize = 11.sp, maxLines = 1)
+                Text(subtitle, color = C.textFaint, fontSize = 13.sp, maxLines = 1)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             trailing()
+            LocalAssistantButton.current?.invoke()
             if (onSettings != null) SettingsButton(onSettings)
         }
     }
@@ -127,6 +173,12 @@ fun TabIcon(tab: Tab, color: Color) {
                     drawArc(color, 180f, 180f, false, Offset(4f, 9f), androidx.compose.ui.geometry.Size(16f, 16f), style = st)
                     drawLine(color, Offset(12f, 17f), Offset(16f, 12f), 1.8f, StrokeCap.Round)
                 }
+                Tab.DYNAMICS -> {
+                    // G-force circle with a dot
+                    drawCircle(color, 8.5f, Offset(12f, 12f), style = st)
+                    drawLine(color, Offset(12f, 5f), Offset(12f, 19f), 1.2f); drawLine(color, Offset(5f, 12f), Offset(19f, 12f), 1.2f)
+                    drawCircle(color, 2.6f, Offset(15.5f, 9f))
+                }
                 Tab.TIRES -> { drawCircle(color, 8f, Offset(12f, 12f), style = st); drawCircle(color, 3.5f, Offset(12f, 12f), style = st) }
                 Tab.VEHICLE -> {
                     val p = Path().apply {
@@ -143,6 +195,14 @@ fun TabIcon(tab: Tab, color: Color) {
                     }
                     drawPath(p, color, style = st)
                     drawLine(color, Offset(9f, 4f), Offset(9f, 18f), 1.8f); drawLine(color, Offset(15f, 6f), Offset(15f, 20f), 1.8f)
+                }
+                Tab.CAMERA -> {
+                    // camera body with a lens
+                    val p = Path().apply {
+                        moveTo(3f, 8f); lineTo(7f, 8f); lineTo(9f, 5f); lineTo(15f, 5f); lineTo(17f, 8f); lineTo(21f, 8f)
+                        lineTo(21f, 19f); lineTo(3f, 19f); close()
+                    }
+                    drawPath(p, color, style = st); drawCircle(color, 3.6f, Offset(12f, 13f), style = st)
                 }
             }
         }
@@ -161,7 +221,7 @@ fun BottomTabs(tabs: List<Tab>, current: Tab, onSelect: (Tab) -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
             ) {
                 TabIcon(t, color)
-                Text(t.title, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                Text(t.short, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -175,10 +235,10 @@ fun TopTabs(tabs: List<Tab>, current: Tab, onSelect: (Tab) -> Unit) {
             val sel = t == current
             Box(
                 Modifier.clip(RoundedCornerShape(999.dp)).background(if (sel) C.selected else Color.Transparent)
-                    .clickable(role = Role.Tab) { onSelect(t) }.heightIn(min = 40.dp).padding(horizontal = 14.dp),
+                    .clickable(role = Role.Tab) { onSelect(t) }.heightIn(min = 40.dp).padding(horizontal = if (tabs.size > 5) 7.dp else 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(t.title, color = if (sel) C.obd else C.textMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(t.short, color = if (sel) C.obd else C.textMuted, fontSize = if (tabs.size > 5) 13.sp else 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
             }
         }
     }

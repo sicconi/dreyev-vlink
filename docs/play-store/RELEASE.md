@@ -1,13 +1,35 @@
-# Building a Google Play release
+# Releasing both apps to Google Play
 
-The app has two flavors:
+One code base builds two apps:
 
-| Flavor | Package | What it is |
+| | dreyev VLink | dreyev VLink AA |
 |---|---|---|
-| `play` | `com.dreyev.vlink` | The phone app that goes to Google Play. No Android Auto code. |
-| `sideload` | `com.dreyev.vlink.sideload` | "dreyev VLink AA": phone app + Android Auto module. Install by hand, enable Android Auto developer mode + Unknown sources. |
+| Flavor | `play` | `sideload` |
+| Package (can never change) | `com.dreyev.vlink` | `com.dreyev.vlink.sideload` |
+| Play track | Public (production) | Internal testing only, up to 100 testers |
+| Android Auto screens | No | Yes |
+| Gemini questions, camera watches | No (the key would be readable in the download) | Yes |
+| Lane model | Simple finder, off by default | TwinLiteNet (weights are for non-commercial use) |
+| "Hey Drive" | Off by default, phone's speech recognizer | On by default, model trained on Roberto's voice |
 
-`com.dreyev.vlink` is the final Play package name. Once the first upload is accepted it can never change.
+## Making a change to both
+
+Put it in `app/src/main` (or `obd-core`). Both apps get it at the next build; there is nothing to copy
+or keep aligned. Only these places are specific to one app:
+
+* `app/src/sideload/`: the Android Auto screens, the lane model and the voice model
+* the `play` and `sideload` blocks in `app/build.gradle.kts`, read through `data/Edition.kt`
+* `third_party_notices.txt` of each app (made by `tools/licenses`)
+
+## Every release
+
+1. Raise `versionCode` by 1 and set `versionName` in `app/build.gradle.kts`. Both apps use them.
+2. `./gradlew :app:releaseBoth` (needs the upload key, `MAPS_API_KEY` and `GEMINI_API_KEY`, see below).
+3. Upload each file from `app/build/outputs/release/` to its own app in Play Console:
+   `dreyev-vlink-<version>-<code>.aab` and `dreyev-vlink-aa-<version>-<code>.aab`.
+
+`releaseBoth` stops if a bundle is unsigned, if the public one contains Android Auto code, the Gemini
+key or a testing-only model, or if the AA one is missing any of them.
 
 ## 1. Create your upload key (once)
 
@@ -35,29 +57,24 @@ keyPassword=…
 
 Or set the environment variables `VLINK_UPLOAD_STORE_FILE`, `VLINK_UPLOAD_STORE_PASSWORD`, `VLINK_UPLOAD_KEY_ALIAS`, `VLINK_UPLOAD_KEY_PASSWORD` (handy for CI). Without either, release builds come out unsigned and Play rejects them.
 
-## 3. Build the bundle
+## 3. Google Maps key
+
+The release AAB needs `MAPS_API_KEY` in `local.properties` (or the environment), like debug builds; without it the map shows a "needs a key" placeholder. In Google Cloud Console, restrict the key to **Maps SDK for Android** and to these apps:
+
+* package `com.dreyev.vlink` + the SHA-1 of Google's **app signing key** (Play Console › Test and release › App integrity › App signing). Play re-signs your upload, so the upload key's SHA-1 alone won't work for users who install from Play.
+* package `com.dreyev.vlink` + your upload key's SHA-1, and `com.dreyev.vlink.sideload` + the SHA-1 you sign the AA build with, for your own installs.
+
+`keytool -list -v -keystore ~/keys/dreyev-vlink-upload.jks -alias upload` prints the upload key's SHA-1.
+
+## Installing without Play
 
 ```
-./gradlew :app:bundlePlayRelease
+./gradlew :app:assemblePlayDebug       # public app
+./gradlew :app:assembleSideloadDebug   # AA app
 ```
 
-Upload `app/build/outputs/bundle/playRelease/app-play-release.aab` in Play Console.
-
-Check it's signed: `jarsigner -verify app/build/outputs/bundle/playRelease/app-play-release.aab` should print `jar verified.`
-
-## 4. Every later update
-
-1. Raise `versionCode` by 1 in `app/build.gradle.kts` (Play refuses a code it has seen). Change `versionName` (shown to users) as you like.
-2. `./gradlew :app:bundlePlayRelease` and upload.
-
-## Android Auto build (not for Play)
-
-```
-./gradlew :app:assembleSideloadRelease   # signed with your upload key if configured
-./gradlew :app:assembleSideloadDebug     # debug key, fine for your own phone
-```
-
-The Play app and the AA build have different package names, so both can be installed at once. The older debug build (`com.dreyev.vlink`, debug-signed) must be uninstalled before installing the Play version, because the signatures differ.
+The two have different package names, so both can be installed at once. A debug build must be
+uninstalled before installing the same app from Play, because the signatures differ.
 
 ## Target SDK
 
@@ -67,6 +84,6 @@ The Play app and the AA build have different package names, so both can be insta
 
 * `docs/play-store/graphics/icon-512.png`: Play icon (512×512)
 * `docs/play-store/graphics/feature-graphic-1024x500.png`: feature graphic
-* `docs/play-store/screenshots/*.png`: phone screenshots, 500×1000 (2:1), rendered from the real UI with simulated data. Regenerate with
+* `docs/play-store/screenshots/*.png`: phone screenshots, 500×1000 (2:1), rendered from the real UI with simulated data. The Map and Vehicle & GPS tabs aren't included (the renderer can't draw Google Maps); capture those on your phone. Regenerate with
   `VLINK_STORE_SHOTS=1 ./gradlew :app:testPlayDebugUnitTest --tests '*StoreScreenshotTest'`.
   Real screenshots from your phone (Power + Volume down) look sharper and are just as valid.

@@ -1,6 +1,8 @@
 package com.dreyev.vlink.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,11 +51,26 @@ fun powerColor(kw: Double?): Color = when {
     else -> C.textMuted
 }
 
-fun powerState(kw: Double?): String = when {
+/** Negative power while parked is the charger filling the battery, not regen. */
+fun isCharging(s: VehicleState): Boolean {
+    val kw = s.hvPowerKw?.value ?: return false
+    val speed = s.speedKmh?.value ?: s.gps?.value?.speedKmh ?: return false
+    return kw < -0.5 && speed < 1.0
+}
+
+fun powerState(kw: Double?, charging: Boolean = false): String = when {
     kw == null -> "N/A"
+    charging -> "CHARGING"
     kw < -0.5 -> "REGEN"
     kw > 0.5 -> "TRACTION"
     else -> "COASTING"
+}
+
+/** HV battery temperature: pack average, with the coldest–hottest sensors, e.g. "88 °F (86–91 °F)". */
+fun batteryTempText(s: VehicleState, u: UnitPrefs): String {
+    val avg = s.batteryTempC?.value ?: return "N/A"
+    val lo = s.batteryTempMinC?.value; val hi = s.batteryTempMaxC?.value
+    return u.fmtTemp(avg) + if (lo != null && hi != null) " (${u.fmtTemp(lo).substringBefore(' ')}–${u.fmtTemp(hi)})" else ""
 }
 
 /** EV speed gauge: same look as the other gauges, arc = speed. */
@@ -63,11 +80,52 @@ fun EvSpeedGauge(s: VehicleState, u: UnitPrefs, size: Dp) {
     val kmh = s.speedKmh?.value ?: s.gps?.value?.speedKmh
     val src = s.speedKmh?.source ?: s.gps?.let { Source.PHONE }
     val tag = s.speedKmh?.let { if (it.source == Source.OBD) "0D" else it.tag } ?: "GPS"
-    Gauge(
-        value = kmh?.let { u.speed(it) }, size = size, label = "Speed", unit = u.speedUnit, source = src, sourceTag = tag,
-        min = 0.0, max = if (u.speedUnit == "mph") 120.0 else 200.0, ticks = 6, display = h.speed,
-        sub = s.gps?.value?.speedKmh?.let { "GPS " + u.fmtSpeed(it, 1) },
-    )
+    val limit = s.speedLimit?.takeIf { it.isFresh(maxAgeMs = 5_000) }?.value
+    // Arc amber above the posted limit, red 10 mph / 15 km/h over it.
+    val color = when {
+        limit == null || kmh == null -> C.obd
+        kmh > limit.kmh + (if (u.imperial) 16.1 else 15.0) -> C.red
+        kmh > limit.kmh + 1.0 -> Color(0xFFFFA726)
+        else -> C.obd
+    }
+    Box(Modifier.width(size)) {
+        Gauge(
+            value = kmh?.let { u.speed(it) }, size = size, label = "Speed", unit = u.speedUnit, source = src, sourceTag = tag,
+            min = 0.0, max = if (u.speedUnit == "mph") 120.0 else 200.0, ticks = 6, display = h.speed,
+            sub = s.gps?.value?.speedKmh?.let { "GPS " + u.fmtSpeed(it, 1) },
+            color = color, mark = limit?.let { u.speed(it.kmh) },
+        )
+        if (limit != null) SpeedLimitSign(limit, u, size * 0.24f, Modifier.align(Alignment.TopEnd))
+    }
+}
+
+/**
+ * The posted limit as a road sign: US style (white rectangle, "SPEED LIMIT") when the map gives
+ * mph, else a red ring. The number is shown in the app's units. "© OSM" credits the map.
+ */
+@Composable
+fun SpeedLimitSign(limit: com.dreyev.vlink.obd.SpeedLimit, u: UnitPrefs, w: Dp, modifier: Modifier = Modifier) {
+    val n = Math.round(u.speed(limit.kmh)).toString()
+    Column(modifier.semantics { contentDescription = "Speed limit $n ${u.speedUnit}, from OpenStreetMap" }, horizontalAlignment = Alignment.CenterHorizontally) {
+        if (limit.mph) {
+            Column(
+                Modifier.width(w).background(Color.White, androidx.compose.foundation.shape.RoundedCornerShape(w * 0.1f))
+                    .border(w * 0.04f, Color.Black, androidx.compose.foundation.shape.RoundedCornerShape(w * 0.1f)).padding(vertical = w * 0.05f),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("SPEED", color = Color.Black, fontSize = (w.value * 0.16f).sp, lineHeight = (w.value * 0.17f).sp, fontWeight = FontWeight.Bold)
+                Text("LIMIT", color = Color.Black, fontSize = (w.value * 0.16f).sp, lineHeight = (w.value * 0.17f).sp, fontWeight = FontWeight.Bold)
+                Text(n, color = Color.Black, fontSize = (w.value * 0.38f).sp, lineHeight = (w.value * 0.4f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+        } else {
+            Box(
+                Modifier.size(w).background(Color.White, androidx.compose.foundation.shape.CircleShape)
+                    .border(w * 0.11f, Color(0xFFD32F2F), androidx.compose.foundation.shape.CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Text(n, color = Color.Black, fontSize = (w.value * (if (n.length > 2) 0.3f else 0.38f)).sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+        }
+        Text("© OSM", color = C.textFaint, fontSize = 8.sp, maxLines = 1)
+    }
 }
 
 /**
@@ -81,8 +139,9 @@ fun PowerGauge(s: VehicleState, size: Dp, now: Long = System.currentTimeMillis()
     val rear = s.rearMotorKw?.takeIf { it.isFresh(now, 3_000) }
     val front = s.frontMotorKwEst(now)
     val color = powerColor(total)
+    val charging = isCharging(s)
     val h = size * 0.88f
-    Column(Modifier.width(size).semantics { contentDescription = "Power ${total?.let { "%.0f kW".format(it) } ?: "not available"}, ${powerState(total)}" }, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(size).semantics { contentDescription = "Power ${total?.let { "%.0f kW".format(it) } ?: "not available"}, ${powerState(total, charging)}" }, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(size, h)) {
             Canvas(Modifier.size(size, h)) {
                 val k = this.size.width / 100f
@@ -96,13 +155,13 @@ fun PowerGauge(s: VehicleState, size: Dp, now: Long = System.currentTimeMillis()
                     fontSize = if (total == null) main * 0.7f else main, lineHeight = main, maxLines = 1,
                 )
                 Text("kW", color = C.textMuted, fontSize = maxOf(9f, size.value * 0.068f).sp, fontWeight = FontWeight.Medium)
-                Text(powerState(total), color = color, fontSize = maxOf(9f, size.value * 0.055f).sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, modifier = Modifier.padding(top = 2.dp))
+                Text(powerState(total, charging), color = color, fontSize = maxOf(9f, size.value * 0.055f).sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp, modifier = Modifier.padding(top = 2.dp))
             }
-            Text("${POWER_MIN.toInt()}", Modifier.align(Alignment.BottomStart).padding(start = size * 0.17f), color = C.scaleText, fontSize = 9.sp)
-            Text("+${POWER_MAX.toInt()}", Modifier.align(Alignment.BottomEnd).padding(end = size * 0.15f), color = C.scaleText, fontSize = 9.sp)
+            Text("${POWER_MIN.toInt()}", Modifier.align(Alignment.BottomStart).padding(start = size * 0.17f), color = C.scaleText, fontSize = 11.sp)
+            Text("+${POWER_MAX.toInt()}", Modifier.align(Alignment.BottomEnd).padding(end = size * 0.15f), color = C.scaleText, fontSize = 11.sp)
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("POWER", color = C.textDim, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, textAlign = TextAlign.Center)
+            Text("POWER", color = C.textDim, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, textAlign = TextAlign.Center)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MotorLegend("Rear", rear, size)
                 MotorLegend("Front", front, size)
@@ -121,7 +180,7 @@ private fun MotorLegend(name: String, r: Reading<Double>?, size: Dp) {
             v?.let { String.format(Locale.US, "%.0f kW", it) } ?: "N/A",
             color = powerColor(v), fontSize = maxOf(9f, size.value * 0.058f).sp, fontWeight = FontWeight.Bold, maxLines = 1,
         )
-        if (r?.source == Source.EST) Text("est", color = C.est, fontSize = 8.sp)
+        if (r?.source == Source.EST) Text("est", color = C.est, fontSize = 10.sp)
     }
 }
 

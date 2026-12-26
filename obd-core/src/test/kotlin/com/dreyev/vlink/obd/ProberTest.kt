@@ -29,6 +29,14 @@ class ProberTest {
         assertTrue(rows.any { it.request == "22F0FF" && it.status.startsWith("NEG 31") })
     }
 
+    @Test fun deepScanOpensSessionAndStillReads() = runBlocking {
+        val rows = ArrayList<Prober.ProbeRow>()
+        val found = prober(rows).deepScan(listOf("7B0"), { (1..12).map { "F0%02X".format(it) } })
+        assertTrue(rows.first().request == "1003")                                   // session asked first
+        assertTrue(found.any { it.request == "22F001" })
+        assertEquals(12, rows.count { it.phase == "deep" })
+    }
+
     @Test fun csvQuotesRawText() {
         val r = Prober.ProbeRow(1, "scan", "7B0", "22F001", "OK", "0102", "0:62F001|1:0102", 12, "left signal on")
         assertEquals("1,scan,7B0,22F001,OK,0102,\"0:62F001|1:0102\",12,left signal on,", r.csv())

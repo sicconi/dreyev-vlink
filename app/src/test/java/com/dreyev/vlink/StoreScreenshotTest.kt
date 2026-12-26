@@ -34,7 +34,7 @@ import java.io.File
 import java.lang.reflect.Proxy
 
 /** store1DriveEv → 01-drive-ev.png */
-private fun fileName(test: String): String {
+internal fun storeFileName(test: String): String {
     val n = test.removePrefix("store")
     return "0" + n.first() + "-" + n.drop(1).replace(Regex("([a-z])([A-Z])"), "$1-$2").lowercase() + ".png"
 }
@@ -43,7 +43,7 @@ private fun fileName(test: String): String {
  * Writes each store screenshot straight to [dir] under a readable name. Built with a dynamic proxy
  * and reflection because java.awt isn't on the Android unit-test compile classpath.
  */
-private fun storeImageWriter(dir: File): SnapshotHandler {
+internal fun storeImageWriter(dir: File, fileName: (String) -> String = ::storeFileName): SnapshotHandler {
     val write = Class.forName("javax.imageio.ImageIO")
         .getMethod("write", Class.forName("java.awt.image.RenderedImage"), String::class.java, File::class.java)
     fun <T> proxy(type: Class<T>, onCall: (String, Array<Any?>) -> Any?): T =
@@ -64,7 +64,8 @@ private fun storeImageWriter(dir: File): SnapshotHandler {
 /**
  * Google Play store screenshots in a 2:1 phone frame. Paparazzi caps output at 1000 px, so they
  * come out 500×1000 (Play accepts 320–3840 px, at most 2:1); real phone screenshots look sharper.
- * Not part of the normal snapshot check; regenerate with
+ * The Vehicle and Map tabs are left out: Paparazzi can't draw Google Maps, so take those two on
+ * the phone. Not part of the normal snapshot check; regenerate with
  *   VLINK_STORE_SHOTS=1 ./gradlew :app:testPlayDebugUnitTest --tests '*StoreScreenshotTest'
  * and the PNGs land in docs/play-store/screenshots/.
  */
@@ -79,7 +80,10 @@ class StoreScreenshotTest {
         snapshotHandler = storeImageWriter(File("../docs/play-store/screenshots")),
     )
 
-    @Before fun onlyWhenAsked() = assumeTrue(System.getenv("VLINK_STORE_SHOTS") == "1")
+    @Before fun onlyWhenAsked() {
+        com.dreyev.vlink.ui.MapsSwitch.offline = true
+        assumeTrue(System.getenv("VLINK_STORE_SHOTS") == "1")
+    }
 
     private fun screen(tab: Tab, s: VehicleState, theme: ThemeMode = ThemeMode.DARK) {
         val now = System.currentTimeMillis()
@@ -87,12 +91,16 @@ class StoreScreenshotTest {
             VLinkTheme(theme) {
                 Column(Modifier.fillMaxSize().background(C.bg)) {
                     ScreenHeader(if (tab == Tab.DRIVE) "VLink connected" else tab.title, "Bluetooth Classic · ELM327 · 14 Hz", C.green, {}) { EnginePill(s) }
-                    Box(Modifier.fillMaxWidth().weight(1f)) {
-                        when (tab) {
-                            Tab.DRIVE -> DriveScreen(s, UnitPrefs(), now)
-                            Tab.TIRES -> TiresScreen(s, UnitPrefs(), now)
-                            Tab.VEHICLE -> VehicleScreen(s, UnitPrefs(), TestStates.trail)
-                            Tab.MAP -> MapScreen(s, UnitPrefs(), TestStates.trail) {}
+                    if (tab == Tab.MAP) Box(Modifier.fillMaxWidth().weight(1f)) { MapScreen(s, UnitPrefs(), TestStates.trail) {} }
+                    else com.dreyev.vlink.ui.FitToHeight(Modifier.fillMaxWidth().weight(1f)) {
+                        Box(Modifier.fillMaxWidth()) {
+                            when (tab) {
+                                Tab.DRIVE -> DriveScreen(s, UnitPrefs(), now, {}, {})
+                                Tab.DYNAMICS -> com.dreyev.vlink.ui.DynamicsScreen(s, UnitPrefs())
+                                Tab.TIRES -> TiresScreen(s, UnitPrefs(), now)
+                                Tab.VEHICLE -> VehicleScreen(s, UnitPrefs(), TestStates.trail)
+                                Tab.MAP, Tab.CAMERA -> Unit
+                            }
                         }
                     }
                     BottomTabs(Tab.entries, tab) {}
@@ -104,12 +112,11 @@ class StoreScreenshotTest {
     @Test fun store1DriveEv() = screen(Tab.DRIVE, TestStates.ev(TestStates.simulated()))
     @Test fun store2Drive() = screen(Tab.DRIVE, TestStates.simulated())
     @Test fun store3Tires() = screen(Tab.TIRES, TestStates.simulated())
-    @Test fun store4Vehicle() = screen(Tab.VEHICLE, TestStates.ev(TestStates.simulated()))
-    @Test fun store5DriveLight() = screen(Tab.DRIVE, TestStates.simulated(), ThemeMode.LIGHT)
+    @Test fun store4DriveLight() = screen(Tab.DRIVE, TestStates.simulated(), ThemeMode.LIGHT)
 
-    @Test fun store6Landscape() {
+    @Test fun store5Landscape() {
         paparazzi.unsafeUpdateConfig(phone.copy(orientation = ScreenOrientation.LANDSCAPE, screenWidth = 2160, screenHeight = 1080))
         val s = TestStates.ev(TestStates.simulated())
-        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { DriveLandscape(s, UnitPrefs()) } } }
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { DriveLandscape(s, UnitPrefs(), {}, {}) } } }
     }
 }

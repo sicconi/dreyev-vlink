@@ -7,7 +7,7 @@ Bluetooth adapter and shows the car's data on analog and digital gauges, in port
 ## Install the APK
 
 1. Copy `dreyev-vlink-debug.apk` to the phone and open it (allow "Install unknown apps" for
-   your file manager when asked). Android 8.0 or newer.
+   your file manager when asked). Android 9 or newer.
 2. Pair the VLink in **Android Settings › Bluetooth** (PIN `1234` or `0000`).
    BLE-only models don't need pairing; use **Scan for BLE adapters** in the app.
 3. Open the app, allow Bluetooth and location, tap the gear, pick the adapter.
@@ -43,14 +43,15 @@ All values are stored metric internally.
 
 Requires JDK 17+ and the Android SDK (platform 36).
 
-Two flavors: `play` (`com.dreyev.vlink`, the Google Play phone app, no Android Auto) and
+Two apps from the same code: `play` (`com.dreyev.vlink`, the public phone app, no Android Auto) and
 `sideload` (`com.dreyev.vlink.sideload`, "dreyev VLink AA", adds the Android Auto module from
-`app/src/sideload`). Releasing to Play: see [docs/play-store/RELEASE.md](docs/play-store/RELEASE.md).
+`app/src/sideload`, for internal testers). A change in `app/src/main` reaches both. What differs, and
+releasing to Play: see [docs/play-store/RELEASE.md](docs/play-store/RELEASE.md).
 
 ```
 ./gradlew :app:assemblePlayDebug             # phone app APK → app/build/outputs/apk/play/debug/
 ./gradlew :app:assembleSideloadDebug         # phone + Android Auto APK
-./gradlew :app:bundlePlayRelease             # signed AAB for Google Play (needs your upload key)
+./gradlew :app:releaseBoth                   # both signed AABs for Google Play (needs the upload key)
 ./gradlew -PcoreOnly=true :obd-core:test     # data-layer tests, no Android SDK needed
 ./gradlew :app:recordPaparazziSideloadDebug  # render phone + car screens to app/src/test/snapshots/images
 ```
@@ -101,6 +102,15 @@ seat belts and brake line pressure. Those are on the car's internal CAN-FD buses
 comma.ai reads them, from the camera harness) and may not be readable through the OBD gateway at
 all. The signal finder below is the way to find out.
 
+### Found with the Signal finder (Roberto's 2022 Ioniq 5)
+
+| Signal | Module / DID | Formula | Notes |
+|---|---|---|---|
+| Left turn signal | 770 22BC07 | bit(H,2) | follows the flasher, so it blinks |
+| Right turn signal | 770 22BC07 | bit(H,3) | hazards set both |
+| Brake pressure | 7D1 220104 | max(0, signed(Q*256+R,16)/100) bar | 0 at rest, about 65 bar on a firm stop; AM/AN carries a second pressure |
+| Seat belts | not found yet | | the watch list now focuses on 770, 7D1 and 7C4 |
+
 ## Signal finder (experimental)
 
 Settings → Signal finder pauses the dashboard and uses the adapter directly:
@@ -117,6 +127,13 @@ Settings → Signal finder pauses the dashboard and uses the adapter directly:
 
 Settings → Appearance: **System** (default, follows the phone's dark mode), **Dark** or **Light**.
 Saved across restarts. The Android Auto screen always uses the dark palette.
+
+## Opening pages and guide
+
+* **First start:** a swipeable tour (`ui/Welcome.kt`). On a new install it explains the Android permissions before the prompts appear, then leads to the adapter list or the demo car. With an adapter already saved it is only the pictures.
+* **Every start:** the logo dial, for 3 seconds (`QUICK_START_MS` in `ui/Opening.kt`). The dashboard already runs underneath.
+* **Guide:** features, pages and voice commands (`ui/Guide.kt`). Opens from the dreyev logo in the page headers or Settings. Tapping a phrase runs it. A new voice command goes in `GuideCommands`; Gemini phrases show only in the AA app.
+* The pictures are the app's own pages. After a page changes its look, run `tools/guide-art/make.sh`.
 
 ## Android Auto
 

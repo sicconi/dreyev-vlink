@@ -28,15 +28,33 @@ class SppTransport(private val device: BluetoothDevice) : ObdTransport() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var reader: Job? = null
 
+    /** The socket being connected, so [abort] can cut a slow attempt short. */
+    @Volatile private var connecting: BluetoothSocket? = null
+
+    /**
+     * Connect with a time limit: Android's connect() to an adapter that is still asleep can block
+     * 10-20 s, and while it blocks a freshly powered adapter waits. Closing the socket ends it.
+     */
+    private fun connectWithin(s: BluetoothSocket, ms: Long): BluetoothSocket {
+        connecting = s
+        val timer = java.util.Timer(true).apply { schedule(object : java.util.TimerTask() { override fun run() { try { s.close() } catch (_: Exception) {} } }, ms) }
+        try { s.connect(); return s } finally { timer.cancel(); connecting = null }
+    }
+
+    /** Stop a connection attempt in progress (it fails at once and the next one can start). */
+    override fun abort() { try { connecting?.close() } catch (_: Exception) {} }
+
     override suspend fun open() = withContext(Dispatchers.IO) {
+        // Discovery (a scan) slows every connection down a lot.
+        @Suppress("DEPRECATION") try { android.bluetooth.BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery() } catch (_: Exception) {}
         val s = try {
-            device.createRfcommSocketToServiceRecord(SPP_UUID).also { it.connect() }
+            connectWithin(device.createRfcommSocketToServiceRecord(SPP_UUID), CONNECT_MS)
         } catch (e: IOException) {
             // Some clones only answer on channel 1 without an SDP record.
             try {
                 @Suppress("DiscouragedPrivateApi")
                 val m = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
-                (m.invoke(device, 1) as BluetoothSocket).also { it.connect() }
+                connectWithin(m.invoke(device, 1) as BluetoothSocket, CONNECT_MS)
             } catch (e2: Exception) {
                 throw IOException("Could not connect to $name: ${e.message}", e)
             }
@@ -73,5 +91,7 @@ class SppTransport(private val device: BluetoothDevice) : ObdTransport() {
 
     companion object {
         val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+        /** Per connect() try; an awake adapter answers in 1-3 s. */
+        const val CONNECT_MS = 7_000L
     }
 }

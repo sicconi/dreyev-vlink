@@ -35,9 +35,9 @@ enum class CalStep { IDLE, HOLD_STILL, BRAKE_GENTLY, DONE, FAILED }
  */
 class PhoneMotion(context: Context, private val store: VehicleStore) : SensorEventListener {
     private val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
-    private val linear = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
-    private val gravitySensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
     private val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    val hasGyro get() = gyro != null
 
     private val gravity = floatArrayOf(0f, 9.81f, 0f)
     private val lin = FloatArray(3)
@@ -53,15 +53,57 @@ class PhoneMotion(context: Context, private val store: VehicleStore) : SensorEve
     private var calUp: FloatArray? = null
 
     fun start() {
+        // Raw accelerometer only. Android's "linear acceleration" subtracts a gravity estimate that
+        // the sensor fusion keeps pulling toward the measured force, so a steady pull (a long
+        // roundabout, a constant climb in speed) faded back to 0 g after a few seconds.
         val rate = SensorManager.SENSOR_DELAY_GAME
-        if (linear != null && gravitySensor != null) {
-            sm.registerListener(this, linear, rate); sm.registerListener(this, gravitySensor, rate)
-        } else if (accel != null) {
-            sm.registerListener(this, accel, rate)
-        }
+        if (accel != null) sm.registerListener(this, accel, rate)
+        // Gyroscope for the maneuver detector: the car's turn rate around the mount's "up".
+        if (gyro != null) sm.registerListener(this, gyro, rate)
+    }
+
+    @Volatile private var yawSmooth = 0.0
+    @Volatile private var otherPeak = 0.0
+    @Volatile private var lastUp: FloatArray? = null
+
+    /** Car turn rate in °/s, + = turning left (0.1 s smoothing). */
+    val yawDps get() = yawSmooth
+    /** Lateral acceleration in g, + = toward the car's right (same filter as the G display). */
+    val latG get() = filt[1]
+    val longG get() = filt[0]
+    val vertG get() = filt[2]
+
+    /** Largest phone rotation (°/s) around the other two axes since the last call: a bumped or moved phone. */
+    fun takeOtherAxisPeak(): Double { val v = otherPeak; otherPeak = 0.0; return v }
+
+    private var lastGyroT = 0L
+    private fun onGyro(e: SensorEvent) {
+        val up = calibration?.up ?: lastUp ?: return
+        val dt = if (lastGyroT == 0L) 0.02 else ((e.timestamp - lastGyroT) / 1e9).coerceIn(0.001, 0.2)
+        lastGyroT = e.timestamp
+        val w = e.values
+        // Counter-clockwise about "up" (seen from above) is a left turn.
+        val yaw = (w[0] * up[0] + w[1] * up[1] + w[2] * up[2]).toDouble()
+        val ox = w[0] - yaw * up[0]; val oy = w[1] - yaw * up[1]; val oz = w[2] - yaw * up[2]
+        val other = sqrt(ox * ox + oy * oy + oz * oz) * 180 / Math.PI
+        if (other > otherPeak) otherPeak = other
+        yawSmooth += dt / (0.1 + dt) * (yaw * 180 / Math.PI - yawSmooth)
     }
 
     fun stop() = sm.unregisterListener(this)
+
+    /**
+     * How the phone stands in its mount, as a display rotation (Surface.ROTATION_*), from which
+     * way is up. Used for the road camera while the app is in the background, when the display
+     * rotation no longer says how the phone is held. Null when unknown or lying flat.
+     */
+    fun mountRotation(): Int? {
+        val up = calibration?.up ?: upEst ?: lastUp ?: return null
+        val x = up[0]; val y = up[1]
+        if (kotlin.math.abs(x) < 0.5f && kotlin.math.abs(y) < 0.5f) return null
+        return if (kotlin.math.abs(x) > kotlin.math.abs(y)) (if (x > 0) android.view.Surface.ROTATION_90 else android.view.Surface.ROTATION_270)
+        else (if (y > 0) android.view.Surface.ROTATION_0 else android.view.Surface.ROTATION_180)
+    }
 
     fun beginCalibration() {
         calSamples.clear(); calUp = null
@@ -71,33 +113,63 @@ class PhoneMotion(context: Context, private val store: VehicleStore) : SensorEve
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
+    /**
+     * "Up" in phone coordinates, as the mount holds it. Learned quickly while the car is stopped
+     * (speed known and ~0) and only very slowly while driving, so sustained cornering or braking
+     * isn't mistaken for a tilted phone. A saved calibration overrides it.
+     */
+    private var upEst: FloatArray? = null
+    private var lastT = 0L
+    private val smooth1 = DoubleArray(3)
+    private val smooth2 = DoubleArray(3)
+
+    /** Car speed if anything knows it (OBD first, then GPS), else null. */
+    var speedKmh: () -> Double? = { null }
+
     override fun onSensorChanged(e: SensorEvent) {
-        when (e.sensor.type) {
-            Sensor.TYPE_GRAVITY -> { System.arraycopy(e.values, 0, gravity, 0, 3); return }
-            Sensor.TYPE_LINEAR_ACCELERATION -> System.arraycopy(e.values, 0, lin, 0, 3)
-            Sensor.TYPE_ACCELEROMETER -> {
-                for (i in 0..2) {
-                    gravity[i] = 0.9f * gravity[i] + 0.1f * e.values[i]
-                    lin[i] = e.values[i] - gravity[i]
-                }
+        if (e.sensor.type == Sensor.TYPE_GYROSCOPE) { onGyro(e); return }
+        if (e.sensor.type != Sensor.TYPE_ACCELEROMETER) return
+        val raw = e.values
+        val dt = if (lastT == 0L) 0.02 else ((e.timestamp - lastT) / 1e9).coerceIn(0.001, 0.2)
+        lastT = e.timestamp
+        // Slow average of the raw force, used by the calibration's "hold still" step.
+        for (i in 0..2) gravity[i] += 0.1f * (raw[i] - gravity[i])
+        val speed = speedKmh()
+        val rawUp = norm(raw)
+        val est = upEst
+        upEst = if (est == null) rawUp else {
+            val tau = when {
+                speed != null && speed < 1.0 -> 1.5      // parked or at a light: relearn fast
+                speed == null -> 40.0                    // no speed source at all: slow
+                else -> 600.0                            // driving: practically fixed
             }
+            val k = (dt / (tau + dt)).toFloat()
+            norm(floatArrayOf(est[0] + k * (rawUp[0] - est[0]), est[1] + k * (rawUp[1] - est[1]), est[2] + k * (rawUp[2] - est[2])))
         }
+        val up = calibration?.up ?: upEst!!
+        lastUp = up
+        val g = SensorManager.GRAVITY_EARTH
+        // Acceleration of the car = measured force minus gravity along the mount's fixed "up".
+        for (i in 0..2) lin[i] = raw[i] - g * up[i]
         calibrationStep()
-        process()
+        process(up, dt)
     }
 
-    private fun process() {
+    private fun process(up: FloatArray, dt: Double) {
         val cal = calibration
-        val up = cal?.up ?: norm(gravity)
         // Default forward: out of the back of the phone (screen faces the driver), made horizontal.
         val fwd = cal?.forward ?: norm(reject(floatArrayOf(0f, 0f, -1f), up))
         val right = norm(cross(fwd, up))
         val g = SensorManager.GRAVITY_EARTH
-        val longG = dot(lin, fwd) / g
-        val latG = dot(lin, right) / g
-        val vertG = (dot(lin, up) + g) / g
-        val a = 0.15
-        filt[0] += a * (longG - filt[0]); filt[1] += a * (latG - filt[1]); filt[2] += a * (vertG - filt[2])
+        val v = doubleArrayOf(dot(lin, fwd) / g, dot(lin, right) / g, (dot(lin, up) + g) / g)
+        // Two cascaded low-pass stages (0.1 s each, about 0.2 s total lag) take out road buzz and
+        // motor vibration. 0.25 s stages felt "rubber-banded" in the car.
+        val a = dt / (0.1 + dt)
+        for (i in 0..2) {
+            smooth1[i] += a * (v[i] - smooth1[i])
+            smooth2[i] += a * (smooth1[i] - smooth2[i])
+            filt[i] = smooth2[i]
+        }
         val now = System.currentTimeMillis()
         if (now - lastEmit >= 50) {
             lastEmit = now

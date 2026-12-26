@@ -42,6 +42,26 @@ data class UnitPrefs(
     fun temperature(c: Double) = if (temp == TempUnit.F) c * 9.0 / 5.0 + 32.0 else c
     val tempUnit get() = if (temp == TempUnit.F) "°F" else "°C"
 
+    /**
+     * Efficiency from km per kWh / km per litre. Imperial: mi/kWh and US mpg (higher is better).
+     * Metric: kWh/100 km and L/100 km (lower is better), as European dashboards show it.
+     */
+    fun efficiency(kmPerUnit: Double, electric: Boolean): Double = when {
+        imperial && electric -> kmPerUnit / 1.609344
+        imperial -> kmPerUnit * 2.352146
+        else -> 100.0 / kmPerUnit
+    }
+    fun efficiencyUnit(electric: Boolean) = when {
+        imperial && electric -> "mi/kWh"
+        imperial -> "mpg"
+        electric -> "kWh/100 km"
+        else -> "L/100 km"
+    }
+    fun fmtEfficiency(kmPerUnit: Double?, electric: Boolean): String = kmPerUnit?.let {
+        val v = efficiency(it, electric)
+        fmt(v, if (imperial && electric) 1 else if (v >= 100) 0 else 1)
+    } ?: NA
+
     /** Speedometer full scale. */
     val speedMax get() = if (imperial) 160.0 else 260.0
 
@@ -50,6 +70,8 @@ data class UnitPrefs(
     fun fmtTemp(c: Double?) = c?.let { "${fmt(temperature(it), 0)} $tempUnit" } ?: NA
     fun fmtTire(kpa: Double?) = kpa?.let { fmt(tirePressure(it), if (imperial) 1 else 2) } ?: NA
     fun fmtDistance(km: Double?) = km?.let { group(distance(it), 1) } ?: NA
+    /** Odometer in whole units: cars report whole km or miles, so a tenths digit would always read 0. */
+    fun fmtOdometer(km: Double?) = km?.let { group(kotlin.math.floor(distance(it) + 1e-6), 0) } ?: NA
     fun fmtAltitude(m: Double?) = m?.let { "${fmt(altitude(it), 0)} $altitudeUnit" } ?: NA
     fun fmtForce(kn: Double?) = kn?.let { "${fmt(force(it), if (imperial) 0 else 1)} $forceUnit" } ?: NA
 

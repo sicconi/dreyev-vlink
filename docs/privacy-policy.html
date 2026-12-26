@@ -19,39 +19,47 @@
 <body>
 <main>
 <h1>dreyev VLink Privacy Policy</h1>
-<p class="muted">Effective November 28, 2026</p>
+<p class="muted">Effective December 26, 2026</p>
 
-<p>dreyev VLink ("the app") shows live data from your car on your Android phone, using an OBD-II Bluetooth adapter. This policy explains what the app handles and where it goes. In short: the app has no accounts, no ads and no analytics, and your car's data stays on your phone.</p>
+<p>dreyev VLink ("the app") shows live data from your car on your Android phone or tablet, using an OBD-II Bluetooth adapter. This policy explains what the app handles and where it goes. In short: the app has no accounts, no ads and no analytics of ours. Car data, camera pictures and logs stay on your phone unless you share them. Maps, speed limits and speech recognition use outside services, described below.</p>
 
 <h2>Data the app uses on your phone</h2>
 <ul>
-  <li><strong>Car data</strong> read from the adapter: speed, RPM or motor power, pedal positions, temperatures, tire pressures, battery data, odometer, vehicle identification number (VIN) and similar values. It is shown on screen and kept in memory while the app runs.</li>
-  <li><strong>Phone location</strong> from GPS: speed, heading, altitude and the recent drive trace, shown next to the car's data. The app uses location only while you have a dashboard session running (in the app or in its notification). It does not track you in the background.</li>
-  <li><strong>Motion sensors</strong>: the phone's accelerometer, used to show g-forces.</li>
-  <li><strong>Settings</strong>: your units, theme, chosen adapter and car profile, stored in the app's private storage.</li>
-  <li><strong>Logs you create</strong>: when you record a trip or run the signal finder, the app writes a CSV file. Trip logs can include GPS position. These files are saved in the app's storage and copied to <em>Downloads/dreyev-vlink</em> on your phone.</li>
+  <li><strong>Car data</strong> read from the adapter: speed, RPM or motor power, pedal positions, temperatures, tire pressures and sensor IDs, battery data, odometer, vehicle identification number (VIN) and similar values.</li>
+  <li><strong>Phone location</strong> from GPS: speed, heading, altitude and the drive trace. The app uses it while a dashboard session is running, including with the screen off; a notification shows during that time.</li>
+  <li><strong>Motion sensors and driving detection</strong>: g-forces, and Android's signal that a drive has started, used to connect to your adapter.</li>
+  <li><strong>Rear camera (optional)</strong>: finds vehicles, people, signs and lanes, and notes close calls. If you allow the camera and leave "Road camera during trips" on, it runs during trips even when another page is open or the screen is off. If you turn on "Event clips", short videos without sound are saved to your phone.</li>
+  <li><strong>Front camera (optional, off by default)</strong>: estimates whether the driver is looking at the road, their eyes are closing, or they are yawning. It does not identify anyone. No pictures or video of the driver are saved. Events may be logged with where the driver was looking and an estimated sleepiness level.</li>
+  <li><strong>Microphone (optional)</strong>: listens after you tap the mic, or for "Hey Drive" if you turn that on. The app does not keep recordings.</li>
+  <li><strong>Settings</strong>: your units, theme, chosen adapter, car profile and similar choices.</li>
+  <li><strong>Logs</strong>: the app writes an app log, which can include the text of voice commands, and a log of driving events with their GPS position. Trip recordings and signal finder files are written when you use those features. Logs and clips are copied to <em>Downloads/dreyev-vlink</em> on your phone.</li>
 </ul>
-<p>None of this is sent to us. We don't run a server for the app and we never receive your data.</p>
+<p>None of this is sent to us. We don't run a server for the app and we never receive your data unless you choose to send it to us.</p>
 
 <h2>When data leaves your phone</h2>
 <ul>
-  <li><strong>When you share it.</strong> If you tap Share on a log, Android lets you choose where it goes (email, Drive, Files and so on). That transfer is your choice and is governed by the app you pick.</li>
-  <li><strong>Google Maps.</strong> In versions with the map, when the map is shown, the app uses the Google Maps SDK for Android, which downloads map tiles from Google. Those requests tell Google roughly which area is on screen. Google's use of this data is covered by the <a href="https://policies.google.com/privacy">Google Privacy Policy</a> and the <a href="https://cloud.google.com/maps-platform/terms">Google Maps Platform Terms</a>. Your drive trace is drawn on your phone and is not uploaded.</li>
-  <li><strong>Android backup.</strong> If you've turned on Android backup, Android may back up the app's settings to your Google account, as it does for other apps. You control this in your phone's settings.</li>
+  <li><strong>When you share it.</strong> If you share a log or clip, that transfer is your choice and is governed by the app you pick.</li>
+  <li><strong>Google Maps.</strong> When a map is shown, the Google Maps SDK downloads it from Google. Google sees roughly which area is on screen and your IP address, and collects device information, a pseudonymous SDK identifier, map interactions and crash data. See the <a href="https://policies.google.com/privacy">Google Privacy Policy</a>. Your drive trace is drawn on your phone and is not uploaded.</li>
+  <li><strong>Speed limits.</strong> While you drive, the app requests road data from public OpenStreetMap (Overpass) servers for the area around you, about 5 km wide. Those servers see that area and your IP address. You can turn off "Speed limits from the map" in Settings. See the <a href="https://osmfoundation.org/wiki/Privacy_Policy">OpenStreetMap Foundation's privacy policy</a>; some servers are run by other volunteers.</li>
+  <li><strong>Speech recognition.</strong> Voice commands are turned into text by your phone's speech service, usually Google's, which may process the audio online under its own privacy policy.</li>
+  <li><strong>Google Play.</strong> The app asks Google Play whether an update is available.</li>
+  <li><strong>Android backup.</strong> If Android backup is on, Android may copy the app's settings and logs to your Google account. You control this in your phone's settings.</li>
 </ul>
-<p>The app has no advertising, analytics, crash-reporting or tracking SDKs, and we don't sell or share data with anyone.</p>
+<p>We don't sell data, and the app has no advertising SDKs.</p>
 
 <h2>Permissions</h2>
 <ul>
-  <li><strong>Nearby devices / Bluetooth</strong>: to find and connect to your OBD-II adapter. Bluetooth scans are not used to work out your location.</li>
-  <li><strong>Location</strong>: for GPS speed, heading and the drive trace. On Android 8 to 11, Android also requires it for Bluetooth LE scanning.</li>
-  <li><strong>Notifications</strong>: for the notification that shows while the app keeps the adapter connected in the background.</li>
-  <li><strong>Storage</strong> (Android 8 and 9 only): to save logs to the Downloads folder.</li>
-  <li><strong>Internet</strong> (in versions with the map): to load Google Maps tiles.</li>
+  <li><strong>Nearby devices / Bluetooth</strong>: to find and connect to your adapter. Scans are not used to work out your location.</li>
+  <li><strong>Location</strong>: GPS speed, heading, drive trace, map and speed limits. On Android 9 to 11 it is also required for Bluetooth LE scanning.</li>
+  <li><strong>Physical activity</strong>: to notice that a drive started.</li>
+  <li><strong>Camera</strong> and <strong>microphone</strong>: only for the optional features above.</li>
+  <li><strong>Notifications</strong>: for the notification that shows while the app is connected.</li>
+  <li><strong>Storage</strong> (Android 9 only): to save logs to the Downloads folder.</li>
+  <li><strong>Internet</strong>: for maps and speed limits.</li>
 </ul>
 
 <h2>Keeping and deleting data</h2>
-<p>Everything the app stores is on your phone. Delete individual logs from <em>Downloads/dreyev-vlink</em> with any file manager. Uninstalling the app, or clearing its storage in Android Settings, removes its settings and internal logs. Because we hold no data about you, there is nothing for us to delete on a server.</p>
+<p>Everything the app stores is on your phone. Delete logs and clips from <em>Downloads/dreyev-vlink</em> with any file manager. Uninstalling the app, or clearing its storage in Android Settings, removes its settings and internal logs, but not the copies in Downloads. Because we hold no data about you, there is nothing for us to delete on a server.</p>
 
 <h2>Children</h2>
 <p>The app is meant for drivers and is not directed at children under 13.</p>
@@ -60,7 +68,7 @@
 <p>If this policy changes, we'll update this page and its effective date. Material changes will also be noted in the app's release notes on Google Play.</p>
 
 <h2>Contact</h2>
-<p>Questions: <a href="mailto:CONTACT_EMAIL">CONTACT_EMAIL</a></p>
+<p>Questions: <a href="mailto:sicconi@dreyev.com">sicconi@dreyev.com</a></p>
 </main>
 </body>
 </html>

@@ -15,6 +15,8 @@ abstract class ObdTransport {
     abstract suspend fun open()
     abstract suspend fun write(bytes: ByteArray)
     abstract suspend fun close()
+    /** Cut a connection attempt in progress short (any thread). Default: nothing to do. */
+    open fun abort() {}
 
     /** Suspends until bytes arrive. Throws [TransportClosedException] once closed. */
     suspend fun read(): ByteArray =

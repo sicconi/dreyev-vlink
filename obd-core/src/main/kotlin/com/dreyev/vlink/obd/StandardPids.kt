@@ -11,11 +11,15 @@ object StandardPids {
     const val RUNTIME = 0x1F      // s = 256A+B
     const val ODOMETER = 0xA6     // km = (A<<24|B<<16|C<<8|D)/10
     const val FUEL_TYPE = 0x51    // SAE J1979 fuel type code; 8 = electric
+    const val MAF = 0x10          // g/s = (256A+B)/100
+    const val FUEL_RATE = 0x5E    // L/h = (256A+B)/20
 
     fun speedKmh(b: IntArray) = b[0].toDouble()
     fun rpm(b: IntArray) = (b[0] * 256 + b[1]) / 4.0
     fun percent(b: IntArray) = b[0] * 100.0 / 255.0
     fun ambientC(b: IntArray) = b[0] - 40.0
+    fun mafGs(b: IntArray) = (b[0] * 256 + b[1]) / 100.0
+    fun fuelRateLph(b: IntArray) = (b[0] * 256 + b[1]) / 20.0
     fun runtimeS(b: IntArray) = (b[0] * 256L + b[1])
     fun odometerKm(b: IntArray) =
         ((b[0].toLong() shl 24) or (b[1].toLong() shl 16) or (b[2].toLong() shl 8) or b[3].toLong()) / 10.0

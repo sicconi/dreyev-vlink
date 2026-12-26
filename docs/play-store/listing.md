@@ -8,42 +8,54 @@ dreyev VLink: OBD2 Dashboard
 
 ## Short description (max 80 characters)
 
-Live gauges for your car from a VLink OBD-II Bluetooth adapter. EV aware.
+Turn your phone into a live car dashboard. Gas or electric, via OBD2 Bluetooth.
 
 ## Full description (max 4000 characters)
 
-dreyev VLink turns your phone into a live dashboard for your car. Plug a VLink (or other ELM327-compatible) OBD-II Bluetooth adapter into the car's diagnostic port, pair it, and see your car's data on clear analog and digital gauges.
+See what your car is really doing. dreyev VLink turns your Android phone or tablet into a live dashboard, using a small Bluetooth adapter plugged into your car's OBD-II port.
 
-WHAT YOU SEE
-• Drive: speed, RPM or electric power, pedal position, engine load, brake pressure, steering angle and g-force
-• Tires & chassis: pressure and temperature for each tire, wheel speeds, brake pedal
-• Vehicle & GPS: VIN, odometer, outside temperature, drive state, and phone GPS
-• Portrait and landscape layouts, dark and light themes
+Speed, power, tire pressures, efficiency, g-forces and more appear on clear analog and digital gauges you can read at a glance. It works with gas, diesel, hybrid and electric cars.
 
-ELECTRIC CARS
-The app detects electric cars automatically. On EVs it shows battery power (with regen), state of charge, high-voltage battery data and the READY state. It includes a built-in profile for the Hyundai Ioniq 5 (2022–2024).
+LIVE GAUGES
+• Speed, with the posted limit where map data has it
+• RPM and engine load, or battery power and regeneration on electric cars
+• Efficiency now, for this trip and long term
+• Tire pressure and temperature, on cars that report them
+• G-forces, pedals and steering angle
+• 12 V battery, outside temperature, odometer and VIN
 
-KNOW WHERE EACH NUMBER COMES FROM
-Every value is labeled with its source: standard OBD-II, manufacturer-specific data, the phone's own sensors, or an estimate. If your car doesn't report something, the app shows N/A instead of guessing.
+MADE FOR ELECTRIC CARS TOO
+The app detects an electric car automatically and switches to EV gauges: state of charge, battery power, regeneration and battery temperature. A detailed profile for the 2022–2024 Hyundai Ioniq 5 is built in.
 
-UNITS YOUR WAY
-US units and °F by default, with metric and °C a tap away. Your choice is remembered.
+LEARN FROM EVERY DRIVE
+• A log of hard braking, swerves and lane changes
+• Your route on a full-screen map
+• An average speed check for zones that time you between two points, with a warning when you go over your chosen margin
+• Trip recordings you can open in a spreadsheet
 
-TRIP AND SIGNAL LOGS
-Record trips to CSV and use the built-in signal finder to explore your car's data. Logs are saved to Downloads/dreyev-vlink on your phone, and you choose whether to share them.
+OPTIONAL CAMERAS
+Turn on the rear camera to spot vehicles and people ahead, estimate their distance and note close calls. Turn on the front camera to note when the driver looks away or their eyes close. The pictures are analyzed on your phone and never uploaded.
 
-PRIVATE BY DESIGN
-No account, no ads and no analytics. Your car's data stays on your phone.
+JUST SAY IT
+Tap the microphone and say "show the tires", "switch to metric" or "mark this moment".
+
+KNOW THE SOURCE
+Every value shows where it comes from: the car, the phone or an estimate. If your car doesn't report something, you see N/A, not a guess.
+
+YOUR DATA STAYS YOURS
+No account, no ads, no analytics of ours. Car data, video and logs stay on your phone unless you share them. Maps come from Google and speed limits from OpenStreetMap, so those services see the approximate area you're in.
 
 WHAT YOU NEED
-• A VLink or other ELM327-compatible OBD-II adapter (Bluetooth Classic or BLE)
-• Android 8.0 or newer
-• Try it without a car: Settings › Demo mode runs a simulated vehicle
+• A VLink or other ELM327-compatible OBD-II adapter, Bluetooth Classic or Bluetooth LE (sold separately)
+• Android 9 or newer
+No adapter yet? Try the demo car first.
+
+Available data depends on your car. Most cars report the basics, such as speed and engine data. Tire, steering, brake and battery details need a profile for your model, and you can import one.
 
 SAFETY
-Mount your phone securely and set it up before you drive. Don't interact with the app while driving. dreyev VLink is a display tool, not a diagnostic or safety system. Data from manufacturer-specific sources can be incomplete or wrong on some models.
+Mount your phone securely and set up the app before you drive. dreyev VLink is an information display. It is not a collision-warning, driver-monitoring, medical or diagnostic system. It can miss things or be wrong, and it never replaces your attention. Always follow the signs on the road.
 
-dreyev VLink is not affiliated with Vgate, Hyundai, or any car maker.
+Speed limit data © OpenStreetMap contributors. dreyev VLink is not affiliated with Vgate, Hyundai or any other car maker.
 
 ## Category and tags
 
@@ -62,10 +74,10 @@ dreyev VLink is not affiliated with Vgate, Hyundai, or any car maker.
 |---|---|---|
 | App icon | `graphics/icon-512.png` | 512×512 PNG |
 | Feature graphic | `graphics/feature-graphic-1024x500.png` | 1024×500 PNG/JPEG |
-| Phone screenshots | `screenshots/01…06*.png` | 2–8 images, 320–3840 px, max 2:1 |
+| Phone screenshots | `screenshots/01…05*.png`, plus the Map and Vehicle & GPS tabs captured on your phone | 2–8 images, 320–3840 px, max 2:1 |
 
 ## App access (for reviewers)
 
 Under App content › App access choose **All or some functionality is restricted** and add:
 
-> The app needs an OBD-II Bluetooth adapter plugged into a car. To review without one: open the app, tap the gear icon (top right), then **Demo mode**. A simulated car drives all screens. No login is needed.
+> The app needs an OBD-II Bluetooth adapter plugged into a car. To review without one: open the app, swipe to the end of the tour and tap **Demo car**. Later, tap the gear icon (top right), then **Demo: EV** or **Demo: gas car**. A simulated car drives all screens. No login is needed.
