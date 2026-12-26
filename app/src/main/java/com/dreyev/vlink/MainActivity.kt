@@ -275,6 +275,7 @@ private fun Dashboard(app: VLinkApp, showSettings: Boolean, setShowSettings: (Bo
     }
     val (title, dot) = linkTitle(s)
     val trail = app.location.trail.toList()
+    val rough by app.location.rough.collectAsState()
     val clipsNow by app.clips.clips.collectAsState()
 
     if (landscape) {
@@ -291,7 +292,7 @@ private fun Dashboard(app: VLinkApp, showSettings: Boolean, setShowSettings: (Bo
             mapPins = com.dreyev.vlink.ui.maneuverPins(review, u),
             onRejectLive = { app.maneuvers.rejectLive(it) },
             camera = { com.dreyev.vlink.ui.CameraPage(app) },
-            tablet = tablet,
+            tablet = tablet, rough = rough,
         )
     } else {
         Column(Modifier.fillMaxSize()) {
@@ -314,7 +315,7 @@ private fun Dashboard(app: VLinkApp, showSettings: Boolean, setShowSettings: (Bo
             if (tab == Tab.CAMERA) com.dreyev.vlink.ui.CameraPage(app)
             else if (tab == Tab.MAP) Box(Modifier.fillMaxSize()) { MapScreen(
                     s, u, trail, settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } },
-                    com.dreyev.vlink.ui.maneuverPins(reviewPortrait, u, withRejected = true), { id -> pickedPin = id },
+                    com.dreyev.vlink.ui.maneuverPins(reviewPortrait, u, withRejected = true), { id -> pickedPin = id }, rough,
                 ) { app.location.clearTrail() }
                 reviewPortrait.firstOrNull { it.id == pickedPin }?.let { r ->
                     com.dreyev.vlink.ui.ManeuverDetailsDialog(r, u, app.maneuvers.tuning, app.maneuvers::objectTo, app.maneuvers::undoObjection, clipsNow[r.id]) { pickedPin = null }
