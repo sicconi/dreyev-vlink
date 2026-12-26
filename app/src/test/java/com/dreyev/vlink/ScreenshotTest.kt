@@ -188,11 +188,19 @@ class ScreenshotTest {
         paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxSize().background(C.bg)) { MapScreen(s, UnitPrefs(), TestStates.trail) {} } } }
     }
 
+    @Test fun privacyLink() = paparazzi.snapshot { VLinkTheme { Column(Modifier.background(C.bg).padding(16.dp)) { com.dreyev.vlink.ui.PrivacyLink() } } }
+
     /** The live map's buttons: none may cover another, on a short phone and before the first fix too. */
     @Test fun mapButtonsLandscape() {
         paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
         val s = TestStates.ev(TestStates.simulated())
         paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxWidth().height(280.dp).background(C.bg)) { MapScreen(s, UnitPrefs(), TestStates.trail, controls = true) {} } } }
+    }
+    /** As tall as the map on a Samsung A55. */
+    @Test fun mapButtonsLandscapeA55() {
+        paparazzi.unsafeUpdateConfig(DeviceConfig.PIXEL_5.copy(orientation = ScreenOrientation.LANDSCAPE))
+        val s = TestStates.ev(TestStates.simulated())
+        paparazzi.snapshot { VLinkTheme { Box(Modifier.fillMaxWidth().height(313.dp).background(C.bg)) { MapScreen(s, UnitPrefs(), TestStates.trail, controls = true) {} } } }
     }
     @Test fun mapButtonsPortrait() {
         val s = TestStates.ev(TestStates.simulated()).copy(gps = null)
@@ -457,6 +465,17 @@ class ScreenshotTest {
                 androidx.compose.foundation.layout.Column(Modifier.background(androidx.compose.ui.graphics.Color(0xFF202830)).padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp)) {
                     com.dreyev.vlink.ui.WatchBannerContent(listOf(t, t2), null)
                     com.dreyev.vlink.ui.WatchBannerContent(listOf(t, t2), com.dreyev.vlink.data.SceneWatcher.Shown(hit, photo, 0))
+                }
+            }
+        }
+    }
+
+    @Test fun tripEndQuestion() {
+        paparazzi.snapshot {
+            VLinkTheme {
+                androidx.compose.foundation.layout.Column(Modifier.background(com.dreyev.vlink.ui.C.bg).padding(24.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(24.dp)) {
+                    com.dreyev.vlink.ui.TripEndCard(listOf("Watching for police stations"), {}, {})
+                    com.dreyev.vlink.ui.TripEndCard(listOf("Watching for a large blue building on the right", "Trip log recording", "Average speed check"), {}, {})
                 }
             }
         }

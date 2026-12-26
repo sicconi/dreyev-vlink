@@ -59,6 +59,8 @@ class VLinkApp : Application() {
     lateinit var driverCam: com.dreyev.vlink.data.DriverCam; private set
     /** Camera questions and "tell me when you see ..." watches (Hey Drive). */
     lateinit var sceneWatcher: com.dreyev.vlink.data.SceneWatcher; private set
+    /** Is a trip on, and what to do with requested tasks when it ends. */
+    lateinit var trip: com.dreyev.vlink.data.TripMonitor; private set
     /** The app is on screen (an activity is started). Android allows starting camera use in the background service only then. */
     val visible = kotlinx.coroutines.flow.MutableStateFlow(false)
     /** Camera permission, refreshed whenever the app comes to the front (a grant re-checks the camera users). */
@@ -99,6 +101,7 @@ class VLinkApp : Application() {
         speedLimits = com.dreyev.vlink.data.SpeedLimitMonitor(this, scope)
         averageSpeed = com.dreyev.vlink.data.AverageSpeedMonitor(this, scope)
         sceneWatcher = com.dreyev.vlink.data.SceneWatcher(this, scope)
+        trip = com.dreyev.vlink.data.TripMonitor(this, scope)
         driverCam.monitor.onDriverEvent = { e -> maneuvers.reportDriver(e); alerts.driver(e) }
         driverCam.monitor.onStillClosed = { alerts.stillClosed() }
         maneuvers.onEvent = { e -> clips.request(e.startMs, e.startMs, e.endMs, e.type.name.lowercase().replace('_', '-')) }
@@ -219,6 +222,7 @@ class VLinkApp : Application() {
         com.dreyev.vlink.data.AppLog.event("close app")
         val copied = scope.launch(Dispatchers.IO) { copyAppLog() }
         efficiency.save()
+        trip.closeAll("app closed")
         trips.stop()
         maneuvers.stop()
         connection.stop()

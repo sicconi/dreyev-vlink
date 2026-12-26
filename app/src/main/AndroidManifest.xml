@@ -93,6 +93,11 @@
             android:name=".service.DrivingReceiver"
             android:exported="false" />
 
+        <!-- "Keep going" / "Close them" on the trip-ended notification. -->
+        <receiver
+            android:name=".service.TripEndReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".service.CarLinkReceiver"
             android:exported="true">

@@ -32,8 +32,8 @@ android {
         targetSdk = 36
         // One version for both apps. Bump versionCode by 1 for every upload to Play; versionName is
         // what users see. Then ./gradlew :app:releaseBoth
-        versionCode = 103
-        versionName = "1.0.102"
+        versionCode = 105
+        versionName = "1.0.104"
         // Phones only: the detector library is ~20 MB per CPU type, so skip the emulator (x86) ones.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
 

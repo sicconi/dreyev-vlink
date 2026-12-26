@@ -38,11 +38,12 @@ import com.dreyev.vlink.obd.WatchTask
 fun WatchBanner(app: VLinkApp, modifier: Modifier = Modifier) {
     val tasks by app.sceneWatcher.tasks.collectAsState()
     val shown by app.sceneWatcher.shown.collectAsState()
-    WatchBannerContent(tasks, shown, modifier) { app.sceneWatcher.dismiss() }
+    val paused by app.sceneWatcher.paused.collectAsState()
+    WatchBannerContent(tasks, shown, modifier, paused) { app.sceneWatcher.dismiss() }
 }
 
 @Composable
-fun WatchBannerContent(tasks: List<WatchTask>, shown: SceneWatcher.Shown?, modifier: Modifier = Modifier, onDismiss: () -> Unit = {}) {
+fun WatchBannerContent(tasks: List<WatchTask>, shown: SceneWatcher.Shown?, modifier: Modifier = Modifier, paused: Boolean = false, onDismiss: () -> Unit = {}) {
     val s = shown
     if (s != null) {
         Column(
@@ -62,8 +63,8 @@ fun WatchBannerContent(tasks: List<WatchTask>, shown: SceneWatcher.Shown?, modif
             modifier.widthIn(max = 420.dp).clip(RoundedCornerShape(999.dp)).background(Color(0xE0101418)).padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("◉", color = C.obd, fontSize = 12.sp)
-            Text("Watching: " + tasks.joinToString(" · ") { it.what }, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("◉", color = if (paused) C.textDim else C.obd, fontSize = 12.sp)
+            Text((if (paused) "Watch paused: " else "Watching: ") + tasks.joinToString(" · ") { it.what }, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
