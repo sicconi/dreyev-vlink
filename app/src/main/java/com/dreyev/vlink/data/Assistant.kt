@@ -52,6 +52,8 @@ class Assistant(private val app: VLinkApp) {
     private val _pages = MutableSharedFlow<Tab>(extraBufferCapacity = 4)
     /** Pages the assistant asked to show; the dashboard switches to them. */
     val pageRequests: SharedFlow<Tab> = _pages
+    /** Switch the dashboard to [tab] (from the guide). */
+    fun showPage(tab: Tab) { _pages.tryEmit(tab) }
     /** The page on screen, set by the dashboard (sent with each question). */
     @Volatile var page: Tab = Tab.DRIVE
 

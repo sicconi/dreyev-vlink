@@ -34,7 +34,7 @@ import java.io.File
 import java.lang.reflect.Proxy
 
 /** store1DriveEv → 01-drive-ev.png */
-private fun fileName(test: String): String {
+internal fun storeFileName(test: String): String {
     val n = test.removePrefix("store")
     return "0" + n.first() + "-" + n.drop(1).replace(Regex("([a-z])([A-Z])"), "$1-$2").lowercase() + ".png"
 }
@@ -43,7 +43,7 @@ private fun fileName(test: String): String {
  * Writes each store screenshot straight to [dir] under a readable name. Built with a dynamic proxy
  * and reflection because java.awt isn't on the Android unit-test compile classpath.
  */
-private fun storeImageWriter(dir: File): SnapshotHandler {
+internal fun storeImageWriter(dir: File, fileName: (String) -> String = ::storeFileName): SnapshotHandler {
     val write = Class.forName("javax.imageio.ImageIO")
         .getMethod("write", Class.forName("java.awt.image.RenderedImage"), String::class.java, File::class.java)
     fun <T> proxy(type: Class<T>, onCall: (String, Array<Any?>) -> Any?): T =

@@ -36,6 +36,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.first
 import com.dreyev.vlink.obd.LinkState
 import com.dreyev.vlink.ui.BottomTabs
 import com.dreyev.vlink.ui.C
@@ -80,7 +83,23 @@ class MainActivity : ComponentActivity() {
         com.dreyev.vlink.service.DrivingReceiver.register(this)
         app.scanner.refreshBonded()
         app.autoConnect()
+        permissionAnswers.value++
     }
+    private val permissionAnswers = kotlinx.coroutines.flow.MutableStateFlow(0)
+    private val neededPermissions by lazy {
+        buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (Build.VERSION.SDK_INT >= 31) { add(Manifest.permission.BLUETOOTH_CONNECT); add(Manifest.permission.BLUETOOTH_SCAN) }
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (Build.VERSION.SDK_INT >= 29) add(Manifest.permission.ACTIVITY_RECOGNITION)
+            if (Build.VERSION.SDK_INT <= 28) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
+    /** Android's prompts were shown (or weren't needed) since this activity started. */
+    private var permissionsAsked = false
+    private fun askPermissions() { permissionsAsked = true; permissions.launch(neededPermissions.toTypedArray()) }
+    private fun permissionsMissing() = neededPermissions.any { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
 
     private val updateResult = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         if (r.resultCode != RESULT_OK) com.dreyev.vlink.data.AppLog.event("update: not finished (result ${r.resultCode})")
@@ -108,21 +127,21 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val needed = buildList {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            add(Manifest.permission.ACCESS_COARSE_LOCATION)
-            if (Build.VERSION.SDK_INT >= 31) { add(Manifest.permission.BLUETOOTH_CONNECT); add(Manifest.permission.BLUETOOTH_SCAN) }
-            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-            if (Build.VERSION.SDK_INT >= 29) add(Manifest.permission.ACTIVITY_RECOGNITION)
-            if (Build.VERSION.SDK_INT <= 28) add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        // A new install explains the permissions in the tour first and asks from there. Everyone else
+        // (tour done, an adapter saved, or all granted) goes straight on.
+        lifecycleScope.launch {
+            val st = app.settingsRepo.settings.first()
+            if (st.tourSeen || st.device != null || !permissionsMissing()) askPermissions()
         }
-        permissions.launch(needed.toTypedArray())
         if (savedInstanceState == null) updater.check()
 
         setContent {
             val settings by app.settings.collectAsState()
             VLinkTheme(settings.theme) {
-                val dark = C.isDark
+                var opening by rememberSaveable { mutableStateOf(com.dreyev.vlink.ui.Opening.LOADING) }
+                var showSettings by rememberSaveable { mutableStateOf(false) }
+                val touring = opening == com.dreyev.vlink.ui.Opening.TOUR // always light
+                val dark = C.isDark && !touring
                 LaunchedEffect(dark) {
                     // Dark status/nav bar icons on the light theme, light icons on the dark one.
                     WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -157,7 +176,21 @@ class MainActivity : ComponentActivity() {
                     if (settings.keepScreenOn && (carOn || recentTouch)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
-                Box(Modifier.fillMaxSize().background(C.bg).safeDrawingPadding()) { AssistantHost(app) { Dashboard(app) } }
+                val help = remember { com.dreyev.vlink.ui.HelpActions({ opening = com.dreyev.vlink.ui.Opening.GUIDE }, { opening = com.dreyev.vlink.ui.Opening.TOUR }) }
+                // "Hey Drive, show the tires" while the logo dial or the guide is up: go there.
+                LaunchedEffect(Unit) { app.assistant.pageRequests.collect { if (opening != com.dreyev.vlink.ui.Opening.TOUR) opening = com.dreyev.vlink.ui.Opening.NONE } }
+                Box(Modifier.fillMaxSize().background(if (touring) com.dreyev.vlink.ui.TourBackground else C.bg).safeDrawingPadding()) {
+                    androidx.compose.runtime.CompositionLocalProvider(com.dreyev.vlink.ui.LocalHelp provides help) {
+                        AssistantHost(app) {
+                            // Under the opening pages the dashboard already runs, but screen readers skip it.
+                            val covered = opening != com.dreyev.vlink.ui.Opening.NONE
+                            Box(if (covered) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) { Dashboard(app, showSettings) { showSettings = it } }
+                            com.dreyev.vlink.ui.OpeningPages(
+                                app, opening, { opening = it }, { !permissionsAsked && permissionsMissing() }, ::askPermissions, permissionAnswers,
+                            ) { showSettings = true }
+                        }
+                    }
+                }
             }
         }
     }
@@ -220,13 +253,12 @@ private fun AssistantHost(app: VLinkApp, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Dashboard(app: VLinkApp) {
+private fun Dashboard(app: VLinkApp, showSettings: Boolean, setShowSettings: (Boolean) -> Unit) {
     val s by app.store.state.collectAsState()
     val settings by app.settings.collectAsState()
     val recording by app.trips.recordingFile.collectAsState()
     var tab by rememberSaveable { mutableStateOf(Tab.DRIVE) }
-    var showSettings by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) { app.assistant.pageRequests.collect { showSettings = false; tab = it } }
+    LaunchedEffect(Unit) { app.assistant.pageRequests.collect { setShowSettings(false); tab = it } }
     LaunchedEffect(tab, showSettings) { app.assistant.page = tab }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { delay(1_000); now = System.currentTimeMillis() } }
@@ -237,8 +269,8 @@ private fun Dashboard(app: VLinkApp) {
     val tablet = com.dreyev.vlink.ui.isTabletWindow()
 
     if (showSettings) {
-        BackHandler { showSettings = false }
-        SettingsScreen(app) { showSettings = false }
+        BackHandler { setShowSettings(false) }
+        SettingsScreen(app) { setShowSettings(false) }
         return
     }
     val (title, dot) = linkTitle(s)
@@ -253,7 +285,7 @@ private fun Dashboard(app: VLinkApp) {
         LandscapeDashboard(
             s, u, tab, { tab = it }, trail, now,
             settings.mapSatellite, { v -> mapScope.launch { app.settingsRepo.setMapSatellite(v) } }, { app.location.clearTrail() },
-            { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, { showSettings = true },
+            { app.efficiency.resetTrip() }, { app.efficiency.resetLongTerm() }, { setShowSettings(true) },
             maneuverLog = ManeuverLogState(logging, marks, { app.maneuvers.mark() }, review, app.maneuvers::objectTo, app.maneuvers::undoObjection, app.maneuvers.tuning, clipsNow),
             liveEvent = live,
             mapPins = com.dreyev.vlink.ui.maneuverPins(review, u),
@@ -264,16 +296,16 @@ private fun Dashboard(app: VLinkApp) {
     } else {
         Column(Modifier.fillMaxSize()) {
             when (tab) {
-                Tab.DRIVE -> ScreenHeader(title, linkSubtitle(s), dot, { showSettings = true }) { EnginePill(s) }
-                Tab.DYNAMICS -> ScreenHeader("Dynamics", linkSubtitle(s), dot, { showSettings = true }) { EnginePill(s) }
-                Tab.TIRES -> ScreenHeader("Tires", if (s.link.state == LinkState.CONNECTED) "TPMS via ${s.profileName ?: "manufacturer PIDs"}" else linkSubtitle(s), dot, { showSettings = true }) { EnginePill(s) }
+                Tab.DRIVE -> ScreenHeader(title, linkSubtitle(s), dot, { setShowSettings(true) }) { EnginePill(s) }
+                Tab.DYNAMICS -> ScreenHeader("Dynamics", linkSubtitle(s), dot, { setShowSettings(true) }) { EnginePill(s) }
+                Tab.TIRES -> ScreenHeader("Tires", if (s.link.state == LinkState.CONNECTED) "TPMS via ${s.profileName ?: "manufacturer PIDs"}" else linkSubtitle(s), dot, { setShowSettings(true) }) { EnginePill(s) }
                 Tab.VEHICLE -> ScreenHeader(
                     "Vehicle & GPS",
                     listOfNotNull(s.link.protocol, s.batteryV?.value?.let { "%.1f V".format(it) }, if (s.link.simulated) "simulated" else null).joinToString(" · ").ifEmpty { linkSubtitle(s) },
-                    dot, { showSettings = true },
+                    dot, { setShowSettings(true) },
                 ) { RecordButton(recording != null) { app.trips.toggle() } }
-                Tab.CAMERA -> ScreenHeader("Camera", "Vehicles ahead · on-phone detection", dot, { showSettings = true }) { EnginePill(s) }
-                Tab.MAP -> ScreenHeader("Map", s.gps?.value?.let { "GPS ±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "Waiting for GPS fix", dot, { showSettings = true }) { EnginePill(s) }
+                Tab.CAMERA -> ScreenHeader("Camera", "Vehicles ahead · on-phone detection", dot, { setShowSettings(true) }) { EnginePill(s) }
+                Tab.MAP -> ScreenHeader("Map", s.gps?.value?.let { "GPS ±${it.accuracyM?.toInt() ?: "?"} m · ${it.satellites ?: "?"} sats" } ?: "Waiting for GPS fix", dot, { setShowSettings(true) }) { EnginePill(s) }
             }
             val livePortrait by app.maneuvers.live.collectAsState()
             val reviewPortrait by app.maneuvers.review.collectAsState()

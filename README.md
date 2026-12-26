@@ -128,6 +128,13 @@ Settings → Signal finder pauses the dashboard and uses the adapter directly:
 Settings → Appearance: **System** (default, follows the phone's dark mode), **Dark** or **Light**.
 Saved across restarts. The Android Auto screen always uses the dark palette.
 
+## Opening pages and guide
+
+* **First start:** a swipeable tour (`ui/Welcome.kt`). On a new install it explains the Android permissions before the prompts appear, then leads to the adapter list or the demo car. With an adapter already saved it is only the pictures.
+* **Every start:** the logo dial, for 3 seconds (`QUICK_START_MS` in `ui/Opening.kt`). The dashboard already runs underneath.
+* **Guide:** features, pages and voice commands (`ui/Guide.kt`). Opens from the dreyev logo in the page headers or Settings. Tapping a phrase runs it. A new voice command goes in `GuideCommands`; Gemini phrases show only in the AA app.
+* The pictures are the app's own pages. After a page changes its look, run `tools/guide-art/make.sh`.
+
 ## Android Auto
 
 The `sideload` build adds a car screen to Android Auto. It draws the gauges on a full-screen surface

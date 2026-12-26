@@ -1,6 +1,6 @@
 # Permissions, foreground service declaration and Data safety
 
-For the public app, **dreyev VLink** (`com.dreyev.vlink`), as of 1.0.98. The AA app stays on internal
+For the public app, **dreyev VLink** (`com.dreyev.vlink`), as of 1.0.99. The AA app stays on internal
 testing and also has Gemini, so don't copy these answers to it if it ever leaves that track.
 
 ## Why each permission is needed
